@@ -1,0 +1,202 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rhythm-academy.local/schemas/score_ir_v1.0.json",
+  "title": "ScoreIR v1.0",
+  "description": "Intermediate Representation congelada para RhythmAcademy. Todas las posiciones y duraciones musicales usan aritmética racional exacta [num, den] en negras (quarter notes) antes de proyectarse a milisegundos con el integrador analítico beat_to_ms(q) / ms_to_beat(t) del TempoMap.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "metadata",
+    "tempo_map",
+    "meter_map",
+    "events",
+    "total_duration_ms",
+    "total_beats_rational"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "metadata": {
+      "type": "object",
+      "required": ["title", "composer", "initial_bpm", "initial_meter", "pickup_beats"],
+      "additionalProperties": false,
+      "properties": {
+        "title": { "type": "string" },
+        "composer": { "type": "string" },
+        "initial_bpm": { "type": "number", "exclusiveMinimum": 0 },
+        "initial_meter": {
+          "type": "object",
+          "required": ["numerator", "denominator"],
+          "additionalProperties": false,
+          "properties": {
+            "numerator": { "type": "integer", "minimum": 1 },
+            "denominator": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "pickup_beats": { "$ref": "#/$defs/rational" }
+      }
+    },
+    "tempo_map": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Segmentos ordenados y contiguos en tiempo racional (quarter notes). Soporta integración analítica exacta beat_to_ms(q) y ms_to_beat(t) de 60000 / BPM(q).",
+      "items": {
+        "type": "object",
+        "required": ["q_start", "q_end", "bpm_start", "bpm_end", "curve"],
+        "additionalProperties": false,
+        "properties": {
+          "q_start": { "$ref": "#/$defs/rational" },
+          "q_end": { "$ref": "#/$defs/rational" },
+          "bpm_start": { "type": "number", "exclusiveMinimum": 0 },
+          "bpm_end": { "type": "number", "exclusiveMinimum": 0 },
+          "curve": {
+            "type": "string",
+            "enum": ["step", "linear", "fermata"]
+          }
+        }
+      }
+    },
+    "meter_map": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["measure", "q_start", "numerator", "denominator", "grouping", "accent_pattern"],
+        "additionalProperties": false,
+        "properties": {
+          "measure": { "type": "integer", "minimum": 0 },
+          "q_start": { "$ref": "#/$defs/rational" },
+          "numerator": { "type": "integer", "minimum": 1 },
+          "denominator": { "type": "integer", "minimum": 1 },
+          "grouping": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "integer", "minimum": 1 }
+          },
+          "accent_pattern": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "enum": ["strong", "medium", "weak"]
+            }
+          }
+        }
+      }
+    },
+    "events": {
+      "type": "array",
+      "description": "Lista cronológica desenrollada tras resolver repeticiones y voltas, con ligaduras de prolongación fusionadas.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "xml_id",
+          "voice",
+          "measure",
+          "unrolled_measure",
+          "is_rest",
+          "is_grace",
+          "onset_rational",
+          "duration_rational",
+          "onset_ms",
+          "release_ms",
+          "tie_merged",
+          "expected_dynamic",
+          "articulations",
+          "pitch"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "xml_id": { "type": "string", "minLength": 1 },
+          "tied_xml_ids": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "voice": { "type": "string", "minLength": 1 },
+          "measure": { "type": "integer", "minimum": 0 },
+          "unrolled_measure": { "type": "integer", "minimum": 0 },
+          "is_rest": { "type": "boolean" },
+          "is_grace": { "type": "boolean" },
+          "onset_rational": { "$ref": "#/$defs/rational" },
+          "duration_rational": { "$ref": "#/$defs/rational" },
+          "onset_ms": { "type": "number", "minimum": 0 },
+          "release_ms": { "type": "number", "minimum": 0 },
+          "tie_merged": { "type": "boolean" },
+          "expected_dynamic": {
+            "type": "object",
+            "required": ["level", "norm", "ramp", "ramp_target_norm"],
+            "additionalProperties": false,
+            "properties": {
+              "level": {
+                "type": "string",
+                "enum": ["ppp", "pp", "p", "mp", "mf", "f", "ff", "fff", "fp", "sfz"]
+              },
+              "norm": { "type": "number", "minimum": 0, "maximum": 1 },
+              "ramp": {
+                "type": "string",
+                "enum": ["cresc", "dim", "none"]
+              },
+              "ramp_target_norm": {
+                "type": ["number", "null"],
+                "minimum": 0,
+                "maximum": 1
+              }
+            }
+          },
+          "articulations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "staccato",
+                "staccatissimo",
+                "tenuto",
+                "legato",
+                "accent",
+                "marcato",
+                "fermata",
+                "flam",
+                "tremolo"
+              ]
+            }
+          },
+          "pitch": {
+            "oneOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "required": ["step", "alter", "octave", "midi"],
+                "additionalProperties": false,
+                "properties": {
+                  "step": { "type": "string", "enum": ["C", "D", "E", "F", "G", "A", "B"] },
+                  "alter": { "type": "number" },
+                  "octave": { "type": "integer" },
+                  "midi": { "type": "integer", "minimum": 0, "maximum": 127 }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "total_duration_ms": { "type": "number", "minimum": 0 },
+    "total_beats_rational": { "$ref": "#/$defs/rational" },
+    "normalized_musicxml": { "type": "string" }
+  },
+  "$defs": {
+    "rational": {
+      "type": "array",
+      "prefixItems": [
+        { "type": "integer" },
+        { "type": "integer", "minimum": 1 }
+      ],
+      "items": false,
+      "minItems": 2,
+      "maxItems": 2
+    }
+  }
+}

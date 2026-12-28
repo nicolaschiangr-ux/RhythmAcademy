@@ -1,0 +1,7 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "rhythm-academy-rules",
+  "displayName": "Rhythm Academy Academic Precision Rules",
+  "version": "1.0.0",
+  "description": "Reglas permanentes de precisión académica rítmica, reloj de audio sample-accurate, aritmética racional exacta y evaluación matemática de articulaciones y dinámicas."
+}
