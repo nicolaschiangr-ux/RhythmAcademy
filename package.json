@@ -8,7 +8,11 @@
   ],
   "scripts": {
     "dev": "vite",
+    "dev:student": "node scripts/build-role.mjs student --dev",
+    "dev:teacher": "node scripts/build-role.mjs teacher --dev",
     "build": "tsc --noEmit && vite build",
+    "build:student": "node scripts/build-role.mjs student",
+    "build:teacher": "node scripts/build-role.mjs teacher",
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"

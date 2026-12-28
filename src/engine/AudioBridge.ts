@@ -858,7 +858,9 @@ class WebAudioEngine implements IAudioEngine {
   async init(): Promise<void> {
     if (!this.ctx) {
       this.ctx = new AudioContext({ latencyHint: 'interactive' });
-      await this.ctx.audioWorklet.addModule('/rhythm-audio-worklet.js');
+      const baseUrl = import.meta.env?.BASE_URL || './';
+      const workletUrl = `${baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`}rhythm-audio-worklet.js`;
+      await this.ctx.audioWorklet.addModule(workletUrl);
       this.workletNode = new AudioWorkletNode(this.ctx, 'rhythm-audio-processor', {
         numberOfInputs: 1,
         numberOfOutputs: 1,

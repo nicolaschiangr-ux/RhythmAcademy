@@ -1,0 +1,100 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const VALID_ROLES = new Set(['student', 'teacher']);
+const rawArgs = process.argv.slice(2);
+
+let role = '';
+let isDev = false;
+const unknownArgs = [];
+
+for (const arg of rawArgs) {
+  if (arg === '--dev') {
+    isDev = true;
+  } else if (arg.startsWith('-')) {
+    unknownArgs.push(arg);
+  } else if (!role) {
+    role = arg.trim().toLowerCase();
+  } else {
+    unknownArgs.push(arg);
+  }
+}
+
+if (unknownArgs.length > 0 || !VALID_ROLES.has(role)) {
+  console.error(
+    `[build-role] Uso: node scripts/build-role.mjs <student|teacher> [--dev]`
+  );
+  if (unknownArgs.length > 0) {
+    console.error(`[build-role] Argumentos inválidos: ${unknownArgs.join(', ')}`);
+  } else {
+    console.error(
+      `[build-role] Rol inválido "${role || '(vacío)'}". Debe ser "student" o "teacher".`
+    );
+  }
+  process.exit(1);
+}
+
+const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(scriptDir, '..');
+const isWin = process.platform === 'win32';
+
+const env = {
+  ...process.env,
+  VITE_APP_ROLE: role,
+};
+
+function resolveBin(name) {
+  const localBin = path.join(
+    repoRoot,
+    'node_modules',
+    '.bin',
+    isWin ? `${name}.cmd` : name
+  );
+  if (existsSync(localBin)) {
+    return {
+      command: isWin && localBin.includes(' ') ? `"${localBin}"` : localBin,
+      prefixArgs: [],
+    };
+  }
+  return {
+    command: 'npx',
+    prefixArgs: [name],
+  };
+}
+
+function runTool(name, args) {
+  const { command, prefixArgs } = resolveBin(name);
+  const result = spawnSync(command, [...prefixArgs, ...args], {
+    cwd: repoRoot,
+    env,
+    stdio: 'inherit',
+    shell: isWin,
+  });
+
+  if (result.error) {
+    console.error(`[build-role] Error ejecutando ${name}:`, result.error.message);
+    process.exit(1);
+  }
+
+  if (typeof result.status === 'number' && result.status !== 0) {
+    process.exit(result.status);
+  }
+
+  if (result.signal) {
+    console.error(`[build-role] ${name} terminado por señal ${result.signal}`);
+    process.exit(1);
+  }
+}
+
+console.log(
+  `[build-role] role=${role} mode=${isDev ? 'dev' : 'build'} base=${env.VITE_BASE_PATH || './'} outDir=${env.VITE_OUT_DIR || 'dist'}`
+);
+
+if (isDev) {
+  runTool('vite', []);
+} else {
+  runTool('tsc', ['--noEmit']);
+  runTool('vite', ['build']);
+}

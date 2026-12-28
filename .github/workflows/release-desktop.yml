@@ -1,0 +1,78 @@
+name: Release Desktop Executables (Tauri v2 Windows)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [teacher, student]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run TypeScript/Vitest tests
+        run: npm test
+
+      - name: Run Rust native engine tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build frontend (${{ matrix.role }})
+        env:
+          VITE_BASE_PATH: ./
+          VITE_OUT_DIR: dist
+          VITE_CLASSROOM_API_URL: ${{ vars.VITE_CLASSROOM_API_URL || '' }}
+        run: npm run build:${{ matrix.role }}
+
+      - name: Build Tauri v2 native executable (${{ matrix.role }})
+        run: cargo build --manifest-path src-tauri/Cargo.toml --release --features tauri/custom-protocol
+
+      - name: Package executable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-out | Out-Null
+          Copy-Item -Path "src-tauri/target/release/rhythm-academy-native.exe" -Destination "release-out/RhythmAcademy-${{ matrix.role }}-win-x64.exe" -Force
+
+      - name: Upload desktop artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RhythmAcademy-${{ matrix.role }}-win-x64
+          path: release-out/RhythmAcademy-${{ matrix.role }}-win-x64.exe
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download built executables
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: artifacts/*.exe
