@@ -57,10 +57,45 @@ import { parseRhythmPack } from './classroom/rhythmpack';
 import {
   appendPracticeHistory,
   clearPracticeHistory,
+  clearStudentCloudSession,
+  loadCloudSettings,
   loadPracticeHistory,
+  loadStudentCloudSession,
   loadStudentProfile,
+  saveCloudSettings,
+  saveStudentCloudSession,
+  type CloudSettings,
+  type StudentCloudSession,
   type StudentProfile,
 } from './classroom/storage';
+import {
+  ClassroomBackendError,
+  createClassroomBackend,
+} from './classroom/backendClient';
+import {
+  getAppRole,
+  getAppVersion,
+  getConfiguredApiUrl,
+  getRoleCapabilities,
+} from './classroom/roleConfig';
+import { generateClientSubmissionUuid } from './classroom/receiptCrypto';
+import {
+  attachOnlineSyncListener,
+  enqueueOfflineSubmission,
+  flushSyncQueue,
+  loadSyncQueue,
+} from './classroom/syncQueue';
+import type {
+  AssignmentRecord,
+  OfflineQueuedSubmission,
+  StudentCourseView,
+  SubmissionPayload,
+  SubmissionReceipt,
+  WeakMeasureSummary,
+} from './contracts/classroomTypes';
+import { StudentPortal } from './components/StudentPortal';
+import { CertificationModal } from './components/CertificationModal';
+import { TeacherDashboard } from './components/TeacherDashboard';
 
 // Vite eager globs for the 5 Golden Scores and the 6 curriculum works
 const FIXTURE_MODULES = import.meta.glob<string>('../tests/fixtures/*.musicxml', {
@@ -304,6 +339,73 @@ export default function App() {
   // Modals / Report
   const [calibrationOpen, setCalibrationOpen] = useState<boolean>(false);
   const [report, setReport] = useState<PedagogicalReport | null>(null);
+
+  // Phase 3: Classroom Cloud & Dual-Role state
+  const buildRole = useMemo(() => getAppRole(), []);
+  const [activeRoleView, setActiveRoleView] = useState<'teacher' | 'student'>(() =>
+    buildRole === 'student' ? 'student' : 'teacher'
+  );
+  const [cloudSettings, setCloudSettings] = useState<CloudSettings>(() => {
+    const stored = loadCloudSettings();
+    const envUrl = getConfiguredApiUrl();
+    const apiUrl = stored.apiUrl || envUrl;
+    return {
+      ...stored,
+      apiUrl,
+      useLocalMock: stored.apiUrl ? stored.useLocalMock : apiUrl.length === 0,
+    };
+  });
+  const classroomBackend = useMemo(
+    () =>
+      createClassroomBackend({
+        apiUrl: cloudSettings.apiUrl,
+        useLocalMock: cloudSettings.useLocalMock || cloudSettings.apiUrl.trim().length === 0,
+        libraryScores: LIBRARY_OPTIONS.map((opt) => ({
+          id: opt.id,
+          title: opt.label,
+          level: opt.level,
+          musicxml_path_or_inline: opt.xml,
+        })),
+      }),
+    [cloudSettings.apiUrl, cloudSettings.useLocalMock]
+  );
+
+  const [teacherDashboardOpen, setTeacherDashboardOpen] = useState<boolean>(false);
+  const [studentCloudSession, setStudentCloudSession] = useState<StudentCloudSession>(() =>
+    loadStudentCloudSession()
+  );
+  const [studentCourseView, setStudentCourseView] = useState<StudentCourseView | null>(null);
+  const [activeCloudAssignment, setActiveCloudAssignment] = useState<AssignmentRecord | null>(
+    null
+  );
+  const [syncQueueItems, setSyncQueueItems] = useState<OfflineQueuedSubmission[]>(() =>
+    loadSyncQueue()
+  );
+  const [isSyncingQueue, setIsSyncingQueue] = useState<boolean>(false);
+
+  // Certification Modal state
+  const [certificationOpen, setCertificationOpen] = useState<boolean>(false);
+  const [certReport, setCertReport] = useState<PedagogicalReport | null>(null);
+  const [certClientUuid, setCertClientUuid] = useState<string>('');
+  const [certReceipt, setCertReceipt] = useState<SubmissionReceipt | null>(null);
+  const [certQueuedOffline, setCertQueuedOffline] = useState<OfflineQueuedSubmission | null>(
+    null
+  );
+  const [certError, setCertError] = useState<string | null>(null);
+  const [isCertSubmitting, setIsCertSubmitting] = useState<boolean>(false);
+
+  const capabilities = useMemo(
+    () => getRoleCapabilities(activeRoleView, activeCloudAssignment),
+    [activeRoleView, activeCloudAssignment]
+  );
+  const pendingQueueCount = useMemo(
+    () => syncQueueItems.filter((item) => item.status === 'pending').length,
+    [syncQueueItems]
+  );
+  const failedQueueCount = useMemo(
+    () => syncQueueItems.filter((item) => item.status === 'failed').length,
+    [syncQueueItems]
+  );
 
   isPlayingRef.current = isPlaying;
   isReferenceRef.current = isReferencePlaying;
@@ -839,7 +941,7 @@ export default function App() {
   // Global keyboard shortcuts (R reset, Esc stop/close)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (calibrationOpen || packModalOpen) return;
+      if (calibrationOpen || packModalOpen || teacherDashboardOpen || certificationOpen) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -859,7 +961,16 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [calibrationOpen, packModalOpen, report, classroomMode, handleStop, handleReset]);
+  }, [
+    calibrationOpen,
+    packModalOpen,
+    teacherDashboardOpen,
+    certificationOpen,
+    report,
+    classroomMode,
+    handleStop,
+    handleReset,
+  ]);
 
   const handleFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -977,6 +1088,222 @@ export default function App() {
     }
   };
 
+  const handleCloudSettingsChange = useCallback((next: CloudSettings) => {
+    const saved = saveCloudSettings(next);
+    setCloudSettings(saved);
+  }, []);
+
+  const refreshStudentCourseView = useCallback(
+    async (sessionOverride?: StudentCloudSession) => {
+      const target = sessionOverride ?? studentCloudSession;
+      if (!target.joinCode || !target.studentEmail || !target.studentName) return;
+      try {
+        const view = await classroomBackend.joinCourse({
+          joinCode: target.joinCode,
+          studentEmail: target.studentEmail,
+          studentName: target.studentName,
+        });
+        setStudentCourseView(view);
+      } catch {
+        // Keep current cached course view when offline
+      }
+    },
+    [classroomBackend, studentCloudSession]
+  );
+
+  const handleSyncQueueNow = useCallback(async () => {
+    setIsSyncingQueue(true);
+    try {
+      const result = await flushSyncQueue(classroomBackend);
+      setSyncQueueItems(loadSyncQueue());
+      if (result.syncedReceipts.length > 0) {
+        if (certQueuedOffline) {
+          const matched = result.syncedReceipts.find(
+            (r) => r.client_submission_uuid === certQueuedOffline.client_submission_uuid
+          );
+          if (matched) {
+            setCertReceipt(matched);
+            setCertQueuedOffline(null);
+            setCertError(null);
+          }
+        }
+        await refreshStudentCourseView();
+      }
+    } finally {
+      setIsSyncingQueue(false);
+    }
+  }, [classroomBackend, certQueuedOffline, refreshStudentCourseView]);
+
+  // Event-driven offline sync (NO setInterval!)
+  useEffect(() => {
+    if (loadSyncQueue().some((item) => item.status === 'pending')) {
+      void handleSyncQueueNow();
+    }
+    return attachOnlineSyncListener(() => {
+      if (loadSyncQueue().some((item) => item.status === 'pending')) {
+        void handleSyncQueueNow();
+      }
+    });
+  }, [handleSyncQueueNow]);
+
+  const handleJoinedCourse = useCallback(
+    (view: StudentCourseView, session: StudentCloudSession) => {
+      const saved = saveStudentCloudSession(session);
+      setStudentCloudSession(saved);
+      setStudentCourseView(view);
+      setStudentProfile({
+        studentName: saved.studentName,
+        studentCourse: view.course.name,
+      });
+    },
+    []
+  );
+
+  const handleLeaveCourse = useCallback(() => {
+    clearStudentCloudSession();
+    setStudentCourseView(null);
+    setActiveCloudAssignment(null);
+    setStudentCloudSession({ joinCode: '', studentEmail: '', studentName: '' });
+  }, []);
+
+  const handleStartCloudAssignment = useCallback(
+    (assignment: AssignmentRecord) => {
+      try {
+        const parsedPack = parseRhythmPack(assignment.pack_json);
+        const firstItem = parsedPack.items[0];
+        if (!firstItem) {
+          setScoreError('La asignación no contiene ninguna partitura válida.');
+          return;
+        }
+        setActiveCloudAssignment(assignment);
+        setActivePack(parsedPack);
+        setActivePackItemId(firstItem.id);
+        setProfile(assignment.locked_profile);
+        setSpeedFactor(Math.max(0.4, Math.min(1.2, assignment.locked_tempo_pct / 100)));
+        setPracticeMode('a_tempo');
+        if (parsedPack.evaluate_dynamics !== undefined) {
+          setEvaluateDynamics(parsedPack.evaluate_dynamics);
+        }
+        if (parsedPack.two_hand_mode !== undefined) {
+          setTwoHandMode(parsedPack.two_hand_mode);
+        }
+        const compiled = compileMusicXML(firstItem.musicxml_path_or_inline);
+        setSelectedScoreId('');
+        loadCompiledScore(compiled, firstItem.musicxml_path_or_inline);
+        if (parsedPack.evaluate_pitch !== undefined && compiled.has_melodic_pitch) {
+          setMelodicMode(parsedPack.evaluate_pitch);
+        }
+      } catch (err) {
+        setScoreError(
+          err instanceof Error
+            ? err.message
+            : 'No se pudo cargar la partitura de esta asignación.'
+        );
+      }
+    },
+    [loadCompiledScore]
+  );
+
+  const handleBackToUnits = useCallback(async () => {
+    if (isPlayingRef.current) {
+      await handleStop(false);
+    }
+    setCertificationOpen(false);
+    setCertReceipt(null);
+    setCertQueuedOffline(null);
+    setCertError(null);
+    setReport(null);
+    setActiveCloudAssignment(null);
+    setActivePack(null);
+    setActivePackItemId(null);
+    await refreshStudentCourseView();
+  }, [handleStop, refreshStudentCourseView]);
+
+  const openCertificationForReport = useCallback((finalReport: PedagogicalReport) => {
+    setCertReport(finalReport);
+    setCertClientUuid(generateClientSubmissionUuid());
+    setCertReceipt(null);
+    setCertQueuedOffline(null);
+    setCertError(null);
+    setCertificationOpen(true);
+  }, []);
+
+  const handleSubmitAndCertify = useCallback(async () => {
+    if (!certReport || !activeCloudAssignment || !studentCourseView) return;
+    setIsCertSubmitting(true);
+    setCertError(null);
+
+    const weakestMeasures: WeakMeasureSummary[] = [...certReport.measure_breakdown]
+      .sort((a, b) => a.accuracy_pct - b.accuracy_pct)
+      .slice(0, 5)
+      .map((m) => ({
+        measure: m.measure,
+        unrolled_measure: m.unrolled_measure,
+        accuracy_pct: m.accuracy_pct,
+        hit_events: m.hit_events,
+        total_events: m.total_events,
+        mean_offset_ms: m.mean_offset_ms,
+      }));
+
+    const payload: SubmissionPayload = {
+      client_submission_uuid: certClientUuid || generateClientSubmissionUuid(),
+      join_code: studentCourseView.course.join_code,
+      assignment_id: activeCloudAssignment.assignment_id,
+      student_email: studentCloudSession.studentEmail,
+      student_name: studentCloudSession.studentName,
+      total_score: certReport.total_score,
+      centered_score: certReport.centered_score ?? certReport.total_score,
+      mean_offset_ms: certReport.mean_offset_ms,
+      std_dev_ms: certReport.std_dev_ms,
+      tendency: certReport.tendency,
+      structural_error_count: certReport.structural_errors?.length ?? 0,
+      pitch_accuracy_pct: certReport.pitch_summary?.pitch_accuracy_pct ?? null,
+      weakest_measures: weakestMeasures,
+      summary: {
+        profile: certReport.profile,
+        speed_pct: Math.round(speedFactor * 100),
+        hit_events: certReport.hit_events,
+        total_events: certReport.total_events,
+        perfect_events: certReport.perfect_events,
+        missed_events: certReport.missed_events,
+        diagnostic_summary: certReport.diagnostic_summary ?? '',
+      },
+      client_app_version: getAppVersion(),
+    };
+
+    try {
+      const receipt = await classroomBackend.submitAttempt(payload);
+      setCertReceipt(receipt);
+      setCertQueuedOffline(null);
+      await refreshStudentCourseView();
+    } catch (err) {
+      if (err instanceof ClassroomBackendError && err.code === 'NETWORK_ERROR') {
+        const queued = await enqueueOfflineSubmission({
+          payload,
+          assignmentTitle: activeCloudAssignment.title,
+          courseName: studentCourseView.course.name,
+        });
+        setSyncQueueItems(loadSyncQueue());
+        setCertQueuedOffline(queued);
+      } else {
+        setCertError(
+          err instanceof Error ? err.message : 'No se pudo certificar la entrega.'
+        );
+      }
+    } finally {
+      setIsCertSubmitting(false);
+    }
+  }, [
+    certReport,
+    certClientUuid,
+    activeCloudAssignment,
+    studentCourseView,
+    studentCloudSession,
+    speedFactor,
+    classroomBackend,
+    refreshStudentCourseView,
+  ]);
+
   const getScoreTimeMs = useCallback(() => engine.getScoreTimeMs(), [engine]);
 
   const playableCount = useMemo(
@@ -1033,7 +1360,51 @@ export default function App() {
         </div>
 
         <div className="top-actions">
-          {classroomMode && (
+          {buildRole === 'hybrid' && (
+            <div className="segmented role-switcher" role="group" aria-label="Vista de rol">
+              <button
+                type="button"
+                className={`seg-btn ${activeRoleView === 'teacher' ? 'active' : ''}`}
+                disabled={isPlaying}
+                onClick={() => {
+                  setActiveRoleView('teacher');
+                  setActiveCloudAssignment(null);
+                }}
+              >
+                Docente
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${activeRoleView === 'student' ? 'active' : ''}`}
+                disabled={isPlaying}
+                onClick={() => setActiveRoleView('student')}
+              >
+                Estudiante
+              </button>
+            </div>
+          )}
+
+          {activeRoleView === 'student' && activeCloudAssignment && (
+            <button
+              type="button"
+              className="btn-hairline"
+              onClick={() => void handleBackToUnits()}
+            >
+              ← Unidades
+            </button>
+          )}
+
+          {capabilities.canOpenTeacherDashboard && (
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => setTeacherDashboardOpen(true)}
+            >
+              Consola Docente
+            </button>
+          )}
+
+          {classroomMode && capabilities.canUseProjectorMode && (
             <button
               type="button"
               className="btn-hairline"
@@ -1042,424 +1413,511 @@ export default function App() {
               {controlsCollapsed ? 'Mostrar controles' : 'Ocultar controles'}
             </button>
           )}
-          <button
-            type="button"
-            className={`btn-hairline ${classroomMode ? 'active-toggle' : ''}`}
-            onClick={handleToggleClassroomMode}
-          >
-            {classroomMode ? 'Salir Proyector' : 'Proyector Aula'}
-          </button>
-          <button
-            type="button"
-            className="btn-hairline"
-            onClick={() => setPackModalOpen(true)}
-          >
-            Aula / Pack
-          </button>
-          <button
-            type="button"
-            className="btn-hairline"
-            onClick={() => setCalibrationOpen(true)}
-          >
-            Calibración
-            <span className="pill-offset tabular">
-              {latencyOffsetMs > 0 ? '+' : ''}
-              {latencyOffsetMs.toFixed(0)} ms
-            </span>
-          </button>
-          <button
-            type="button"
-            className="btn-hairline"
-            disabled={!judgeRef.current && !report}
-            onClick={() => {
-              if (judgeRef.current) {
-                const rep = judgeRef.current.finalize();
-                setReport(rep);
-              }
-            }}
-          >
-            Reporte
-          </button>
+          {capabilities.canUseProjectorMode && (
+            <button
+              type="button"
+              className={`btn-hairline ${classroomMode ? 'active-toggle' : ''}`}
+              onClick={handleToggleClassroomMode}
+            >
+              {classroomMode ? 'Salir Proyector' : 'Proyector Aula'}
+            </button>
+          )}
+          {capabilities.canUsePackBuilder && (
+            <button
+              type="button"
+              className="btn-hairline"
+              onClick={() => setPackModalOpen(true)}
+            >
+              Aula / Pack
+            </button>
+          )}
+          {capabilities.canEditCalibration && (
+            <button
+              type="button"
+              className="btn-hairline"
+              onClick={() => setCalibrationOpen(true)}
+            >
+              Calibración
+              <span className="pill-offset tabular">
+                {latencyOffsetMs > 0 ? '+' : ''}
+                {latencyOffsetMs.toFixed(0)} ms
+              </span>
+            </button>
+          )}
+          {(activeRoleView === 'teacher' || activeCloudAssignment) && (
+            <button
+              type="button"
+              className="btn-hairline"
+              disabled={!judgeRef.current && !report}
+              onClick={() => {
+                if (judgeRef.current) {
+                  const rep = judgeRef.current.finalize();
+                  setReport(rep);
+                }
+              }}
+            >
+              Reporte
+            </button>
+          )}
         </div>
       </header>
 
-      {/* Controls strip (collapsible in Classroom Mode) */}
-      {!controlsCollapsed && (
-        <section className="control-strip" aria-label="Controles de práctica">
-          <div className="control-row">
-            {/* Grouped score selector: Curriculum + Golden Scores + Upload */}
-            <div className="control-group">
-              <label htmlFor="fixture-select" className="field-label">
-                Partitura
-              </label>
-              <select
-                id="fixture-select"
-                className="select-editorial"
-                value={selectedScoreId}
-                disabled={isPlaying || packLocked}
-                onChange={(e) => {
-                  setActivePackItemId(null);
-                  setSelectedScoreId(e.target.value);
-                }}
-              >
-                <optgroup label="Currículo progresivo (6 obras)">
-                  {CURRICULUM_SCORES.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.label}
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label="Partituras de referencia (5 Golden Scores)">
-                  {GOLDEN_FIXTURES.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.label}
-                    </option>
-                  ))}
-                </optgroup>
-                {selectedScoreId === '' && scoreIr && (
-                  <option value="">{scoreIr.metadata.title || 'Archivo local'}</option>
-                )}
-              </select>
+      {activeRoleView === 'student' && !activeCloudAssignment ? (
+        <main className="workspace-main">
+          <StudentPortal
+            backend={classroomBackend}
+            cloudSettings={cloudSettings}
+            onCloudSettingsChange={handleCloudSettingsChange}
+            courseView={studentCourseView}
+            session={studentCloudSession}
+            onJoinedCourse={handleJoinedCourse}
+            onLeaveCourse={handleLeaveCourse}
+            onStartAssignment={handleStartCloudAssignment}
+            pendingQueueCount={pendingQueueCount}
+            failedQueueCount={failedQueueCount}
+            isSyncingQueue={isSyncingQueue}
+            onSyncQueueNow={() => void handleSyncQueueNow()}
+            onOpenCalibration={() => setCalibrationOpen(true)}
+          />
+        </main>
+      ) : (
+        <>
+          {/* Controls strip (collapsible in Classroom Mode) */}
+          {!controlsCollapsed && (
+            <section className="control-strip" aria-label="Controles de práctica">
+              <div className="control-row">
+                {/* Grouped score selector (Teacher/Hybrid only) or Active Assignment Badge (Student) */}
+                {capabilities.canUploadFreeScore ? (
+                  <div className="control-group">
+                    <label htmlFor="fixture-select" className="field-label">
+                      Partitura
+                    </label>
+                    <select
+                      id="fixture-select"
+                      className="select-editorial"
+                      value={selectedScoreId}
+                      disabled={isPlaying || packLocked}
+                      onChange={(e) => {
+                        setActivePackItemId(null);
+                        setSelectedScoreId(e.target.value);
+                      }}
+                    >
+                      <optgroup label="Currículo progresivo (6 obras)">
+                        {CURRICULUM_SCORES.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="Partituras de referencia (5 Golden Scores)">
+                        {GOLDEN_FIXTURES.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                      {selectedScoreId === '' && scoreIr && (
+                        <option value="">{scoreIr.metadata.title || 'Archivo local'}</option>
+                      )}
+                    </select>
 
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".musicxml,.xml,.mxl,.rhythmpack"
-                className="sr-only"
-                onChange={(e) => void handleFileUpload(e)}
-              />
-              <button
-                type="button"
-                className="btn-hairline"
-                disabled={isPlaying}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                Cargar archivo
-              </button>
-            </div>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".musicxml,.xml,.mxl,.rhythmpack"
+                      className="sr-only"
+                      onChange={(e) => void handleFileUpload(e)}
+                    />
+                    <button
+                      type="button"
+                      className="btn-hairline"
+                      disabled={isPlaying}
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      Cargar archivo
+                    </button>
+                  </div>
+                ) : activeCloudAssignment ? (
+                  <div className="control-group">
+                    <span className="status-pill status-neutral">
+                      {activeCloudAssignment.role_mode === 'assessment'
+                        ? 'Evaluación'
+                        : 'Práctica'}
+                    </span>
+                    <strong style={{ fontSize: 13 }}>{activeCloudAssignment.title}</strong>
+                    <span className="field-label tabular">
+                      Perfil: {activeCloudAssignment.locked_profile} ·{' '}
+                      {Math.round(speedFactor * 100)}%
+                    </span>
+                  </div>
+                ) : null}
 
-            {/* Transport */}
-            <div className="control-group transport-group">
-              {!isPlaying ? (
-                <>
-                  <button
-                    type="button"
-                    className="btn-primary btn-transport"
-                    disabled={!scoreIr}
-                    onClick={() => void handleStart()}
-                  >
-                    {practiceMode === 'wait_mode' ? '▶ Iniciar Paso a Paso' : '▶ Reproducir'}
-                  </button>
+                {/* Transport */}
+                <div className="control-group transport-group">
+                  {!isPlaying ? (
+                    <>
+                      <button
+                        type="button"
+                        className="btn-primary btn-transport"
+                        disabled={!scoreIr}
+                        onClick={() => void handleStart()}
+                      >
+                        {practiceMode === 'wait_mode'
+                          ? '▶ Iniciar Paso a Paso'
+                          : activeCloudAssignment?.role_mode === 'assessment'
+                            ? '▶ Iniciar evaluación'
+                            : '▶ Reproducir'}
+                      </button>
+                      {capabilities.canListenExample && (
+                        <button
+                          type="button"
+                          className="btn-hairline"
+                          disabled={!scoreIr}
+                          onClick={() => void handleListenExample()}
+                          title="Reproduce la síntesis de referencia con cursor en vivo, sin evaluar"
+                        >
+                          Escuchar ejemplo
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-stop btn-transport"
+                      onClick={() => void handleStop(!isReferencePlaying)}
+                    >
+                      {isReferencePlaying ? '■ Detener ejemplo' : '■ Detener'}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn-hairline"
-                    disabled={!scoreIr}
-                    onClick={() => void handleListenExample()}
-                    title="Reproduce la síntesis de referencia con cursor en vivo, sin evaluar"
+                    onClick={() => void handleReset()}
+                    title="Reiniciar (R)"
                   >
-                    Escuchar ejemplo
+                    Reiniciar
                   </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  className="btn-stop btn-transport"
-                  onClick={() => void handleStop(!isReferencePlaying)}
-                >
-                  {isReferencePlaying ? '■ Detener ejemplo' : '■ Detener'}
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn-hairline"
-                onClick={() => void handleReset()}
-                title="Reiniciar (R)"
-              >
-                Reiniciar
-              </button>
-              <button
-                type="button"
-                className={`btn-hairline ${metronomeMuted ? 'muted' : ''}`}
-                onClick={handleMetronomeToggle}
-                aria-pressed={!metronomeMuted}
-              >
-                {metronomeMuted ? 'Metrónomo: Off' : 'Metrónomo: On'}
-              </button>
-              <button
-                type="button"
-                className={`btn-hairline ${countInEnabled ? 'active-toggle' : ''}`}
-                disabled={isPlaying}
-                onClick={() => setCountInEnabled((v) => !v)}
-                aria-pressed={countInEnabled}
-                title="Conteo previo audible y visual de 1 compás antes de iniciar práctica o ejemplo"
-              >
-                {countInEnabled ? 'Conteo: 1 compás' : 'Sin conteo'}
-              </button>
-            </div>
-          </div>
-
-          <div className="control-row control-row-secondary">
-            {/* Practice Mode */}
-            <div className="control-group">
-              <span className="field-label">Modo</span>
-              <div className="segmented">
-                <button
-                  type="button"
-                  disabled={isPlaying}
-                  className={`seg-btn ${practiceMode === 'a_tempo' ? 'active' : ''}`}
-                  onClick={() => setPracticeMode('a_tempo')}
-                >
-                  A Tempo
-                </button>
-                <button
-                  type="button"
-                  disabled={isPlaying || packLocked}
-                  className={`seg-btn ${practiceMode === 'wait_mode' ? 'active' : ''}`}
-                  onClick={() => setPracticeMode('wait_mode')}
-                >
-                  Paso a paso (Wait)
-                </button>
-              </div>
-            </div>
-
-            {/* Difficulty profile */}
-            <div className="control-group">
-              <span className="field-label">Perfil</span>
-              <div className="segmented">
-                {PROFILES.map((p) => (
                   <button
-                    key={p}
                     type="button"
-                    disabled={isPlaying || packLocked}
-                    className={`seg-btn ${profile === p ? 'active' : ''}`}
-                    onClick={() => setProfile(p)}
+                    className={`btn-hairline ${metronomeMuted ? 'muted' : ''}`}
+                    onClick={handleMetronomeToggle}
+                    aria-pressed={!metronomeMuted}
                   >
-                    {p}
+                    {metronomeMuted ? 'Metrónomo: Off' : 'Metrónomo: On'}
                   </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Practice Speed 40% - 120% */}
-            <div className="control-group">
-              <label htmlFor="speed-range" className="field-label">
-                Velocidad{' '}
-                <strong className="tabular">{Math.round(speedFactor * 100)}%</strong>
-              </label>
-              <input
-                id="speed-range"
-                type="range"
-                min={0.4}
-                max={1.2}
-                step={0.05}
-                value={speedFactor}
-                disabled={isPlaying || packLocked}
-                onChange={(e) => setSpeedFactor(Number(e.target.value))}
-                className="slider-editorial"
-              />
-              <div className="speed-presets">
-                {SPEED_PRESETS.map((s) => (
                   <button
-                    key={s}
                     type="button"
-                    disabled={isPlaying || packLocked}
-                    className={`chip-btn tabular ${
-                      Math.abs(speedFactor - s) < 0.01 ? 'active' : ''
-                    }`}
-                    onClick={() => setSpeedFactor(s)}
+                    className={`btn-hairline ${countInEnabled ? 'active-toggle' : ''}`}
+                    disabled={isPlaying}
+                    onClick={() => setCountInEnabled((v) => !v)}
+                    aria-pressed={countInEnabled}
+                    title="Conteo previo audible y visual de 1 compás antes de iniciar práctica o ejemplo"
                   >
-                    {Math.round(s * 100)}%
+                    {countInEnabled ? 'Conteo: 1 compás' : 'Sin conteo'}
                   </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Advanced Metronome: Subdivision + Mute Bars */}
-            <div className="control-group">
-              <label htmlFor="subdiv-select" className="field-label">
-                Subdivisión
-              </label>
-              <select
-                id="subdiv-select"
-                className="select-editorial select-compact"
-                value={subdivisionMode}
-                disabled={isPlaying}
-                onChange={(e) => setSubdivisionMode(e.target.value as SubdivisionMode)}
-              >
-                <option value="off">Pulso</option>
-                <option value="eighth">Corcheas</option>
-                <option value="sixteenth">Semicorcheas</option>
-                <option value="triplet">Tresillos</option>
-              </select>
-
-              <label htmlFor="mute-bars-select" className="field-label">
-                Mute Bars
-              </label>
-              <select
-                id="mute-bars-select"
-                className="select-editorial select-compact"
-                value={mutePreset}
-                disabled={isPlaying}
-                onChange={(e) => setMutePreset(e.target.value as MutePresetKey)}
-              >
-                <option value="off">Off</option>
-                <option value="2_2">2+2</option>
-                <option value="4_2">4+2</option>
-                <option value="random">Aleatorio</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="control-row control-row-secondary">
-            {/* A-B Loop */}
-            <div className="control-group">
-              <label className="checkbox-editorial">
-                <input
-                  type="checkbox"
-                  checked={loopEnabled}
-                  disabled={isPlaying || availableMeasures.length < 1 || practiceMode === 'wait_mode'}
-                  onChange={(e) => setLoopEnabled(e.target.checked)}
-                />
-                <span>Bucle A-B</span>
-              </label>
-              <select
-                aria-label="Compás inicial del bucle"
-                className="select-editorial select-compact tabular"
-                value={loopStartMeasure}
-                disabled={isPlaying || !loopEnabled}
-                onChange={(e) => setLoopStartMeasure(Number(e.target.value))}
-              >
-                {availableMeasures.map((m) => (
-                  <option key={`start-${m}`} value={m}>
-                    C.{m}
-                  </option>
-                ))}
-              </select>
-              <span className="range-sep">–</span>
-              <select
-                aria-label="Compás final del bucle"
-                className="select-editorial select-compact tabular"
-                value={loopEndMeasure}
-                disabled={isPlaying || !loopEnabled}
-                onChange={(e) => setLoopEndMeasure(Number(e.target.value))}
-              >
-                {availableMeasures.map((m) => (
-                  <option key={`end-${m}`} value={m}>
-                    C.{m}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* 1 Voice / 2 Hands & Rhythmic / Melodic */}
-            <div className="control-group">
-              <div className="segmented">
-                <button
-                  type="button"
-                  disabled={isPlaying}
-                  className={`seg-btn ${!twoHandMode ? 'active' : ''}`}
-                  onClick={() => setTwoHandMode(false)}
-                >
-                  1 Voz
-                </button>
-                <button
-                  type="button"
-                  disabled={isPlaying}
-                  className={`seg-btn ${twoHandMode ? 'active' : ''}`}
-                  onClick={() => setTwoHandMode(true)}
-                  title="Tecla F = Mano Izquierda (Voz 2) · Tecla J = Mano Derecha (Voz 1)"
-                >
-                  2 Manos (F Izq · J Der)
-                </button>
+                </div>
               </div>
 
-              <div className="segmented">
-                <button
-                  type="button"
-                  disabled={isPlaying}
-                  className={`seg-btn ${!melodicMode ? 'active' : ''}`}
-                  onClick={() => setMelodicMode(false)}
-                >
-                  Rítmico
-                </button>
-                <button
-                  type="button"
-                  disabled={isPlaying || !hasMelodicPitch}
-                  className={`seg-btn ${melodicMode && hasMelodicPitch ? 'active' : ''}`}
-                  onClick={() => setMelodicMode(true)}
-                  title={
-                    hasMelodicPitch
-                      ? 'Evalúa afinación (YIN en micrófono o nota MIDI)'
-                      : 'Esta partitura no contiene alturas melódicas'
-                  }
-                >
-                  Melódico
-                </button>
-              </div>
-            </div>
-
-            {/* Input Source & Dynamics */}
-            <div className="control-group">
-              <span className="field-label">Entrada</span>
-              <div className="segmented">
-                <button
-                  type="button"
-                  className={`seg-btn ${inputSource === 'keyboard' ? 'active' : ''}`}
-                  onClick={() => void handleInputSourceChange('keyboard')}
-                >
-                  Teclado PC
-                </button>
-                <button
-                  type="button"
-                  className={`seg-btn ${inputSource === 'midi' ? 'active' : ''}`}
-                  onClick={() => void handleInputSourceChange('midi')}
-                >
-                  MIDI
-                </button>
-                <button
-                  type="button"
-                  className={`seg-btn ${inputSource === 'microphone' ? 'active' : ''}`}
-                  onClick={() => void handleInputSourceChange('microphone')}
-                >
-                  Micrófono
-                </button>
-              </div>
-
-              {inputSource === 'midi' && (
-                <select
-                  aria-label="Puerto MIDI"
-                  className="select-editorial select-compact"
-                  value={selectedMidiPortId}
-                  onChange={(e) => void handleMidiPortChange(e.target.value)}
-                >
-                  {midiPorts.length === 0 ? (
-                    <option value="">Sin puertos MIDI</option>
-                  ) : (
-                    midiPorts.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))
+              {(capabilities.canUseWaitMode ||
+                capabilities.canChangeProfile ||
+                capabilities.canChangeSpeed ||
+                capabilities.canUseSubdivision ||
+                capabilities.canUseMuteBars) && (
+                <div className="control-row control-row-secondary">
+                  {/* Practice Mode */}
+                  {capabilities.canUseWaitMode && (
+                    <div className="control-group">
+                      <span className="field-label">Modo</span>
+                      <div className="segmented">
+                        <button
+                          type="button"
+                          disabled={isPlaying}
+                          className={`seg-btn ${practiceMode === 'a_tempo' ? 'active' : ''}`}
+                          onClick={() => setPracticeMode('a_tempo')}
+                        >
+                          A Tempo
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isPlaying || (packLocked && !activeCloudAssignment)}
+                          className={`seg-btn ${practiceMode === 'wait_mode' ? 'active' : ''}`}
+                          onClick={() => setPracticeMode('wait_mode')}
+                        >
+                          Paso a paso (Wait)
+                        </button>
+                      </div>
+                    </div>
                   )}
-                </select>
+
+                  {/* Difficulty profile */}
+                  {capabilities.canChangeProfile && (
+                    <div className="control-group">
+                      <span className="field-label">Perfil</span>
+                      <div className="segmented">
+                        {PROFILES.map((p) => (
+                          <button
+                            key={p}
+                            type="button"
+                            disabled={isPlaying || packLocked}
+                            className={`seg-btn ${profile === p ? 'active' : ''}`}
+                            onClick={() => setProfile(p)}
+                          >
+                            {p}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Practice Speed 40% - 120% */}
+                  {capabilities.canChangeSpeed && (
+                    <div className="control-group">
+                      <label htmlFor="speed-range" className="field-label">
+                        Velocidad{' '}
+                        <strong className="tabular">{Math.round(speedFactor * 100)}%</strong>
+                      </label>
+                      <input
+                        id="speed-range"
+                        type="range"
+                        min={0.4}
+                        max={1.2}
+                        step={0.05}
+                        value={speedFactor}
+                        disabled={isPlaying || packLocked}
+                        onChange={(e) => setSpeedFactor(Number(e.target.value))}
+                        className="slider-editorial"
+                      />
+                      <div className="speed-presets">
+                        {SPEED_PRESETS.map((s) => (
+                          <button
+                            key={s}
+                            type="button"
+                            disabled={isPlaying || packLocked}
+                            className={`chip-btn tabular ${
+                              Math.abs(speedFactor - s) < 0.01 ? 'active' : ''
+                            }`}
+                            onClick={() => setSpeedFactor(s)}
+                          >
+                            {Math.round(s * 100)}%
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Advanced Metronome: Subdivision + Mute Bars */}
+                  {(capabilities.canUseSubdivision || capabilities.canUseMuteBars) && (
+                    <div className="control-group">
+                      {capabilities.canUseSubdivision && (
+                        <>
+                          <label htmlFor="subdiv-select" className="field-label">
+                            Subdivisión
+                          </label>
+                          <select
+                            id="subdiv-select"
+                            className="select-editorial select-compact"
+                            value={subdivisionMode}
+                            disabled={isPlaying}
+                            onChange={(e) =>
+                              setSubdivisionMode(e.target.value as SubdivisionMode)
+                            }
+                          >
+                            <option value="off">Pulso</option>
+                            <option value="eighth">Corcheas</option>
+                            <option value="sixteenth">Semicorcheas</option>
+                            <option value="triplet">Tresillos</option>
+                          </select>
+                        </>
+                      )}
+
+                      {capabilities.canUseMuteBars && (
+                        <>
+                          <label htmlFor="mute-bars-select" className="field-label">
+                            Mute Bars
+                          </label>
+                          <select
+                            id="mute-bars-select"
+                            className="select-editorial select-compact"
+                            value={mutePreset}
+                            disabled={isPlaying}
+                            onChange={(e) => setMutePreset(e.target.value as MutePresetKey)}
+                          >
+                            <option value="off">Off</option>
+                            <option value="2_2">2+2</option>
+                            <option value="4_2">4+2</option>
+                            <option value="random">Aleatorio</option>
+                          </select>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
               )}
 
-              <label
-                className="checkbox-editorial"
-                title="Se desactiva por defecto en Teclado PC porque no mide velocidad real"
-              >
-                <input
-                  type="checkbox"
-                  checked={evaluateDynamics}
-                  disabled={isPlaying}
-                  onChange={(e) => setEvaluateDynamics(e.target.checked)}
-                />
-                <span>Dinámicas</span>
-              </label>
-            </div>
-          </div>
-        </section>
-      )}
+              <div className="control-row control-row-secondary">
+                {/* A-B Loop */}
+                {capabilities.canUseLoop && (
+                  <div className="control-group">
+                    <label className="checkbox-editorial">
+                      <input
+                        type="checkbox"
+                        checked={loopEnabled}
+                        disabled={
+                          isPlaying ||
+                          availableMeasures.length < 1 ||
+                          practiceMode === 'wait_mode'
+                        }
+                        onChange={(e) => setLoopEnabled(e.target.checked)}
+                      />
+                      <span>Bucle A-B</span>
+                    </label>
+                    <select
+                      aria-label="Compás inicial del bucle"
+                      className="select-editorial select-compact tabular"
+                      value={loopStartMeasure}
+                      disabled={isPlaying || !loopEnabled}
+                      onChange={(e) => setLoopStartMeasure(Number(e.target.value))}
+                    >
+                      {availableMeasures.map((m) => (
+                        <option key={`start-${m}`} value={m}>
+                          C.{m}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="range-sep">–</span>
+                    <select
+                      aria-label="Compás final del bucle"
+                      className="select-editorial select-compact tabular"
+                      value={loopEndMeasure}
+                      disabled={isPlaying || !loopEnabled}
+                      onChange={(e) => setLoopEndMeasure(Number(e.target.value))}
+                    >
+                      {availableMeasures.map((m) => (
+                        <option key={`end-${m}`} value={m}>
+                          C.{m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {/* 1 Voice / 2 Hands & Rhythmic / Melodic */}
+                {(capabilities.canToggleTwoHand || capabilities.canToggleMelodic) && (
+                  <div className="control-group">
+                    {capabilities.canToggleTwoHand && (
+                      <div className="segmented">
+                        <button
+                          type="button"
+                          disabled={isPlaying}
+                          className={`seg-btn ${!twoHandMode ? 'active' : ''}`}
+                          onClick={() => setTwoHandMode(false)}
+                        >
+                          1 Voz
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isPlaying}
+                          className={`seg-btn ${twoHandMode ? 'active' : ''}`}
+                          onClick={() => setTwoHandMode(true)}
+                          title="Tecla F = Mano Izquierda (Voz 2) · Tecla J = Mano Derecha (Voz 1)"
+                        >
+                          2 Manos (F Izq · J Der)
+                        </button>
+                      </div>
+                    )}
+
+                    {capabilities.canToggleMelodic && (
+                      <div className="segmented">
+                        <button
+                          type="button"
+                          disabled={isPlaying}
+                          className={`seg-btn ${!melodicMode ? 'active' : ''}`}
+                          onClick={() => setMelodicMode(false)}
+                        >
+                          Rítmico
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isPlaying || !hasMelodicPitch}
+                          className={`seg-btn ${melodicMode && hasMelodicPitch ? 'active' : ''}`}
+                          onClick={() => setMelodicMode(true)}
+                          title={
+                            hasMelodicPitch
+                              ? 'Evalúa afinación (YIN en micrófono o nota MIDI)'
+                              : 'Esta partitura no contiene alturas melódicas'
+                          }
+                        >
+                          Melódico
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Input Source & Dynamics */}
+                <div className="control-group">
+                  <span className="field-label">Entrada</span>
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={`seg-btn ${inputSource === 'keyboard' ? 'active' : ''}`}
+                      onClick={() => void handleInputSourceChange('keyboard')}
+                    >
+                      Teclado PC
+                    </button>
+                    <button
+                      type="button"
+                      className={`seg-btn ${inputSource === 'midi' ? 'active' : ''}`}
+                      onClick={() => void handleInputSourceChange('midi')}
+                    >
+                      MIDI
+                    </button>
+                    <button
+                      type="button"
+                      className={`seg-btn ${inputSource === 'microphone' ? 'active' : ''}`}
+                      onClick={() => void handleInputSourceChange('microphone')}
+                    >
+                      Micrófono
+                    </button>
+                  </div>
+
+                  {inputSource === 'midi' && (
+                    <select
+                      aria-label="Puerto MIDI"
+                      className="select-editorial select-compact"
+                      value={selectedMidiPortId}
+                      onChange={(e) => void handleMidiPortChange(e.target.value)}
+                    >
+                      {midiPorts.length === 0 ? (
+                        <option value="">Sin puertos MIDI</option>
+                      ) : (
+                        midiPorts.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  )}
+
+                  {capabilities.canToggleDynamics && (
+                    <label
+                      className="checkbox-editorial"
+                      title="Se desactiva por defecto en Teclado PC porque no mide velocidad real"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={evaluateDynamics}
+                        disabled={isPlaying}
+                        onChange={(e) => setEvaluateDynamics(e.target.checked)}
+                      />
+                      <span>Dinámicas</span>
+                    </label>
+                  )}
+                </div>
+              </div>
+            </section>
+          )}
 
       {showMicHeadphonesWarning && (
         <div className="inline-alert warning">
@@ -1553,6 +2011,8 @@ export default function App() {
           />
         </div>
       </main>
+        </>
+      )}
 
       <footer className="status-footer">
         <span>
@@ -1578,44 +2038,100 @@ export default function App() {
       <CalibrationModal
         open={calibrationOpen}
         engine={engine}
+        hideTeacherControls={!capabilities.canEditTeacherPin}
         onClose={() => setCalibrationOpen(false)}
         onSaved={handleCalibrationSaved}
       />
 
-      <RhythmPackModal
-        open={packModalOpen}
-        libraryScores={LIBRARY_OPTIONS}
-        studentProfile={studentProfile}
-        onProfileChange={setStudentProfile}
-        activePack={activePack}
-        activePackItemId={activePackItemId}
-        attemptsByItemId={attemptsByItemId}
-        history={history}
-        onClearHistory={() => {
-          clearPracticeHistory();
-          setHistory([]);
-        }}
-        onLoadPack={(pack) => setActivePack(pack)}
-        onClearPack={() => {
-          setActivePack(null);
-          setActivePackItemId(null);
-        }}
-        onStartPackItem={handleStartPackItem}
-        onClose={() => setPackModalOpen(false)}
-      />
+      {capabilities.canUsePackBuilder && (
+        <RhythmPackModal
+          open={packModalOpen}
+          libraryScores={LIBRARY_OPTIONS}
+          studentProfile={studentProfile}
+          onProfileChange={setStudentProfile}
+          activePack={activePack}
+          activePackItemId={activePackItemId}
+          attemptsByItemId={attemptsByItemId}
+          history={history}
+          onClearHistory={() => {
+            clearPracticeHistory();
+            setHistory([]);
+          }}
+          onLoadPack={(pack) => setActivePack(pack)}
+          onClearPack={() => {
+            setActivePack(null);
+            setActivePackItemId(null);
+          }}
+          onStartPackItem={handleStartPackItem}
+          onClose={() => setPackModalOpen(false)}
+        />
+      )}
+
+      {capabilities.canOpenTeacherDashboard && (
+        <TeacherDashboard
+          open={teacherDashboardOpen}
+          backend={classroomBackend}
+          cloudSettings={cloudSettings}
+          onCloudSettingsChange={handleCloudSettingsChange}
+          libraryScores={LIBRARY_OPTIONS}
+          onClose={() => setTeacherDashboardOpen(false)}
+        />
+      )}
 
       {report && (
         <ReportView
           report={report}
           scoreTitle={scoreIr?.metadata.title || 'Sesión de práctica'}
           speedFactor={speedFactor}
-          studentName={studentProfile.studentName}
-          studentCourse={studentProfile.studentCourse}
+          studentName={studentCloudSession.studentName || studentProfile.studentName}
+          studentCourse={studentCourseView?.course.name || studentProfile.studentCourse}
+          hideRawExports={!capabilities.canExportRawFiles}
+          onCertifySubmission={
+            activeRoleView === 'student' && activeCloudAssignment && studentCourseView
+              ? () => {
+                  const targetReport = report;
+                  setReport(null);
+                  openCertificationForReport(targetReport);
+                }
+              : undefined
+          }
+          certifyLabel="Enviar y certificar entrega"
           onClose={() => setReport(null)}
           onPracticeAgain={() => {
             setReport(null);
             void handleStart();
           }}
+        />
+      )}
+
+      {certificationOpen && certReport && activeCloudAssignment && studentCourseView && (
+        <CertificationModal
+          open={certificationOpen}
+          report={certReport}
+          assignment={activeCloudAssignment}
+          courseName={studentCourseView.course.name}
+          attemptNumberPreview={
+            (studentCourseView.progress_by_assignment[activeCloudAssignment.assignment_id]
+              ?.attempts_used ?? 0) + 1
+          }
+          maxAttempts={activeCloudAssignment.max_attempts}
+          studentName={studentCloudSession.studentName}
+          studentEmail={studentCloudSession.studentEmail}
+          isSubmitting={isCertSubmitting}
+          receipt={certReceipt}
+          queuedOffline={certQueuedOffline}
+          errorMessage={certError}
+          onSubmitAndCertify={() => void handleSubmitAndCertify()}
+          onRetrySync={() => void handleSyncQueueNow()}
+          onBackToUnits={() => void handleBackToUnits()}
+          onPracticeAgain={() => {
+            setCertificationOpen(false);
+            setCertReceipt(null);
+            setCertQueuedOffline(null);
+            setCertError(null);
+            void handleStart();
+          }}
+          onClose={() => setCertificationOpen(false)}
         />
       )}
     </div>

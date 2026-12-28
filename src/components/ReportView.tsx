@@ -21,6 +21,9 @@ interface ReportViewProps {
   studentCourse?: string;
   onPracticeAgain: () => void;
   onClose: () => void;
+  onCertifySubmission?: () => void;
+  certifyLabel?: string;
+  hideRawExports?: boolean;
 }
 
 const TENDENCY_LABELS: Record<PedagogicalReport['tendency'], string> = {
@@ -267,6 +270,9 @@ export function ReportView({
   studentCourse,
   onPracticeAgain,
   onClose,
+  onCertifySubmission,
+  certifyLabel,
+  hideRawExports = false,
 }: ReportViewProps) {
   const [scatterCentered, setScatterCentered] = useState(false);
 
@@ -619,12 +625,16 @@ export function ReportView({
 
         <footer className="modal-footer modal-footer-split">
           <div className="footer-left-actions">
-            <button type="button" className="btn-hairline btn-sm" onClick={handleExportJSON}>
-              Exportar JSON
-            </button>
-            <button type="button" className="btn-hairline btn-sm" onClick={handleExportCSV}>
-              Exportar CSV
-            </button>
+            {!hideRawExports && (
+              <>
+                <button type="button" className="btn-hairline btn-sm" onClick={handleExportJSON}>
+                  Exportar JSON
+                </button>
+                <button type="button" className="btn-hairline btn-sm" onClick={handleExportCSV}>
+                  Exportar CSV
+                </button>
+              </>
+            )}
             <button type="button" className="btn-hairline btn-sm" onClick={handlePrintPDF}>
               Imprimir PDF
             </button>
@@ -633,9 +643,22 @@ export function ReportView({
             <button type="button" className="btn-hairline" onClick={onClose}>
               Cerrar
             </button>
-            <button type="button" className="btn-primary" onClick={onPracticeAgain}>
+            <button
+              type="button"
+              className={onCertifySubmission ? 'btn-hairline' : 'btn-primary'}
+              onClick={onPracticeAgain}
+            >
               Volver a practicar
             </button>
+            {onCertifySubmission && (
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={onCertifySubmission}
+              >
+                {certifyLabel ?? 'Enviar y certificar entrega'}
+              </button>
+            )}
           </div>
         </footer>
       </div>

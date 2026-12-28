@@ -25,6 +25,7 @@ interface CalibrationModalProps {
   engine: IAudioEngine;
   onClose: () => void;
   onSaved: (offsetMs: number, micCal: MicCalibration) => void;
+  hideTeacherControls?: boolean;
 }
 
 type ModalTab = 'loopback' | 'audio_only' | 'microphone';
@@ -46,6 +47,7 @@ export function CalibrationModal({
   engine,
   onClose,
   onSaved,
+  hideTeacherControls = false,
 }: CalibrationModalProps) {
   const [tab, setTab] = useState<ModalTab>('loopback');
 
@@ -430,27 +432,40 @@ export function CalibrationModal({
         </header>
 
         {/* Teacher Lock Bar */}
-        <div className={`teacher-lock-bar ${locked ? 'locked' : ''}`}>
-          <div className="teacher-lock-status">
-            <span>{locked ? 'Candado de Docente: ACTIVO (solo lectura)' : 'Candado de Docente: desbloqueado'}</span>
-            <span className="pill-offset tabular">
-              Offset guardado: {formatSignedMs(savedOffsetMs)}
-            </span>
+        {!hideTeacherControls ? (
+          <div className={`teacher-lock-bar ${locked ? 'locked' : ''}`}>
+            <div className="teacher-lock-status">
+              <span>{locked ? 'Candado de Docente: ACTIVO (solo lectura)' : 'Candado de Docente: desbloqueado'}</span>
+              <span className="pill-offset tabular">
+                Offset guardado: {formatSignedMs(savedOffsetMs)}
+              </span>
+            </div>
+            <div className="teacher-lock-controls">
+              <input
+                type="password"
+                className="input-editorial"
+                placeholder={locked ? 'PIN docente' : 'PIN (4+ car.)'}
+                value={pinInput}
+                onChange={(e) => setPinInput(e.target.value)}
+                aria-label="PIN de docente"
+              />
+              <button type="button" className="btn-hairline btn-sm" onClick={handleToggleLock}>
+                {locked ? 'Desbloquear' : 'Bloquear con PIN'}
+              </button>
+            </div>
           </div>
-          <div className="teacher-lock-controls">
-            <input
-              type="password"
-              className="input-editorial"
-              placeholder={locked ? 'PIN docente' : 'PIN (4+ car.)'}
-              value={pinInput}
-              onChange={(e) => setPinInput(e.target.value)}
-              aria-label="PIN de docente"
-            />
-            <button type="button" className="btn-hairline btn-sm" onClick={handleToggleLock}>
-              {locked ? 'Desbloquear' : 'Bloquear con PIN'}
-            </button>
-          </div>
-        </div>
+        ) : (
+          locked && (
+            <div className="teacher-lock-bar locked">
+              <div className="teacher-lock-status">
+                <span>Calibración bloqueada por el docente (solo lectura)</span>
+                <span className="pill-offset tabular">
+                  Offset guardado: {formatSignedMs(savedOffsetMs)}
+                </span>
+              </div>
+            </div>
+          )
+        )}
 
         <div className="modal-tabs">
           <button
@@ -708,57 +723,59 @@ export function CalibrationModal({
               </div>
 
               {/* Presets por equipo */}
-              <div className="cal-preset-row">
-                <span className="field-label">Presets por equipo</span>
-                {presets.length === 0 ? (
-                  <span className="cal-hint">Sin presets guardados aún.</span>
-                ) : (
-                  presets.map((p) => (
-                    <span key={p.id} className="preset-chip">
-                      <button
-                        type="button"
-                        className="btn-icon"
-                        style={{ width: 'auto', height: 'auto', padding: 0, fontSize: '11px' }}
-                        disabled={locked}
-                        onClick={() => handleApplyPreset(p)}
-                        title={`${DEVICE_LATENCY_BOUNDS[p.device_type]?.label ?? p.device_type}`}
-                      >
-                        <strong>{p.label}</strong>{' '}
-                        <span className="tabular">{formatSignedMs(p.offset_ms)}</span>
-                      </button>
-                      {!locked && (
+              {!hideTeacherControls && (
+                <div className="cal-preset-row">
+                  <span className="field-label">Presets por equipo</span>
+                  {presets.length === 0 ? (
+                    <span className="cal-hint">Sin presets guardados aún.</span>
+                  ) : (
+                    presets.map((p) => (
+                      <span key={p.id} className="preset-chip">
                         <button
                           type="button"
-                          className="preset-chip-del"
-                          aria-label={`Eliminar preset ${p.label}`}
-                          onClick={() => handleDeletePreset(p.id)}
+                          className="btn-icon"
+                          style={{ width: 'auto', height: 'auto', padding: 0, fontSize: '11px' }}
+                          disabled={locked}
+                          onClick={() => handleApplyPreset(p)}
+                          title={`${DEVICE_LATENCY_BOUNDS[p.device_type]?.label ?? p.device_type}`}
                         >
-                          ✕
+                          <strong>{p.label}</strong>{' '}
+                          <span className="tabular">{formatSignedMs(p.offset_ms)}</span>
                         </button>
-                      )}
-                    </span>
-                  ))
-                )}
-                {!locked && (
-                  <>
-                    <input
-                      type="text"
-                      className="input-editorial"
-                      style={{ width: 140 }}
-                      placeholder="Ej. Sala 3 · Yamaha"
-                      value={newPresetLabel}
-                      onChange={(e) => setNewPresetLabel(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="btn-hairline btn-sm"
-                      onClick={handleSavePreset}
-                    >
-                      Guardar preset
-                    </button>
-                  </>
-                )}
-              </div>
+                        {!locked && (
+                          <button
+                            type="button"
+                            className="preset-chip-del"
+                            aria-label={`Eliminar preset ${p.label}`}
+                            onClick={() => handleDeletePreset(p.id)}
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </span>
+                    ))
+                  )}
+                  {!locked && (
+                    <>
+                      <input
+                        type="text"
+                        className="input-editorial"
+                        style={{ width: 140 }}
+                        placeholder="Ej. Sala 3 · Yamaha"
+                        value={newPresetLabel}
+                        onChange={(e) => setNewPresetLabel(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="btn-hairline btn-sm"
+                        onClick={handleSavePreset}
+                      >
+                        Guardar preset
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
             </>
           )}
 
