@@ -1,0 +1,171 @@
+use crate::audio::clock::MasterAudioClock;
+use crate::input::{InputEventType, InputSource, RawInputEvent};
+use midir::{Ignore, MidiInput, MidiInputConnection};
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+/// Descriptor for an available system MIDI input port.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MidiPortInfo {
+    pub index: usize,
+    pub name: String,
+}
+
+/// Parses a raw MIDI channel message into `(event_type, velocity_norm, midi_note)`.
+///
+/// - `0x90` with `velocity 1..=127` -> `Onset`, `velocity / 127.0`
+/// - `0x90` with `velocity == 0` -> `Release`, `0.0`
+/// - `0x80` -> `Release`, `0.0`
+pub fn parse_midi_message(message: &[u8]) -> Option<(InputEventType, f32, u8)> {
+    if message.len() < 3 {
+        return None;
+    }
+    let status = message[0] & 0xF0;
+    let note = message[1] & 0x7F;
+    let velocity = message[2] & 0x7F;
+
+    match status {
+        0x90 => {
+            if velocity > 0 {
+                Some((InputEventType::Onset, (velocity as f32) / 127.0, note))
+            } else {
+                Some((InputEventType::Release, 0.0, note))
+            }
+        }
+        0x80 => Some((InputEventType::Release, 0.0, note)),
+        _ => None,
+    }
+}
+
+/// Manages enumerating and connecting to a native MIDI input device via `midir`.
+pub struct MidiInputManager {
+    connection: Option<MidiInputConnection<()>>,
+    connected_port: Option<MidiPortInfo>,
+}
+
+impl Default for MidiInputManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MidiInputManager {
+    pub fn new() -> Self {
+        Self {
+            connection: None,
+            connected_port: None,
+        }
+    }
+
+    /// Lists all currently available MIDI input ports.
+    pub fn list_ports() -> Result<Vec<MidiPortInfo>, String> {
+        let mut midi_in =
+            MidiInput::new("rhythm-academy-list").map_err(|e| format!("MIDI init error: {e}"))?;
+        midi_in.ignore(Ignore::None);
+
+        let ports = midi_in.ports();
+        let mut result = Vec::with_capacity(ports.len());
+        for (index, port) in ports.iter().enumerate() {
+            let name = midi_in
+                .port_name(port)
+                .unwrap_or_else(|_| format!("MIDI Port {index}"));
+            result.push(MidiPortInfo { index, name });
+        }
+        Ok(result)
+    }
+
+    /// Connects to the specified MIDI port index and stamps events with `clock.now_us()`.
+    pub fn connect<F>(
+        &mut self,
+        port_index: usize,
+        clock: Arc<MasterAudioClock>,
+        on_event: F,
+    ) -> Result<MidiPortInfo, String>
+    where
+        F: Fn(RawInputEvent) + Send + 'static,
+    {
+        self.disconnect();
+
+        let mut midi_in =
+            MidiInput::new("rhythm-academy-input").map_err(|e| format!("MIDI init error: {e}"))?;
+        midi_in.ignore(Ignore::Sysex | Ignore::Time | Ignore::ActiveSense);
+
+        let ports = midi_in.ports();
+        let port = ports
+            .get(port_index)
+            .ok_or_else(|| format!("MIDI port index {port_index} not found"))?;
+        let name = midi_in
+            .port_name(port)
+            .unwrap_or_else(|_| format!("MIDI Port {port_index}"));
+        let port_info = MidiPortInfo {
+            index: port_index,
+            name,
+        };
+
+        let connection = midi_in
+            .connect(
+                port,
+                "rhythm-academy-in",
+                move |_midi_stamp_us, message, _| {
+                    if let Some((event_type, velocity_norm, midi_note)) =
+                        parse_midi_message(message)
+                    {
+                        let timestamp_us = clock.now_us();
+                        let event = RawInputEvent::new(
+                            timestamp_us,
+                            event_type,
+                            velocity_norm,
+                            Some(midi_note),
+                            InputSource::Midi,
+                        );
+                        on_event(event);
+                    }
+                },
+                (),
+            )
+            .map_err(|e| format!("Failed to connect MIDI port: {e}"))?;
+
+        self.connection = Some(connection);
+        self.connected_port = Some(port_info.clone());
+        Ok(port_info)
+    }
+
+    /// Disconnects the currently open MIDI input port, if any.
+    pub fn disconnect(&mut self) {
+        if let Some(conn) = self.connection.take() {
+            conn.close();
+        }
+        self.connected_port = None;
+    }
+
+    /// Returns metadata for the currently connected MIDI port, if any.
+    pub fn connected_port(&self) -> Option<&MidiPortInfo> {
+        self.connected_port.as_ref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_note_on_note_off_and_zero_velocity_note_on() {
+        // Channel 1 Note On, middle C (60), velocity 100.
+        let on = parse_midi_message(&[0x90, 60, 100]).unwrap();
+        assert_eq!(on.0, InputEventType::Onset);
+        assert!((on.1 - (100.0 / 127.0)).abs() < 1e-6);
+        assert_eq!(on.2, 60);
+
+        // Channel 4 Note On, velocity 0 -> release.
+        let rel_zero = parse_midi_message(&[0x93, 64, 0]).unwrap();
+        assert_eq!(rel_zero, (InputEventType::Release, 0.0, 64));
+
+        // Channel 1 Note Off.
+        let off = parse_midi_message(&[0x80, 60, 42]).unwrap();
+        assert_eq!(off, (InputEventType::Release, 0.0, 60));
+
+        // Non-note message ignored.
+        assert!(parse_midi_message(&[0xB0, 64, 127]).is_none());
+        assert!(parse_midi_message(&[0xF8]).is_none());
+    }
+}

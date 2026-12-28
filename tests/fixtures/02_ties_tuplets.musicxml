@@ -1,0 +1,273 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">
+<score-partwise version="4.0">
+  <work>
+    <work-title>02 Ties, Tuplets and Repeats</work-title>
+  </work>
+  <identification>
+    <creator type="composer">RhythmAcademy</creator>
+  </identification>
+  <part-list>
+    <score-part id="P1">
+      <part-name>Rhythm Study</part-name>
+    </score-part>
+  </part-list>
+  <part id="P1">
+    <measure number="1">
+      <barline location="left">
+        <bar-style>heavy-light</bar-style>
+        <repeat direction="forward"/>
+      </barline>
+      <attributes>
+        <divisions>60</divisions>
+        <key>
+          <fifths>0</fifths>
+        </key>
+        <time>
+          <beats>4</beats>
+          <beat-type>4</beat-type>
+        </time>
+        <clef>
+          <sign>G</sign>
+          <line>2</line>
+        </clef>
+      </attributes>
+      <direction placement="above">
+        <direction-type>
+          <metronome>
+            <beat-unit>quarter</beat-unit>
+            <per-minute>120</per-minute>
+          </metronome>
+        </direction-type>
+        <sound tempo="120"/>
+      </direction>
+      <direction placement="below">
+        <direction-type>
+          <dynamics>
+            <mf/>
+          </dynamics>
+        </direction-type>
+      </direction>
+      <note id="t1_n1">
+        <pitch><step>C</step><octave>4</octave></pitch>
+        <duration>30</duration>
+        <voice>1</voice>
+        <type>eighth</type>
+      </note>
+      <note id="t1_n2">
+        <pitch><step>D</step><octave>4</octave></pitch>
+        <duration>60</duration>
+        <voice>1</voice>
+        <type>quarter</type>
+      </note>
+      <note id="t1_n3">
+        <pitch><step>E</step><octave>4</octave></pitch>
+        <duration>60</duration>
+        <voice>1</voice>
+        <type>quarter</type>
+      </note>
+      <note id="t1_n4">
+        <pitch><step>F</step><octave>4</octave></pitch>
+        <duration>60</duration>
+        <voice>1</voice>
+        <type>quarter</type>
+      </note>
+      <note id="t1_n5">
+        <pitch><step>G</step><octave>4</octave></pitch>
+        <duration>30</duration>
+        <tie type="start"/>
+        <voice>1</voice>
+        <type>eighth</type>
+        <notations>
+          <tied type="start"/>
+        </notations>
+      </note>
+    </measure>
+    <measure number="2">
+      <note id="t2_n1">
+        <pitch><step>G</step><octave>4</octave></pitch>
+        <duration>30</duration>
+        <tie type="stop"/>
+        <voice>1</voice>
+        <type>eighth</type>
+        <beam number="1">begin</beam>
+        <notations>
+          <tied type="stop"/>
+        </notations>
+      </note>
+      <note id="t2_n2">
+        <pitch><step>A</step><octave>4</octave></pitch>
+        <duration>30</duration>
+        <voice>1</voice>
+        <type>eighth</type>
+        <beam number="1">end</beam>
+      </note>
+      <note id="t2_n3">
+        <pitch><step>G</step><octave>4</octave></pitch>
+        <duration>60</duration>
+        <voice>1</voice>
+        <type>quarter</type>
+      </note>
+      <note id="t2_n4">
+        <pitch><step>F</step><octave>4</octave></pitch>
+        <duration>20</duration>
+        <voice>1</voice>
+        <type>eighth</type>
+        <time-modification>
+          <actual-notes>3</actual-notes>
+          <normal-notes>2</normal-notes>
+        </time-modification>
+        <beam number="1">begin</beam>
+        <notations>
+          <tuplet type="start" bracket="yes"/>
+        </notations>
+      </note>
+      <note id="t2_n5">
+        <pitch><step>E</step><octave>4</octave></pitch>
+        <duration>20</duration>
+        <voice>1</voice>
+        <type>eighth</type>
+        <time-modification>
+          <actual-notes>3</actual-notes>
+          <normal-notes>2</normal-notes>
+        </time-modification>
+        <beam number="1">continue</beam>
+      </note>
+      <note id="t2_n6">
+        <pitch><step>D</step><octave>4</octave></pitch>
+        <duration>20</duration>
+        <voice>1</voice>
+        <type>eighth</type>
+        <time-modification>
+          <actual-notes>3</actual-notes>
+          <normal-notes>2</normal-notes>
+        </time-modification>
+        <beam number="1">end</beam>
+        <notations>
+          <tuplet type="stop"/>
+        </notations>
+      </note>
+      <note id="t2_n7">
+        <pitch><step>C</step><octave>4</octave></pitch>
+        <duration>60</duration>
+        <voice>1</voice>
+        <type>quarter</type>
+      </note>
+    </measure>
+    <measure number="3">
+      <barline location="left">
+        <ending number="1" type="start"/>
+      </barline>
+      <note id="t3_n1">
+        <pitch><step>C</step><octave>4</octave></pitch>
+        <duration>12</duration>
+        <voice>1</voice>
+        <type>16th</type>
+        <time-modification>
+          <actual-notes>5</actual-notes>
+          <normal-notes>4</normal-notes>
+        </time-modification>
+        <beam number="1">begin</beam>
+        <beam number="2">begin</beam>
+        <notations>
+          <tuplet type="start" bracket="yes"/>
+        </notations>
+      </note>
+      <note id="t3_n2">
+        <pitch><step>D</step><octave>4</octave></pitch>
+        <duration>12</duration>
+        <voice>1</voice>
+        <type>16th</type>
+        <time-modification>
+          <actual-notes>5</actual-notes>
+          <normal-notes>4</normal-notes>
+        </time-modification>
+        <beam number="1">continue</beam>
+        <beam number="2">continue</beam>
+      </note>
+      <note id="t3_n3">
+        <pitch><step>E</step><octave>4</octave></pitch>
+        <duration>12</duration>
+        <voice>1</voice>
+        <type>16th</type>
+        <time-modification>
+          <actual-notes>5</actual-notes>
+          <normal-notes>4</normal-notes>
+        </time-modification>
+        <beam number="1">continue</beam>
+        <beam number="2">continue</beam>
+      </note>
+      <note id="t3_n4">
+        <pitch><step>F</step><octave>4</octave></pitch>
+        <duration>12</duration>
+        <voice>1</voice>
+        <type>16th</type>
+        <time-modification>
+          <actual-notes>5</actual-notes>
+          <normal-notes>4</normal-notes>
+        </time-modification>
+        <beam number="1">continue</beam>
+        <beam number="2">continue</beam>
+      </note>
+      <note id="t3_n5">
+        <pitch><step>G</step><octave>4</octave></pitch>
+        <duration>12</duration>
+        <voice>1</voice>
+        <type>16th</type>
+        <time-modification>
+          <actual-notes>5</actual-notes>
+          <normal-notes>4</normal-notes>
+        </time-modification>
+        <beam number="1">end</beam>
+        <beam number="2">end</beam>
+        <notations>
+          <tuplet type="stop"/>
+        </notations>
+      </note>
+      <note id="t3_n6">
+        <pitch><step>A</step><octave>4</octave></pitch>
+        <duration>60</duration>
+        <voice>1</voice>
+        <type>quarter</type>
+      </note>
+      <note id="t3_n7">
+        <pitch><step>G</step><octave>4</octave></pitch>
+        <duration>120</duration>
+        <voice>1</voice>
+        <type>half</type>
+      </note>
+      <barline location="right">
+        <bar-style>light-heavy</bar-style>
+        <ending number="1" type="stop"/>
+        <repeat direction="backward"/>
+      </barline>
+    </measure>
+    <measure number="4">
+      <barline location="left">
+        <ending number="2" type="start"/>
+      </barline>
+      <note id="t4_n1">
+        <pitch><step>C</step><octave>4</octave></pitch>
+        <duration>60</duration>
+        <voice>1</voice>
+        <type>quarter</type>
+      </note>
+      <note id="t4_n2">
+        <pitch><step>E</step><octave>4</octave></pitch>
+        <duration>120</duration>
+        <voice>1</voice>
+        <type>half</type>
+      </note>
+      <note id="t4_n3">
+        <pitch><step>C</step><octave>4</octave></pitch>
+        <duration>60</duration>
+        <voice>1</voice>
+        <type>quarter</type>
+      </note>
+      <barline location="right">
+        <bar-style>light-heavy</bar-style>
+        <ending number="2" type="discontinue"/>
+      </barline>
+    </measure>
+  </part>
+</score-partwise>
