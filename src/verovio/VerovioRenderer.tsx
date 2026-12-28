@@ -258,6 +258,7 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
     const [currentPage, setCurrentPage] = useState(1);
     const [verovioVersion, setVerovioVersion] = useState<string | null>(null);
     const [activeRehearsalIdx, setActiveRehearsalIdx] = useState<number>(-1);
+    const [zoomMode, setZoomMode] = useState<'fit' | number>('fit');
 
     const timemapRef = useRef<VerovioTimemapEntry[]>([]);
     const pageAnchorsRef = useRef<AnchorPoint[]>([]);
@@ -267,11 +268,14 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
     const currentXmlJudgmentRef = useRef<Map<string, VisualFeedbackStatus>>(new Map());
     const activePassRef = useRef<number>(1);
     const activeHighlightIdsRef = useRef<Set<string>>(new Set());
+    const activePlayingXmlIdsRef = useRef<Set<string>>(new Set());
     const currentPageRef = useRef(1);
     const pageCountRef = useRef(1);
     const activeXmlRef = useRef<string>('');
     const measureWidthRef = useRef<number>(920);
     const lastAppliedPageSwitchRef = useRef<number>(0);
+
+    const ZOOM_STEPS = [100, 125, 150, 175, 200] as const;
 
     currentPageRef.current = currentPage;
     pageCountRef.current = pageCount;
@@ -326,6 +330,26 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
       });
     }, []);
 
+    const paintPlayingHighlights = useCallback((nextIds: Set<string>) => {
+      const svg = svgHostRef.current?.querySelector('svg');
+      if (!svg) return;
+      const prevIds = activePlayingXmlIdsRef.current;
+
+      prevIds.forEach((xmlId) => {
+        if (!nextIds.has(xmlId)) {
+          const el = findSvgElementById(svg, xmlId);
+          if (el) el.removeAttribute('data-playing-active');
+        }
+      });
+      nextIds.forEach((xmlId) => {
+        if (!prevIds.has(xmlId)) {
+          const el = findSvgElementById(svg, xmlId);
+          if (el) el.setAttribute('data-playing-active', 'true');
+        }
+      });
+      activePlayingXmlIdsRef.current = nextIds;
+    }, []);
+
     const rebuildAnchors = useCallback(() => {
       const host = svgHostRef.current;
       if (!host || !scoreIr) {
@@ -341,6 +365,7 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
         timemapRef.current
       );
       currentXmlJudgmentRef.current.clear();
+      activePlayingXmlIdsRef.current.clear();
       paintPassJudgmentsToDom(activePassRef.current);
       paintActiveHighlights();
     }, [scoreIr, paintPassJudgmentsToDom, paintActiveHighlights]);
@@ -363,27 +388,48 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
           const tk = await getVerovioToolkit();
           setVerovioVersion(tk.getVersion());
 
-          const scale = classroomMode
-            ? widthPx < 800 ? 44 : 52
-            : widthPx < 680 ? 34 : 42;
-          const verovioWidth = Math.max(1000, Math.round((widthPx * 100) / scale));
+          const baseScale = classroomMode
+            ? widthPx < 800
+              ? 68
+              : 78
+            : widthPx < 680
+              ? 54
+              : 64;
+          const effectiveScale =
+            zoomMode === 'fit'
+              ? baseScale
+              : Math.round(baseScale * (zoomMode / 100));
+
+          const distinctMeasures = new Set<number>();
+          if (scoreIr) {
+            for (const ev of scoreIr.events) {
+              distinctMeasures.add(ev.measure);
+            }
+          }
+          const measureCount = Math.max(1, distinctMeasures.size);
+
+          const fullVerovioWidth = Math.max(1000, Math.round((widthPx * 100) / effectiveScale));
+          const verovioWidth =
+            zoomMode === 'fit' && measureCount <= 6
+              ? Math.min(fullVerovioWidth, Math.max(920, measureCount * 360))
+              : fullVerovioWidth;
 
           tk.setOptions({
             pageWidth: verovioWidth,
             pageHeight: 1600,
-            scale,
+            scale: effectiveScale,
             adjustPageHeight: true,
             breaks: 'auto',
             header: 'none',
             footer: 'none',
             svgViewBox: true,
             svgRemoveXlink: true,
-            spacingStaff: 10,
-            spacingSystem: 12,
-            pageMarginTop: 40,
-            pageMarginBottom: 40,
-            pageMarginLeft: 36,
-            pageMarginRight: 36,
+            spacingStaff: 11,
+            spacingSystem: 13,
+            pageMarginTop: 36,
+            pageMarginBottom: 36,
+            pageMarginLeft: 32,
+            pageMarginRight: 32,
           });
 
           const ok = tk.loadData(xml);
@@ -420,7 +466,7 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
           setLoading(false);
         }
       },
-      [scoreIr, classroomMode]
+      [scoreIr, classroomMode, zoomMode]
     );
 
     // Precompute eventId -> passIndex map whenever scoreIr changes
@@ -598,13 +644,14 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
           } else {
             let curr = anchors[0];
             let next = anchors[anchors.length - 1];
+            const lastAnchor = anchors[anchors.length - 1];
 
             if (scoreTimeMs <= anchors[0].timeMs) {
               curr = anchors[0];
               next = anchors[0];
-            } else if (scoreTimeMs >= anchors[anchors.length - 1].timeMs) {
-              curr = anchors[anchors.length - 1];
-              next = anchors[anchors.length - 1];
+            } else if (scoreTimeMs >= lastAnchor.timeMs) {
+              curr = lastAnchor;
+              next = lastAnchor;
             } else {
               for (let i = 0; i < anchors.length - 1; i++) {
                 if (
@@ -634,7 +681,12 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
               next.page !== curr.page ||
               next.passIndex !== curr.passIndex;
 
-            if (next.timeMs > curr.timeMs && !isBackwardOrSystemJump) {
+            if (curr === next && scoreTimeMs >= curr.timeMs) {
+              // Smoothly travel across the final note until its full release
+              const spanMs = Math.max(80, curr.endTimeMs - curr.timeMs);
+              const t = Math.max(0, Math.min(1, (scoreTimeMs - curr.timeMs) / spanMs));
+              x = curr.x + Math.min(Math.max(curr.width + 20, 32), 64) * t;
+            } else if (next.timeMs > curr.timeMs && !isBackwardOrSystemJump) {
               const t = Math.max(
                 0,
                 Math.min(1, (scoreTimeMs - curr.timeMs) / (next.timeMs - curr.timeMs))
@@ -658,6 +710,31 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
             playhead.style.transform = `translate3d(${x.toFixed(1)}px, ${topY.toFixed(1)}px, 0)`;
             playhead.style.height = `${Math.max(40, bottomY - topY).toFixed(1)}px`;
           }
+
+          // Live active note & syllable highlighting (diffed to avoid unnecessary DOM writes)
+          if (isPlaying && scoreTimeMs >= -8) {
+            const nextPlaying = new Set<string>();
+            for (const ev of scoreIr.events) {
+              if (ev.is_rest || ev.is_grace) continue;
+              if (scoreTimeMs >= ev.onset_ms - 8 && scoreTimeMs <= ev.release_ms + 30) {
+                nextPlaying.add(ev.xml_id);
+                if (ev.tied_xml_ids) {
+                  for (const tid of ev.tied_xml_ids) nextPlaying.add(tid);
+                }
+              }
+            }
+            let changed = nextPlaying.size !== activePlayingXmlIdsRef.current.size;
+            if (!changed) {
+              nextPlaying.forEach((id) => {
+                if (!activePlayingXmlIdsRef.current.has(id)) changed = true;
+              });
+            }
+            if (changed) {
+              paintPlayingHighlights(nextPlaying);
+            }
+          } else if (activePlayingXmlIdsRef.current.size > 0) {
+            paintPlayingHighlights(new Set());
+          }
         }
 
         if (isPlaying) {
@@ -667,14 +744,27 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
 
       if (isPlaying) {
         rafId = requestAnimationFrame(updatePlayhead);
-      } else if (playheadRef.current) {
-        playheadRef.current.style.opacity = '0';
+      } else {
+        if (playheadRef.current) {
+          playheadRef.current.style.opacity = '0';
+        }
+        if (activePlayingXmlIdsRef.current.size > 0) {
+          paintPlayingHighlights(new Set());
+        }
       }
 
       return () => {
         if (rafId) cancelAnimationFrame(rafId);
       };
-    }, [isPlaying, getScoreTimeMs, onFrameTick, scoreIr, renderPage, paintPassJudgmentsToDom]);
+    }, [
+      isPlaying,
+      getScoreTimeMs,
+      onFrameTick,
+      scoreIr,
+      renderPage,
+      paintPassJudgmentsToDom,
+      paintPlayingHighlights,
+    ]);
 
     const hasTwoVoices = (scoreIr?.voices?.length ?? 0) >= 2;
     const hasMelodicPitch = Boolean(scoreIr?.has_melodic_pitch);
@@ -684,24 +774,75 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
     return (
       <div className={`score-sheet-wrapper ${className ?? ''}`} ref={containerRef}>
         <div className="score-badges-bar">
-          {loopEnabled && loopStartMeasure !== undefined && loopEndMeasure !== undefined && (
-            <span className="score-loop-banner">
-              Bucle A-B: compás {Math.min(loopStartMeasure, loopEndMeasure)} —{' '}
-              {Math.max(loopStartMeasure, loopEndMeasure)}
-            </span>
-          )}
-          {hasTwoVoices && (
-            <span className="score-feature-pill">
-              2 voces ({scoreIr?.voices?.join(' · ')})
-            </span>
-          )}
-          {hasMelodicPitch && (
-            <span className="score-feature-pill melodic">Melódica (altura)</span>
-          )}
-          {navCount > 0 && (
-            <span className="score-feature-pill">
-              {navCount} marca{navCount === 1 ? '' : 's'} de navegación
-            </span>
+          <div className="score-badges-left">
+            {loopEnabled && loopStartMeasure !== undefined && loopEndMeasure !== undefined && (
+              <span className="score-loop-banner">
+                Bucle A-B: compás {Math.min(loopStartMeasure, loopEndMeasure)} —{' '}
+                {Math.max(loopStartMeasure, loopEndMeasure)}
+              </span>
+            )}
+            {hasTwoVoices && (
+              <span className="score-feature-pill">
+                2 voces ({scoreIr?.voices?.join(' · ')})
+              </span>
+            )}
+            {hasMelodicPitch && (
+              <span className="score-feature-pill melodic">Melódica (altura)</span>
+            )}
+            {navCount > 0 && (
+              <span className="score-feature-pill">
+                {navCount} marca{navCount === 1 ? '' : 's'} de navegación
+              </span>
+            )}
+          </div>
+
+          {svgMarkup && (
+            <div className="score-zoom-controls" aria-label="Zoom de partitura">
+              <button
+                type="button"
+                className="chip-btn"
+                title="Reducir zoom"
+                disabled={zoomMode === 100}
+                onClick={() => {
+                  const cur = zoomMode === 'fit' ? 125 : zoomMode;
+                  const next = ZOOM_STEPS.filter((z) => z < cur).pop() ?? 100;
+                  setZoomMode(next);
+                }}
+              >
+                −
+              </button>
+              <button
+                type="button"
+                className={`chip-btn ${zoomMode === 'fit' ? 'active' : ''}`}
+                onClick={() => setZoomMode('fit')}
+                title="Ajustar partitura al ancho disponible"
+              >
+                Ajustar
+              </button>
+              {([100, 125, 150, 200] as const).map((pct) => (
+                <button
+                  key={pct}
+                  type="button"
+                  className={`chip-btn tabular ${zoomMode === pct ? 'active' : ''}`}
+                  onClick={() => setZoomMode(pct)}
+                >
+                  {pct}%
+                </button>
+              ))}
+              <button
+                type="button"
+                className="chip-btn"
+                title="Aumentar zoom"
+                disabled={zoomMode === 200}
+                onClick={() => {
+                  const cur = zoomMode === 'fit' ? 100 : zoomMode;
+                  const next = ZOOM_STEPS.find((z) => z > cur) ?? 200;
+                  setZoomMode(next);
+                }}
+              >
+                +
+              </button>
+            </div>
           )}
         </div>
 
@@ -749,13 +890,17 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
         )}
 
         {svgMarkup && (
-          <div className="score-svg-stage">
+          <div className={`score-svg-stage ${zoomMode !== 'fit' ? 'is-zoomed' : ''}`}>
             <div
               className="score-svg-container"
-              ref={svgHostRef}
-              dangerouslySetInnerHTML={{ __html: svgMarkup }}
-            />
-            <div className="score-playhead" ref={playheadRef} aria-hidden="true" />
+              style={zoomMode !== 'fit' ? { width: `${zoomMode}%`, minWidth: `${zoomMode}%` } : undefined}
+            >
+              <div
+                ref={svgHostRef}
+                dangerouslySetInnerHTML={{ __html: svgMarkup }}
+              />
+              <div className="score-playhead" ref={playheadRef} aria-hidden="true" />
+            </div>
           </div>
         )}
 

@@ -622,8 +622,24 @@ button:disabled {
 .score-badges-bar {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.score-badges-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
-  margin-bottom: 8px;
+}
+
+.score-zoom-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
 }
 
 .score-badges-bar:empty {
@@ -701,11 +717,29 @@ button:disabled {
 .score-svg-stage {
   position: relative;
   width: 100%;
+  flex: 1;
+  min-height: 260px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   overflow-x: auto;
+  padding: 12px 0;
+}
+
+.score-svg-stage.is-zoomed {
+  justify-content: flex-start;
 }
 
 .score-svg-container {
+  position: relative;
   width: 100%;
+  max-width: 100%;
+  margin: 0 auto;
+}
+
+.score-svg-stage.is-zoomed .score-svg-container {
+  max-width: none;
+  margin: 0;
 }
 
 .score-svg-container svg {
@@ -773,6 +807,42 @@ button:disabled {
 .score-svg-container [data-wait-active='true'] ellipse {
   stroke: #111111 !important;
   stroke-width: 14px;
+}
+
+/* Live active note & syllable highlight during playback */
+.score-svg-container g.note {
+  transition: filter 120ms ease, opacity 120ms ease;
+}
+
+.score-svg-container g.note[data-playing-active='true']:not([data-judgment]) {
+  filter: drop-shadow(0 0 4px rgba(15, 118, 110, 0.38));
+}
+
+.score-svg-container g.note[data-playing-active='true']:not([data-judgment]) path,
+.score-svg-container g.note[data-playing-active='true']:not([data-judgment]) use,
+.score-svg-container g.note[data-playing-active='true']:not([data-judgment]) rect,
+.score-svg-container g.note[data-playing-active='true']:not([data-judgment]) ellipse,
+.score-svg-container g.note[data-playing-active='true']:not([data-judgment]) text,
+.score-svg-container g.note[data-playing-active='true']:not([data-judgment]) tspan {
+  fill: #0f766e !important;
+  stroke: #0f766e !important;
+}
+
+.score-svg-container g.note[data-playing-active='true'] g.verse text,
+.score-svg-container g.note[data-playing-active='true'] g.syl text,
+.score-svg-container g.note[data-playing-active='true'] g.verse tspan,
+.score-svg-container g.note[data-playing-active='true'] g.syl tspan {
+  fill: #0f766e !important;
+  stroke: none !important;
+  font-weight: 700 !important;
+}
+
+.score-svg-container g.note[data-playing-active='true'][data-judgment] g.verse text,
+.score-svg-container g.note[data-playing-active='true'][data-judgment] g.syl text,
+.score-svg-container g.note[data-playing-active='true'][data-judgment] g.verse tspan,
+.score-svg-container g.note[data-playing-active='true'][data-judgment] g.syl tspan {
+  stroke: none !important;
+  font-weight: 700 !important;
 }
 
 .score-placeholder {

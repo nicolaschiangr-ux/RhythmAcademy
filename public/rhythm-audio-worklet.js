@@ -96,17 +96,28 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
         phaseInc: 0,
         phase2: 0,
         phaseInc2: 0,
+        phase3: 0,
+        phaseInc3: 0,
         env: 0,
         decay: 0.999,
+        decay2: 0.998,
+        harmEnv: 0,
+        harmDecay: 0.999,
+        sustainLevel: 0.62,
+        sustainEnv: 1.0,
+        sustainDecay: 0.9999,
+        releaseStartAmp: 0,
+        noiseEnv: 0,
+        noiseDecay: 0.995,
         gain: 0,
         ageFrames: 0,
         attackFrames: 64,
-        holdFrames: 2400,
+        noteFrames: 2400,
         releaseFrames: 1200,
         totalFrames: 3600,
         noiseSeed: 0x12345678 + i * 977,
-        pitchSweepStart: 265,
-        pitchSweepEnd: 170,
+        pitchSweepStart: 220,
+        pitchSweepEnd: 148,
         accentBoost: 1,
       });
     }
@@ -514,44 +525,60 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
 
     if (ev.isMelodic && typeof ev.midi === 'number' && Number.isFinite(ev.midi)) {
       const freq = 440 * Math.pow(2, (ev.midi - 69) / 12);
-      const attackSec = ev.accent ? 0.005 : 0.008;
-      const releaseSec = Math.min(0.12, Math.max(0.025, durSec * 0.22));
-      const holdSec = Math.max(0.015, durSec - releaseSec);
+      const attackSec = ev.accent ? 0.009 : 0.012;
+      const releaseSec = Math.min(0.19, Math.max(0.065, durSec * 0.28));
 
       slot.kind = 'melodic';
       slot.phase = 0;
       slot.phaseInc = (2 * Math.PI * freq) / sampleRate;
       slot.phase2 = 0;
       slot.phaseInc2 = (2 * Math.PI * freq * 2) / sampleRate;
-      slot.attackFrames = Math.max(8, Math.floor(attackSec * sampleRate));
-      slot.holdFrames = Math.max(16, Math.floor(holdSec * sampleRate));
-      slot.releaseFrames = Math.max(32, Math.floor(releaseSec * sampleRate));
-      slot.totalFrames = slot.attackFrames + slot.holdFrames + slot.releaseFrames;
-      slot.gain = 0.34 * vel * accentBoost;
+      slot.phase3 = 0;
+      slot.phaseInc3 = (2 * Math.PI * freq * 3) / sampleRate;
+      slot.attackFrames = Math.max(16, Math.floor(attackSec * sampleRate));
+      slot.noteFrames = Math.max(slot.attackFrames + 32, Math.floor(durSec * sampleRate));
+      slot.releaseFrames = Math.max(64, Math.floor(releaseSec * sampleRate));
+      slot.totalFrames = slot.noteFrames + slot.releaseFrames;
+      // Exponential ADSR decay toward warm sustain + slow natural acoustic taper
+      slot.sustainLevel = 0.62;
+      slot.env = 1.0;
+      slot.decay = Math.exp(-1.0 / (0.17 * sampleRate));
+      slot.sustainEnv = 1.0;
+      slot.sustainDecay = Math.exp(-1.0 / (2.2 * sampleRate));
+      slot.harmEnv = 1.0;
+      slot.harmDecay = Math.exp(-1.0 / (0.22 * sampleRate));
+      slot.releaseStartAmp = 0;
+      slot.gain = 0.36 * vel * accentBoost;
     } else if (ev.voice === '2') {
-      // Voice 2: low tom / snare body (230 Hz + noise transient)
-      const decaySec = Math.max(0.055, Math.min(0.22, durSec * 0.65));
+      // Voice 2: warm hand drum / tom (220 -> 148 Hz + gentle skin transient)
+      const decaySec = Math.max(0.075, Math.min(0.24, durSec * 0.72));
       slot.kind = 'tom';
       slot.phase = 0;
-      slot.pitchSweepStart = ev.accent ? 290 : 255;
-      slot.pitchSweepEnd = 175;
-      slot.phaseInc = (2 * Math.PI * 230) / sampleRate;
+      slot.pitchSweepStart = ev.accent ? 236 : 220;
+      slot.pitchSweepEnd = 148;
+      slot.phaseInc = (2 * Math.PI * 220) / sampleRate;
+      slot.attackFrames = Math.max(8, Math.floor(0.0018 * sampleRate));
       slot.env = 1.0;
       slot.decay = Math.exp(-1.0 / (decaySec * sampleRate));
-      slot.totalFrames = Math.floor(decaySec * 5 * sampleRate);
-      slot.gain = 0.46 * vel * accentBoost;
+      slot.noiseEnv = 1.0;
+      slot.noiseDecay = Math.exp(-1.0 / (0.01 * sampleRate));
+      slot.totalFrames = Math.floor(decaySec * 5.2 * sampleRate);
+      slot.gain = 0.44 * vel * accentBoost;
     } else {
-      // Voice 1: high clave / woodblock (1080 Hz + 2450 Hz)
-      const decaySec = Math.max(0.032, Math.min(0.14, durSec * 0.45));
+      // Voice 1: warm woodblock / clave (980 Hz + 2310 Hz harmonic decaying 2.2x faster)
+      const decaySec = Math.max(0.04, Math.min(0.15, durSec * 0.48));
       slot.kind = 'clave';
       slot.phase = 0;
-      slot.phaseInc = (2 * Math.PI * 1080) / sampleRate;
+      slot.phaseInc = (2 * Math.PI * 980) / sampleRate;
       slot.phase2 = 0;
-      slot.phaseInc2 = (2 * Math.PI * 2450) / sampleRate;
+      slot.phaseInc2 = (2 * Math.PI * 2310) / sampleRate;
+      slot.attackFrames = Math.max(8, Math.floor(0.0018 * sampleRate));
       slot.env = 1.0;
       slot.decay = Math.exp(-1.0 / (decaySec * sampleRate));
-      slot.totalFrames = Math.floor(decaySec * 5 * sampleRate);
-      slot.gain = 0.42 * vel * accentBoost;
+      slot.harmEnv = 1.0;
+      slot.harmDecay = Math.exp(-1.0 / ((decaySec / 2.2) * sampleRate));
+      slot.totalFrames = Math.floor(decaySec * 5.2 * sampleRate);
+      slot.gain = 0.40 * vel * accentBoost;
     }
   }
 
@@ -664,11 +691,27 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
         !this.referenceEndedEmitted &&
         this.nextRefIdx >= this.referenceEvents.length
       ) {
-        const lastEv = this.referenceEvents[this.referenceEvents.length - 1];
-        const endFrame =
-          scoreOriginFrame +
-          Math.round((lastEv.timeSec + Math.max(0.2, lastEv.durationSec) + 0.15) * sampleRate);
-        if (blockStartFrame >= endFrame) {
+        let maxEndSec = 0;
+        for (let i = 0; i < this.referenceEvents.length; i++) {
+          const ev = this.referenceEvents[i];
+          const evEnd = (Number(ev.timeSec) || 0) + Math.max(0.04, Number(ev.durationSec) || 0.2);
+          if (evEnd > maxEndSec) maxEndSec = evEnd;
+        }
+        const tailEndFrame =
+          scoreOriginFrame + Math.round((maxEndSec + 0.22) * sampleRate);
+        const safetyEndFrame =
+          scoreOriginFrame + Math.round((maxEndSec + 0.42) * sampleRate);
+        let anyRefActive = false;
+        for (let v = 0; v < this.refVoices.length; v++) {
+          if (this.refVoices[v].active) {
+            anyRefActive = true;
+            break;
+          }
+        }
+        if (
+          (blockStartFrame >= tailEndFrame && !anyRefActive) ||
+          blockStartFrame >= safetyEndFrame
+        ) {
           this.referenceEndedEmitted = true;
           this.referenceActive = false;
           this.isPlaying = false;
@@ -1001,46 +1044,73 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
           }
 
           if (voice.kind === 'clave') {
+            const att =
+              voice.ageFrames < voice.attackFrames
+                ? 0.5 - 0.5 * Math.cos((Math.PI * voice.ageFrames) / voice.attackFrames)
+                : 1.0;
             const s =
-              (Math.sin(voice.phase) * 0.72 + Math.sin(voice.phase2) * 0.28) *
+              (Math.sin(voice.phase) * 0.78 +
+                Math.sin(voice.phase2) * 0.22 * voice.harmEnv) *
+              att *
               voice.env *
               voice.gain;
             ch0[i] += s;
             voice.phase += voice.phaseInc;
             voice.phase2 += voice.phaseInc2;
             voice.env *= voice.decay;
+            voice.harmEnv *= voice.harmDecay;
           } else if (voice.kind === 'tom') {
-            const norm = voice.ageFrames / Math.max(1, voice.totalFrames * 0.4);
+            const att =
+              voice.ageFrames < voice.attackFrames
+                ? 0.5 - 0.5 * Math.cos((Math.PI * voice.ageFrames) / voice.attackFrames)
+                : 1.0;
+            const norm = voice.ageFrames / Math.max(1, voice.totalFrames * 0.32);
             const freq =
-              voice.pitchSweepStart +
-              (voice.pitchSweepEnd - voice.pitchSweepStart) * Math.min(1, norm);
+              voice.pitchSweepEnd +
+              (voice.pitchSweepStart - voice.pitchSweepEnd) * Math.exp(-norm * 3.2);
             voice.phase += (2 * Math.PI * freq) / sampleRate;
-            // Short deterministic LCG noise burst for snare-like attack transient
+            // Gentle skin transient decaying over ~10 ms
             let noise = 0;
-            if (voice.ageFrames < sampleRate * 0.014) {
+            if (voice.noiseEnv > 0.002) {
               voice.noiseSeed = (voice.noiseSeed * 1664525 + 1013904223) >>> 0;
-              noise = ((voice.noiseSeed / 0xffffffff) * 2 - 1) * 0.22;
+              noise = ((voice.noiseSeed / 0xffffffff) * 2 - 1) * 0.14 * voice.noiseEnv;
+              voice.noiseEnv *= voice.noiseDecay;
             }
-            const s = (Math.sin(voice.phase) * 0.85 + noise) * voice.env * voice.gain;
+            const s = (Math.sin(voice.phase) * 0.88 + noise) * att * voice.env * voice.gain;
             ch0[i] += s;
             voice.env *= voice.decay;
           } else {
-            // Melodic: warm triangle + subtle sine fundamental/octave
+            // Melodic: smooth cosine attack, exponential decay->sustain, decaying harmonics, cosine release
             const tPos = voice.ageFrames;
-            let amp = 1.0;
-            if (tPos < voice.attackFrames) {
-              amp = tPos / Math.max(1, voice.attackFrames);
-            } else if (tPos >= voice.attackFrames + voice.holdFrames) {
-              const relPos = tPos - (voice.attackFrames + voice.holdFrames);
-              amp = Math.max(0, 1 - relPos / Math.max(1, voice.releaseFrames));
+            let amp = 0;
+            if (tPos < voice.noteFrames) {
+              const att =
+                tPos < voice.attackFrames
+                  ? 0.5 - 0.5 * Math.cos((Math.PI * tPos) / voice.attackFrames)
+                  : 1.0;
+              const ds =
+                (voice.sustainLevel + (1 - voice.sustainLevel) * voice.env) *
+                voice.sustainEnv;
+              amp = att * ds;
+              voice.env *= voice.decay;
+              voice.sustainEnv *= voice.sustainDecay;
+              if (tPos === voice.noteFrames - 1) {
+                voice.releaseStartAmp = amp;
+              }
+            } else {
+              const relPos = tPos - voice.noteFrames;
+              const relNorm = Math.min(1, relPos / Math.max(1, voice.releaseFrames));
+              const relShape = 0.5 + 0.5 * Math.cos(Math.PI * relNorm);
+              amp = voice.releaseStartAmp * relShape;
             }
-            const phaseNorm = (voice.phase / (2 * Math.PI)) % 1;
-            const tri = 4 * Math.abs(phaseNorm - 0.5) - 1;
-            const sine = Math.sin(voice.phase);
-            const harmonic = Math.sin(voice.phase2) * 0.12;
-            ch0[i] += (tri * 0.45 + sine * 0.43 + harmonic) * amp * voice.gain;
+            const h1 = Math.sin(voice.phase) * 0.68;
+            const h2 = Math.sin(voice.phase2) * 0.22 * voice.harmEnv;
+            const h3 = Math.sin(voice.phase3) * 0.075 * voice.harmEnv * voice.harmEnv;
+            ch0[i] += (h1 + h2 + h3) * amp * voice.gain;
             voice.phase += voice.phaseInc;
             voice.phase2 += voice.phaseInc2;
+            voice.phase3 += voice.phaseInc3;
+            voice.harmEnv *= voice.harmDecay;
           }
         }
         voice.ageFrames++;

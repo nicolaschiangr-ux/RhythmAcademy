@@ -83,8 +83,13 @@ pub struct StartSessionPayload {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StartReferencePlaybackPayload {
+    pub bpm: Option<f64>,
+    pub speed_factor: Option<f64>,
+    pub count_in_beats: Option<u32>,
     pub count_in_duration_ms: Option<f64>,
     pub metronome_enabled: Option<bool>,
+    pub accent_pattern: Option<Vec<AccentLevel>>,
+    pub beat_schedule: Option<Vec<ScheduledBeat>>,
     pub events: Vec<ReferenceEvent>,
 }
 
@@ -139,9 +144,12 @@ fn lock_err<T>(msg: &str) -> impl FnOnce(T) -> String + '_ {
     move |_| format!("Failed to acquire state lock: {msg}")
 }
 
-/// Starts (or restarts) the native `cpal` output stream, master clock, and metronome.
-#[tauri::command]
-pub fn audio_start_session(
+pub mod commands {
+    use super::*;
+
+    /// Starts (or restarts) the native `cpal` output stream, master clock, and metronome.
+    #[tauri::command]
+    pub fn audio_start_session(
     state: State<'_, AppState>,
     payload: Option<StartSessionPayload>,
 ) -> Result<AudioSessionInfo, String> {
@@ -184,10 +192,22 @@ pub fn audio_start_reference_playback(
     state: State<'_, AppState>,
     payload: StartReferencePlaybackPayload,
 ) -> Result<AudioSessionInfo, String> {
+    let count_in_beats = payload.count_in_beats.unwrap_or(0);
+    let enable_metronome = payload.metronome_enabled.unwrap_or(false) || count_in_beats > 0;
     let config = MetronomeConfig {
-        enabled: payload.metronome_enabled.unwrap_or(false),
-        bpm: 120.0,
-        speed_factor: 1.0,
+        enabled: enable_metronome,
+        bpm: payload.bpm.unwrap_or(120.0),
+        speed_factor: payload.speed_factor.unwrap_or(1.0),
+        accent_pattern: payload.accent_pattern.unwrap_or_else(|| {
+            vec![
+                AccentLevel::Strong,
+                AccentLevel::Weak,
+                AccentLevel::Weak,
+                AccentLevel::Weak,
+            ]
+        }),
+        count_in_beats,
+        beat_schedule: payload.beat_schedule,
         reference_schedule: Some(payload.events),
         count_in_duration_ms_override: payload.count_in_duration_ms,
         ..Default::default()
@@ -548,6 +568,7 @@ pub fn audio_set_calibration(
     }
     Ok(data)
 }
+}
 
 /// Builds and launches the Tauri v2 application runtime.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -565,34 +586,34 @@ pub fn run() {
                             state.clock.set_calibration_offset_us(data.latency_offset_us);
                             state.mic_calibration.set(data.mic_pp_rms, data.mic_ff_rms);
                         }
-                    }
+                    };
                 }
             }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            audio_start_session,
-            audio_stop_session,
-            audio_start_reference_playback,
-            audio_stop_reference_playback,
-            audio_set_wait_paused,
-            audio_set_two_hand_mode,
-            audio_set_melodic_pitch,
-            audio_set_echo_gate_ms,
-            audio_get_clock_snapshot,
-            audio_record_key_event,
-            audio_list_midi_ports,
-            audio_connect_midi,
-            audio_start_mic,
-            audio_set_mic_calibration,
-            audio_start_latency_calibration,
-            audio_tap_calibration,
-            audio_run_loopback_calibration,
-            audio_set_calibration_device_type,
-            audio_set_teacher_lock,
-            audio_verify_teacher_pin,
-            audio_get_calibration,
-            audio_set_calibration,
+            commands::audio_start_session,
+            commands::audio_stop_session,
+            commands::audio_start_reference_playback,
+            commands::audio_stop_reference_playback,
+            commands::audio_set_wait_paused,
+            commands::audio_set_two_hand_mode,
+            commands::audio_set_melodic_pitch,
+            commands::audio_set_echo_gate_ms,
+            commands::audio_get_clock_snapshot,
+            commands::audio_record_key_event,
+            commands::audio_list_midi_ports,
+            commands::audio_connect_midi,
+            commands::audio_start_mic,
+            commands::audio_set_mic_calibration,
+            commands::audio_start_latency_calibration,
+            commands::audio_tap_calibration,
+            commands::audio_run_loopback_calibration,
+            commands::audio_set_calibration_device_type,
+            commands::audio_set_teacher_lock,
+            commands::audio_verify_teacher_pin,
+            commands::audio_get_calibration,
+            commands::audio_set_calibration,
         ])
         .run(tauri::generate_context!())
         .expect("error while running RhythmAcademy Tauri application");

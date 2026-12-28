@@ -378,14 +378,26 @@ struct ReferenceSynthVoice {
     sample_pos: u32,
     total_samples: u32,
     attack_samples: u32,
-    hold_samples: u32,
+    note_samples: u32,
     release_samples: u32,
     phase: f32,
     phase_inc: f32,
     phase2: f32,
     phase_inc2: f32,
+    phase3: f32,
+    phase_inc3: f32,
     env: f32,
     decay: f32,
+    harm_env: f32,
+    harm_decay: f32,
+    sustain_level: f32,
+    sustain_env: f32,
+    sustain_decay: f32,
+    release_start_amp: f32,
+    noise_env: f32,
+    noise_decay: f32,
+    pitch_sweep_start: f32,
+    pitch_sweep_end: f32,
     gain: f32,
     sample_rate: f32,
     noise_seed: u32,
@@ -399,14 +411,26 @@ impl ReferenceSynthVoice {
             sample_pos: 0,
             total_samples: 0,
             attack_samples: 16,
-            hold_samples: 1000,
+            note_samples: 1000,
             release_samples: 500,
             phase: 0.0,
             phase_inc: 0.0,
             phase2: 0.0,
             phase_inc2: 0.0,
+            phase3: 0.0,
+            phase_inc3: 0.0,
             env: 0.0,
             decay: 0.999,
+            harm_env: 0.0,
+            harm_decay: 0.999,
+            sustain_level: 0.62,
+            sustain_env: 1.0,
+            sustain_decay: 0.9999,
+            release_start_amp: 0.0,
+            noise_env: 0.0,
+            noise_decay: 0.995,
+            pitch_sweep_start: 220.0,
+            pitch_sweep_end: 148.0,
             gain: 0.0,
             sample_rate: 48_000.0,
             noise_seed: 0x1234_5678,
@@ -423,45 +447,62 @@ impl ReferenceSynthVoice {
         self.sample_pos = 0;
         self.phase = 0.0;
         self.phase2 = 0.0;
+        self.phase3 = 0.0;
         self.sample_rate = sr;
 
         if ev.is_melodic {
             if let Some(midi) = ev.midi {
                 let freq = 440.0 * 2.0_f32.powf((midi as f32 - 69.0) / 12.0);
-                let attack_sec = if ev.accent { 0.005 } else { 0.008 };
-                let release_sec = (dur_sec * 0.22).clamp(0.025, 0.12);
-                let hold_sec = (dur_sec - release_sec).max(0.015);
+                let attack_sec = if ev.accent { 0.009 } else { 0.012 };
+                let release_sec = (dur_sec * 0.28).clamp(0.065, 0.19);
                 self.kind = RefVoiceKind::Melodic;
                 self.phase_inc = TAU * freq / sr;
                 self.phase_inc2 = TAU * (freq * 2.0) / sr;
-                self.attack_samples = (attack_sec * sr).max(8.0) as u32;
-                self.hold_samples = (hold_sec * sr).max(16.0) as u32;
-                self.release_samples = (release_sec * sr).max(32.0) as u32;
-                self.total_samples = self.attack_samples + self.hold_samples + self.release_samples;
-                self.gain = 0.34 * vel * accent_boost;
+                self.phase_inc3 = TAU * (freq * 3.0) / sr;
+                self.attack_samples = (attack_sec * sr).max(16.0) as u32;
+                self.note_samples = (dur_sec * sr).max((self.attack_samples + 32) as f32) as u32;
+                self.release_samples = (release_sec * sr).max(64.0) as u32;
+                self.total_samples = self.note_samples + self.release_samples;
+                self.sustain_level = 0.62;
+                self.env = 1.0;
+                self.decay = (-1.0 / (0.17 * sr)).exp();
+                self.sustain_env = 1.0;
+                self.sustain_decay = (-1.0 / (2.2 * sr)).exp();
+                self.harm_env = 1.0;
+                self.harm_decay = (-1.0 / (0.22 * sr)).exp();
+                self.release_start_amp = 0.0;
+                self.gain = 0.36 * vel * accent_boost;
                 return;
             }
         }
 
         if ev.voice == "2" {
-            // Voice 2: low tom/snare body (230 Hz + short noise burst)
-            let decay_sec = (dur_sec * 0.65).clamp(0.055, 0.22);
+            // Voice 2: warm hand drum / tom (220 -> 148 Hz + gentle skin transient)
+            let decay_sec = (dur_sec * 0.72).clamp(0.075, 0.24);
             self.kind = RefVoiceKind::Tom;
-            self.phase_inc = TAU * 230.0 / sr;
+            self.pitch_sweep_start = if ev.accent { 236.0 } else { 220.0 };
+            self.pitch_sweep_end = 148.0;
+            self.phase_inc = TAU * 220.0 / sr;
+            self.attack_samples = (0.0018 * sr).max(8.0) as u32;
             self.env = 1.0;
             self.decay = (-1.0 / (decay_sec * sr)).exp();
-            self.total_samples = (decay_sec * 5.0 * sr) as u32;
-            self.gain = 0.46 * vel * accent_boost;
+            self.noise_env = 1.0;
+            self.noise_decay = (-1.0 / (0.01 * sr)).exp();
+            self.total_samples = (decay_sec * 5.2 * sr) as u32;
+            self.gain = 0.44 * vel * accent_boost;
         } else {
-            // Voice 1: high clave/woodblock (1080 Hz + 2450 Hz)
-            let decay_sec = (dur_sec * 0.45).clamp(0.032, 0.14);
+            // Voice 1: warm woodblock / clave (980 Hz + 2310 Hz harmonic decaying 2.2x faster)
+            let decay_sec = (dur_sec * 0.48).clamp(0.04, 0.15);
             self.kind = RefVoiceKind::Clave;
-            self.phase_inc = TAU * 1080.0 / sr;
-            self.phase_inc2 = TAU * 2450.0 / sr;
+            self.phase_inc = TAU * 980.0 / sr;
+            self.phase_inc2 = TAU * 2310.0 / sr;
+            self.attack_samples = (0.0018 * sr).max(8.0) as u32;
             self.env = 1.0;
             self.decay = (-1.0 / (decay_sec * sr)).exp();
-            self.total_samples = (decay_sec * 5.0 * sr) as u32;
-            self.gain = 0.42 * vel * accent_boost;
+            self.harm_env = 1.0;
+            self.harm_decay = (-1.0 / ((decay_sec / 2.2) * sr)).exp();
+            self.total_samples = (decay_sec * 5.2 * sr) as u32;
+            self.gain = 0.40 * vel * accent_boost;
         }
     }
 
@@ -477,44 +518,76 @@ impl ReferenceSynthVoice {
 
         let out = match self.kind {
             RefVoiceKind::Clave => {
-                let s = (self.phase.sin() * 0.72 + self.phase2.sin() * 0.28) * self.env * self.gain;
+                let att = if self.sample_pos < self.attack_samples {
+                    0.5 - 0.5 * (std::f32::consts::PI * self.sample_pos as f32 / self.attack_samples.max(1) as f32).cos()
+                } else {
+                    1.0
+                };
+                let s = (self.phase.sin() * 0.78 + self.phase2.sin() * 0.22 * self.harm_env)
+                    * att
+                    * self.env
+                    * self.gain;
                 self.phase += self.phase_inc;
                 self.phase2 += self.phase_inc2;
                 self.env *= self.decay;
+                self.harm_env *= self.harm_decay;
                 s
             }
             RefVoiceKind::Tom => {
-                let norm = (self.sample_pos as f32 / (self.total_samples as f32 * 0.4).max(1.0))
-                    .clamp(0.0, 1.0);
-                let freq = 265.0 + (175.0 - 265.0) * norm;
+                let att = if self.sample_pos < self.attack_samples {
+                    0.5 - 0.5 * (std::f32::consts::PI * self.sample_pos as f32 / self.attack_samples.max(1) as f32).cos()
+                } else {
+                    1.0
+                };
+                let norm = self.sample_pos as f32 / (self.total_samples as f32 * 0.32).max(1.0);
+                let freq = self.pitch_sweep_end
+                    + (self.pitch_sweep_start - self.pitch_sweep_end) * (-norm * 3.2).exp();
                 self.phase += TAU * freq / self.sample_rate;
-                let noise = if self.sample_pos < (self.sample_rate * 0.014) as u32 {
+                let noise = if self.noise_env > 0.002 {
                     self.noise_seed = self.noise_seed.wrapping_mul(1664525).wrapping_add(1013904223);
-                    (((self.noise_seed as f32) / (u32::MAX as f32)) * 2.0 - 1.0) * 0.22
+                    let n = (((self.noise_seed as f32) / (u32::MAX as f32)) * 2.0 - 1.0)
+                        * 0.14
+                        * self.noise_env;
+                    self.noise_env *= self.noise_decay;
+                    n
                 } else {
                     0.0
                 };
-                let s = (self.phase.sin() * 0.85 + noise) * self.env * self.gain;
+                let s = (self.phase.sin() * 0.88 + noise) * att * self.env * self.gain;
                 self.env *= self.decay;
                 s
             }
             RefVoiceKind::Melodic => {
                 let pos = self.sample_pos;
-                let amp = if pos < self.attack_samples {
-                    pos as f32 / self.attack_samples.max(1) as f32
-                } else if pos >= self.attack_samples + self.hold_samples {
-                    let rel = pos - (self.attack_samples + self.hold_samples);
-                    (1.0 - rel as f32 / self.release_samples.max(1) as f32).max(0.0)
+                let amp = if pos < self.note_samples {
+                    let att = if pos < self.attack_samples {
+                        0.5 - 0.5 * (std::f32::consts::PI * pos as f32 / self.attack_samples.max(1) as f32).cos()
+                    } else {
+                        1.0
+                    };
+                    let ds = (self.sustain_level + (1.0 - self.sustain_level) * self.env)
+                        * self.sustain_env;
+                    let val = att * ds;
+                    self.env *= self.decay;
+                    self.sustain_env *= self.sustain_decay;
+                    if pos == self.note_samples.saturating_sub(1) {
+                        self.release_start_amp = val;
+                    }
+                    val
                 } else {
-                    1.0
+                    let rel_pos = pos - self.note_samples;
+                    let rel_norm = (rel_pos as f32 / self.release_samples.max(1) as f32).clamp(0.0, 1.0);
+                    let rel_shape = 0.5 + 0.5 * (std::f32::consts::PI * rel_norm).cos();
+                    self.release_start_amp * rel_shape
                 };
-                let p_norm = (self.phase / TAU).rem_euclid(1.0);
-                let tri = 4.0 * (p_norm - 0.5).abs() - 1.0;
-                let sine = self.phase.sin();
-                let harm = self.phase2.sin() * 0.12;
+                let h1 = self.phase.sin() * 0.68;
+                let h2 = self.phase2.sin() * 0.22 * self.harm_env;
+                let h3 = self.phase3.sin() * 0.075 * self.harm_env * self.harm_env;
                 self.phase += self.phase_inc;
                 self.phase2 += self.phase_inc2;
-                (tri * 0.45 + sine * 0.43 + harm) * amp * self.gain
+                self.phase3 += self.phase_inc3;
+                self.harm_env *= self.harm_decay;
+                (h1 + h2 + h3) * amp * self.gain
             }
         };
 
@@ -724,7 +797,7 @@ impl MetronomeEngine {
             return;
         }
 
-        if let Some(schedule) = self.beat_schedule.as_ref() {
+        if self.beat_schedule.is_some() {
             // Check count-in beats before the scheduled score begins.
             let count_in_subdivs = (self.count_in_beats as u64) * (self.subdivisions_per_beat as u64);
             if self.subdivision_index < count_in_subdivs {
@@ -748,13 +821,23 @@ impl MetronomeEngine {
             }
 
             let count_in_ms = self.count_in_duration_ms();
-            while self.next_schedule_idx < schedule.len() {
-                let ev = &schedule[self.next_schedule_idx];
-                let target_ms = count_in_ms + (ev.time_ms / self.speed_factor);
+            loop {
+                let next_ev = {
+                    let schedule = self.beat_schedule.as_ref().unwrap();
+                    if self.next_schedule_idx < schedule.len() {
+                        let ev = &schedule[self.next_schedule_idx];
+                        Some((ev.time_ms, ev.accent, ev.measure_index, ev.muted))
+                    } else {
+                        None
+                    }
+                };
+                let Some((time_ms, accent, measure_index, ev_muted)) = next_ev else {
+                    break;
+                };
+                let target_ms = count_in_ms + (time_ms / self.speed_factor);
                 if now_ms + half_sample_ms >= target_ms {
-                    let accent = ev.accent;
-                    let m_idx = ev.measure_index.map(|m| m.saturating_sub(1) as usize).unwrap_or(0);
-                    let muted = ev.muted || is_measure_muted(m_idx, self.mute_bars.as_ref());
+                    let m_idx = measure_index.map(|m| m.saturating_sub(1) as usize).unwrap_or(0);
+                    let muted = ev_muted || is_measure_muted(m_idx, self.mute_bars.as_ref());
                     self.next_schedule_idx += 1;
                     if !muted {
                         self.trigger_voice(accent);

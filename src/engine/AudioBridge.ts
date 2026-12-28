@@ -1897,6 +1897,7 @@ class TauriAudioEngine implements IAudioEngine {
   private loopSpanRealMs = 0;
   private sessionStartPerfMs = 0;
   private countInDurationRealMs = 0;
+  private countInBeatsTotal = 0;
   private calibratingLatency = false;
   private lastKnownClockOffsetMs = 0;
   private lastClockSyncPerfMs = 0;
@@ -2064,6 +2065,7 @@ class TauriAudioEngine implements IAudioEngine {
     );
 
     this.countInDurationRealMs = built.countInDurationSec * 1000;
+    this.countInBeatsTotal = built.countInEvents.length;
     this.loopStartScoreMs = built.loopStartScoreMs;
     this.loopEndScoreMs = built.loopEndScoreMs;
     this.loopSpanRealMs = built.loopSpanRealMs;
@@ -2132,6 +2134,7 @@ class TauriAudioEngine implements IAudioEngine {
     const refEvents = buildReferenceSchedule(schedule.score, this.speedFactor, schedule.loop);
 
     this.countInDurationRealMs = built.countInDurationSec * 1000;
+    this.countInBeatsTotal = built.countInEvents.length;
     this.loopStartScoreMs = built.loopStartScoreMs;
     this.loopEndScoreMs = built.loopEndScoreMs;
     this.loopSpanRealMs = built.loopSpanRealMs;
@@ -2140,10 +2143,32 @@ class TauriAudioEngine implements IAudioEngine {
     this.lastKnownClockOffsetMs = 0;
     this.isPlaying = true;
 
+    const beatSchedule = [
+      ...built.countInEvents.map((ev) => ({
+        time_ms: ev.timeSec * 1000,
+        accent: ev.accent,
+        muted: false,
+        measure_index: ev.measureNumber ?? 0,
+      })),
+      ...(schedule.metronomeMuted
+        ? []
+        : built.scoreEvents.map((ev) => ({
+            time_ms: (ev.timeSec + built.countInDurationSec) * 1000,
+            accent: ev.accent,
+            muted: Boolean(ev.muted),
+            measure_index: ev.measureNumber ?? 1,
+          }))),
+    ];
+
     await invoke('audio_start_reference_playback', {
       payload: {
+        bpm: schedule.score.metadata.initial_bpm,
+        speed_factor: this.speedFactor,
+        count_in_beats: schedule.countInBeats,
         count_in_duration_ms: this.countInDurationRealMs,
-        metronome_enabled: !schedule.metronomeMuted,
+        metronome_enabled: !schedule.metronomeMuted || schedule.countInBeats > 0,
+        accent_pattern: schedule.score.meter_map[0]?.accent_pattern,
+        beat_schedule: beatSchedule,
         events: refEvents.map((ev) => ({
           time_ms: ev.timeSec * 1000,
           duration_ms: ev.durationSec * 1000,
@@ -2235,12 +2260,27 @@ class TauriAudioEngine implements IAudioEngine {
       scoreTimeMs = this.loopStartScoreMs + sessionRealTimeMs * this.speedFactor;
     }
 
+    const countInRemainingBeats =
+      inCountIn && this.countInDurationRealMs > 0 && this.countInBeatsTotal > 0
+        ? Math.max(
+            1,
+            Math.min(
+              this.countInBeatsTotal,
+              Math.ceil(
+                ((-rawElapsedRealMs) / this.countInDurationRealMs) * this.countInBeatsTotal
+              )
+            )
+          )
+        : inCountIn
+          ? 1
+          : 0;
+
     return {
       isPlaying: true,
       audioTimeMs: totalElapsedMs,
       sessionRealTimeMs,
       scoreTimeMs,
-      countInRemainingBeats: inCountIn ? 1 : 0,
+      countInRemainingBeats,
       inCountIn,
       loopIteration,
       loopStartScoreMs: this.loopStartScoreMs,

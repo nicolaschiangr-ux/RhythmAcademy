@@ -196,6 +196,14 @@ interface WaitStepGroup {
   events: ScoreEvent[];
 }
 
+function computeCountInBeats(score: ScoreIR): number {
+  const meter = score.meter_map[0];
+  if (meter?.denominator === 8) {
+    return Math.max(2, meter.grouping.length);
+  }
+  return score.metadata.initial_meter.numerator || 4;
+}
+
 function buildWaitStepGroups(score: ScoreIR): WaitStepGroup[] {
   const playable = score.events
     .filter((ev) => !ev.is_rest)
@@ -230,6 +238,7 @@ export default function App() {
   const waitGroupIdxRef = useRef<number>(0);
   const waitCompletedIdsRef = useRef<Set<string>>(new Set());
   const waitPausedAtIdxRef = useRef<number>(-1);
+  const activeRefBadgeKeyRef = useRef<string>('');
   const activeScoreRef = useRef<ScoreIR | null>(null);
 
   // Score state
@@ -251,6 +260,7 @@ export default function App() {
   const [inputSource, setInputSource] = useState<InputSource>('keyboard');
   const [evaluateDynamics, setEvaluateDynamics] = useState<boolean>(false);
   const [metronomeMuted, setMetronomeMuted] = useState<boolean>(false);
+  const [countInEnabled, setCountInEnabled] = useState<boolean>(true);
   const [midiPorts, setMidiPorts] = useState<MidiPortInfo[]>([]);
   const [selectedMidiPortId, setSelectedMidiPortId] = useState<string>('');
   const [micError, setMicError] = useState<string | null>(null);
@@ -550,9 +560,12 @@ export default function App() {
       if (isReferenceRef.current) {
         isReferenceRef.current = false;
         isPlayingRef.current = false;
+        activeRefBadgeKeyRef.current = '';
         setIsReferencePlaying(false);
         setIsPlaying(false);
         setCountInDisplay(0);
+        setActiveBeatInfo({ index: -1, accent: 'weak' });
+        rendererRef.current?.setActiveEventIds([]);
         setLiveBadge({ text: '— ms', status: 'neutral', detail: 'EJEMPLO FIN' });
       }
     });
@@ -615,11 +628,9 @@ export default function App() {
 
     activeLoopIterRef.current = 0;
     const countInBeats =
-      practiceMode === 'wait_mode'
+      practiceMode === 'wait_mode' || !countInEnabled
         ? 0
-        : scoreIr.meter_map[0]?.denominator === 8
-          ? Math.max(2, scoreIr.meter_map[0].grouping.length)
-          : scoreIr.metadata.initial_meter.numerator || 4;
+        : computeCountInBeats(scoreIr);
 
     const bounds = await engine.startSession({
       score: scoreIr,
@@ -667,7 +678,14 @@ export default function App() {
     setReport(null);
     rendererRef.current?.clearJudgments();
     judgeRef.current = null;
-    setLiveBadge({ text: 'EJEMPLO', status: 'neutral', detail: 'SIN EVALUAR' });
+    activeRefBadgeKeyRef.current = '';
+
+    const countInBeats = countInEnabled ? computeCountInBeats(scoreIr) : 0;
+    setLiveBadge({
+      text: countInBeats > 0 ? 'CONTEO' : 'EJEMPLO',
+      status: 'neutral',
+      detail: countInBeats > 0 ? 'PREPARACIÓN' : 'ESCUCHANDO',
+    });
 
     const loop: LoopRange = {
       enabled: loopEnabled,
@@ -678,7 +696,7 @@ export default function App() {
     const bounds = await engine.startReferencePlayback({
       score: scoreIr,
       speedFactor,
-      countInBeats: 0,
+      countInBeats,
       loop,
       metronomeMuted,
       subdivisionMode,
@@ -687,10 +705,11 @@ export default function App() {
       melodicPitchEnabled: hasMelodicPitch,
     });
 
-    sessionEndRealMsRef.current = loop.enabled
-      ? bounds.loopSpanRealMs
-      : scoreIr.total_duration_ms / speedFactor + 350;
+    sessionEndRealMsRef.current =
+      (loop.enabled ? bounds.loopSpanRealMs : scoreIr.total_duration_ms / speedFactor) +
+      (engine.backend === 'web-audioworklet' ? 480 : 280);
 
+    setCountInDisplay(countInBeats);
     isReferenceRef.current = true;
     setIsReferencePlaying(true);
     isPlayingRef.current = true;
@@ -698,6 +717,7 @@ export default function App() {
   }, [
     scoreIr,
     handleStop,
+    countInEnabled,
     loopEnabled,
     loopStartMeasure,
     loopEndMeasure,
@@ -726,11 +746,46 @@ export default function App() {
       if (!isPlayingRef.current) return;
       const snap = engine.getClockSnapshot();
 
-      if (snap.inCountIn) return;
+      if (snap.inCountIn) {
+        const rem = Math.max(0, snap.countInRemainingBeats);
+        if (rem !== countInDisplay) {
+          setCountInDisplay(rem);
+        }
+        return;
+      }
       if (countInDisplay !== 0) setCountInDisplay(0);
 
-      // Reference playback auto-stop (without opening report)
+      // Reference playback live note readout & fallback auto-stop after release tail
       if (isReferenceRef.current) {
+        const activeScore = activeScoreRef.current;
+        if (activeScore) {
+          const sounding = activeScore.events.find(
+            (ev) =>
+              !ev.is_rest &&
+              !ev.is_grace &&
+              scoreTimeMs >= ev.onset_ms - 8 &&
+              scoreTimeMs <= ev.release_ms + 20
+          );
+          const nextKey = sounding ? sounding.id : '__rest__';
+          if (nextKey !== activeRefBadgeKeyRef.current) {
+            activeRefBadgeKeyRef.current = nextKey;
+            if (sounding) {
+              const lyricText = sounding.lyrics?.join(' ').trim();
+              const pitchText = sounding.pitch ? midiToNoteLabel(sounding.pitch.midi) : `Voz ${sounding.voice}`;
+              setLiveBadge({
+                text: pitchText,
+                status: 'neutral',
+                detail: lyricText ? `"${lyricText}"` : `C.${sounding.unrolled_measure}`,
+              });
+            } else {
+              setLiveBadge({
+                text: 'EJEMPLO',
+                status: 'neutral',
+                detail: 'ESCUCHANDO',
+              });
+            }
+          }
+        }
         if (!loopEnabled && snap.sessionRealTimeMs > sessionEndRealMsRef.current) {
           void handleStop(false);
         }
@@ -1129,6 +1184,16 @@ export default function App() {
                 aria-pressed={!metronomeMuted}
               >
                 {metronomeMuted ? 'Metrónomo: Off' : 'Metrónomo: On'}
+              </button>
+              <button
+                type="button"
+                className={`btn-hairline ${countInEnabled ? 'active-toggle' : ''}`}
+                disabled={isPlaying}
+                onClick={() => setCountInEnabled((v) => !v)}
+                aria-pressed={countInEnabled}
+                title="Conteo previo audible y visual de 1 compás antes de iniciar práctica o ejemplo"
+              >
+                {countInEnabled ? 'Conteo: 1 compás' : 'Sin conteo'}
               </button>
             </div>
           </div>
