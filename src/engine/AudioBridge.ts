@@ -6,9 +6,54 @@ import {
   type ScoreIR,
 } from '@rhythm-academy/score-compiler';
 import type { UserInputEvent } from '@rhythm-academy/judge-core';
+import type {
+  CalibrationDeviceType,
+  CalibrationResultV2,
+  DetectedPitchSample,
+  MuteBarsConfig,
+  MuteBarsMode,
+  SubdivisionMode,
+} from '../contracts/v2Types';
+import {
+  DEVICE_LATENCY_BOUNDS,
+  computeIqr,
+  computeMad,
+  computeMedian,
+  computeStdDev,
+  evaluateHumanCalibration,
+} from './dsp/calibrationStats';
+import {
+  estimateLoopbackLatency,
+  generateLoopbackProbeSignal,
+  type LoopbackProbeSignal,
+} from './dsp/loopbackCorrelation';
+import { detectPitchYIN, frequencyToMidiCents } from './dsp/yinPitch';
+
+export {
+  DEVICE_LATENCY_BOUNDS,
+  computeIqr,
+  computeMad,
+  computeMedian,
+  computeStdDev,
+  detectPitchYIN,
+  estimateLoopbackLatency,
+  evaluateHumanCalibration,
+  frequencyToMidiCents,
+  generateLoopbackProbeSignal,
+};
+export type {
+  CalibrationDeviceType,
+  CalibrationResultV2,
+  DetectedPitchSample,
+  LoopbackProbeSignal,
+  MuteBarsConfig,
+  MuteBarsMode,
+  SubdivisionMode,
+};
 
 export type EngineBackend = 'tauri-native-dsp' | 'web-audioworklet';
 export type InputSource = 'keyboard' | 'midi' | 'microphone';
+export type ClickAccent = AccentWeight | 'subdivision';
 
 export interface MidiPortInfo {
   id: string;
@@ -33,6 +78,9 @@ export interface BeatNotification {
   loopIteration?: number;
   audioTimeSec: number;
   scoreTimeSec: number;
+  isSubdivision?: boolean;
+  muted?: boolean;
+  measureNumber?: number;
 }
 
 export interface LoopRange {
@@ -43,8 +91,26 @@ export interface LoopRange {
 
 export interface MetronomeClickEvent {
   timeSec: number;
-  accent: AccentWeight;
+  accent: ClickAccent;
   isCountIn: boolean;
+  isSubdivision?: boolean;
+  muted?: boolean;
+  measureNumber?: number;
+}
+
+export interface MetronomeScheduleOptions {
+  subdivisionMode?: SubdivisionMode;
+  muteBars?: MuteBarsConfig;
+}
+
+export interface ReferenceNoteEvent {
+  timeSec: number;
+  durationSec: number;
+  voice: string;
+  midi: number | null;
+  velocityNorm: number;
+  isMelodic: boolean;
+  accent: boolean;
 }
 
 export interface SessionSchedule {
@@ -54,6 +120,13 @@ export interface SessionSchedule {
   loop: LoopRange;
   metronomeMuted: boolean;
   metronomeGain?: number;
+  subdivisionMode?: SubdivisionMode;
+  /** Alias for `subdivisionMode` for caller ergonomics. */
+  subdivision?: SubdivisionMode;
+  muteBars?: MuteBarsConfig;
+  twoHandMode?: boolean;
+  melodicPitchEnabled?: boolean;
+  echoGateMs?: number;
 }
 
 export interface ClockSnapshot {
@@ -67,6 +140,7 @@ export interface ClockSnapshot {
   loopStartScoreMs: number;
   loopEndScoreMs: number;
   loopSpanRealMs: number;
+  isWaitPaused?: boolean;
 }
 
 export interface CalibrationStatus {
@@ -77,6 +151,7 @@ export interface CalibrationStatus {
   medianOffsetMs: number | null;
   rawErrorsMs: number[];
   complete: boolean;
+  result?: CalibrationResultV2 | null;
 }
 
 export interface SessionTimingBounds {
@@ -93,11 +168,18 @@ export interface IAudioEngine {
   init(): Promise<void>;
   startSession(schedule: SessionSchedule): Promise<SessionTimingBounds>;
   stopSession(): Promise<void>;
+  startReferencePlayback(schedule: SessionSchedule): Promise<SessionTimingBounds>;
+  stopReferencePlayback(): Promise<void>;
+  setWaitModePaused(paused: boolean, anchorScoreMs?: number): void;
   getClockSnapshot(): ClockSnapshot;
   getScoreTimeMs(): number;
   getSessionRealTimeMs(): number;
   getInputSource(): InputSource;
   setInputSource(source: InputSource): Promise<void>;
+  setTwoHandMode(enabled: boolean): void;
+  isTwoHandMode(): boolean;
+  setMelodicPitchEnabled(enabled: boolean): void;
+  setEchoGateMs(ms: number): void;
   setMetronome(muted: boolean, gain?: number): void;
   previewClick(accent?: AccentWeight): void;
   listMidiPorts(): Promise<MidiPortInfo[]>;
@@ -108,6 +190,13 @@ export interface IAudioEngine {
   getMicCalibration(): MicCalibration;
   getCalibrationOffsetMs(): number;
   setCalibrationOffsetMs(offsetMs: number): Promise<void>;
+  setCalibrationDeviceType(deviceType: CalibrationDeviceType): void;
+  getCalibrationDeviceType(): CalibrationDeviceType;
+  getLastCalibrationResult(): CalibrationResultV2 | null;
+  runLoopbackCalibration(): Promise<CalibrationResultV2>;
+  setTeacherLock(locked: boolean, pin?: string): boolean;
+  isTeacherLocked(): boolean;
+  verifyTeacherPin(pin: string): boolean;
   startLatencyCalibration(bpm?: number): Promise<void>;
   tapCalibration(): Promise<CalibrationStatus>;
   stopLatencyCalibration(): Promise<void>;
@@ -115,11 +204,20 @@ export interface IAudioEngine {
   onBeat(cb: (beat: BeatNotification) => void): () => void;
   onMicLevel(cb: (sample: MicLevelSample) => void): () => void;
   onLatencyBeat(cb: (beatIndex: number) => void): () => void;
+  onPitchSample(cb: (sample: DetectedPitchSample) => void): () => void;
+  onReferenceEnded(cb: () => void): () => void;
   dispose(): void;
 }
 
 const STORAGE_LATENCY_KEY = 'rhythm_academy_latency_offset_ms';
 const STORAGE_MIC_CAL_KEY = 'rhythm_academy_mic_calibration';
+const STORAGE_DEVICE_TYPE_KEY = 'rhythm_academy_calibration_device_type';
+const STORAGE_LAST_CAL_RESULT_KEY = 'rhythm_academy_last_calibration_v2';
+const STORAGE_TEACHER_LOCK_KEY = 'rhythm_academy_teacher_lock';
+const STORAGE_TEACHER_PIN_HASH_KEY = 'rhythm_academy_teacher_pin_hash';
+
+const DEFAULT_TEACHER_PIN = '1234';
+const DEFAULT_ECHO_GATE_MS = 28;
 
 export const DEFAULT_MIC_CALIBRATION: MicCalibration = {
   ppRms: 0.015,
@@ -133,28 +231,96 @@ export function isTauriEnvironment(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
-export function loadStoredLatencyOffset(): number {
+function hashPin(pin: string): string {
+  // Deterministic FNV-1a 32-bit hex digest (no external crypto deps needed)
+  let h = 0x811c9dc5;
+  for (let i = 0; i < pin.length; i++) {
+    h ^= pin.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+
+function safeLocalStorageGet(key: string): string | null {
   try {
-    const raw = window.localStorage.getItem(STORAGE_LATENCY_KEY);
-    if (!raw) return 0;
-    const val = Number(raw);
-    return Number.isFinite(val) ? val : 0;
+    return typeof window !== 'undefined' ? window.localStorage.getItem(key) : null;
   } catch {
-    return 0;
+    return null;
   }
 }
 
-export function saveStoredLatencyOffset(offsetMs: number): void {
+function safeLocalStorageSet(key: string, value: string): void {
   try {
-    window.localStorage.setItem(STORAGE_LATENCY_KEY, String(Math.round(offsetMs * 10) / 10));
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(key, value);
+    }
   } catch {
     // ignore storage errors
   }
 }
 
+export function loadStoredLatencyOffset(): number {
+  const raw = safeLocalStorageGet(STORAGE_LATENCY_KEY);
+  if (!raw) return 0;
+  const val = Number(raw);
+  return Number.isFinite(val) ? val : 0;
+}
+
+export function saveStoredLatencyOffset(offsetMs: number): void {
+  safeLocalStorageSet(STORAGE_LATENCY_KEY, String(Math.round(offsetMs * 10) / 10));
+}
+
+export function loadStoredDeviceType(): CalibrationDeviceType {
+  const raw = safeLocalStorageGet(STORAGE_DEVICE_TYPE_KEY);
+  if (
+    raw === 'usb_keyboard' ||
+    raw === 'usb_midi' ||
+    raw === 'mic' ||
+    raw === 'bluetooth' ||
+    raw === 'unknown'
+  ) {
+    return raw;
+  }
+  return 'usb_keyboard';
+}
+
+export function saveStoredDeviceType(deviceType: CalibrationDeviceType): void {
+  safeLocalStorageSet(STORAGE_DEVICE_TYPE_KEY, deviceType);
+}
+
+export function loadStoredCalibrationResult(): CalibrationResultV2 | null {
+  const raw = safeLocalStorageGet(STORAGE_LAST_CAL_RESULT_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as CalibrationResultV2;
+    if (parsed && typeof parsed.offset_ms === 'number' && parsed.quality) {
+      return parsed;
+    }
+  } catch {
+    // ignore invalid JSON
+  }
+  return null;
+}
+
+export function saveStoredCalibrationResult(result: CalibrationResultV2): void {
+  safeLocalStorageSet(STORAGE_LAST_CAL_RESULT_KEY, JSON.stringify(result));
+}
+
+export function loadStoredTeacherLock(): boolean {
+  return safeLocalStorageGet(STORAGE_TEACHER_LOCK_KEY) === '1';
+}
+
+export function saveStoredTeacherLock(locked: boolean): void {
+  safeLocalStorageSet(STORAGE_TEACHER_LOCK_KEY, locked ? '1' : '0');
+}
+
+function getStoredTeacherPinHash(): string {
+  return safeLocalStorageGet(STORAGE_TEACHER_PIN_HASH_KEY) ?? hashPin(DEFAULT_TEACHER_PIN);
+}
+
 export function loadStoredMicCalibration(): MicCalibration {
   try {
-    const raw = window.localStorage.getItem(STORAGE_MIC_CAL_KEY);
+    const raw = safeLocalStorageGet(STORAGE_MIC_CAL_KEY);
     if (!raw) return { ...DEFAULT_MIC_CALIBRATION };
     const parsed = JSON.parse(raw) as Partial<MicCalibration>;
     if (
@@ -172,11 +338,7 @@ export function loadStoredMicCalibration(): MicCalibration {
 }
 
 export function saveStoredMicCalibration(cal: MicCalibration): void {
-  try {
-    window.localStorage.setItem(STORAGE_MIC_CAL_KEY, JSON.stringify(cal));
-  } catch {
-    // ignore storage errors
-  }
+  safeLocalStorageSet(STORAGE_MIC_CAL_KEY, JSON.stringify(cal));
 }
 
 /**
@@ -196,6 +358,51 @@ export function computeCalibrationMedianMs(
 }
 
 /**
+ * Deterministic PRNG (Mulberry32) used for reproducible random Mute Bars.
+ */
+function createSeededRng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function isMeasureMuted(
+  measureIndex: number,
+  config: MuteBarsConfig | undefined,
+  rngCache: Map<number, boolean>,
+  rng: () => number
+): boolean {
+  // Rule: NEVER mute count-in or measure 1 (measureIndex === 0)
+  if (!config || config.mode === 'off' || measureIndex <= 0) {
+    return false;
+  }
+
+  if (config.mode === 'periodic') {
+    const playBars = Math.max(1, Math.floor(config.playBars || 1));
+    const muteBars = Math.max(0, Math.floor(config.muteBars || 0));
+    if (muteBars === 0) return false;
+    const cycle = playBars + muteBars;
+    return measureIndex % cycle >= playBars;
+  }
+
+  if (config.mode === 'random') {
+    const cached = rngCache.get(measureIndex);
+    if (cached !== undefined) return cached;
+    const prob = Math.max(0, Math.min(0.95, config.randomProbability ?? 0.35));
+    const muted = rng() < prob;
+    rngCache.set(measureIndex, muted);
+    return muted;
+  }
+
+  return false;
+}
+
+/**
  * Local helper delegating directly to the analytical TempoMap integrator
  * in `@rhythm-academy/score-compiler` (`beat_to_ms`).
  */
@@ -204,7 +411,9 @@ const tempoBeatToMs = beat_to_ms;
 /**
  * Computes exact measure boundaries in score milliseconds and quarter-note beats.
  */
-export function getMeasureBounds(score: ScoreIR): Map<number, { startMs: number; endMs: number; startQ: number; endQ: number }> {
+export function getMeasureBounds(
+  score: ScoreIR
+): Map<number, { startMs: number; endMs: number; startQ: number; endQ: number }> {
   const map = new Map<number, { startMs: number; endMs: number; startQ: number; endQ: number }>();
 
   for (const ev of score.events) {
@@ -241,7 +450,10 @@ export function getAvailableMeasures(score: ScoreIR): number[] {
 /**
  * Resolves A-B loop range in score milliseconds.
  */
-export function resolveLoopBoundsMs(score: ScoreIR, loop: LoopRange): { startMs: number; endMs: number } {
+export function resolveLoopBoundsMs(
+  score: ScoreIR,
+  loop: LoopRange
+): { startMs: number; endMs: number } {
   if (!loop.enabled || score.events.length === 0) {
     return { startMs: 0, endMs: Math.max(score.total_duration_ms, 1) };
   }
@@ -274,7 +486,9 @@ export function projectScoreForSpeed(
 ): ScoreIR {
   const safeSpeed = Math.max(0.4, Math.min(1.2, speedFactor));
   const invSpeed = 1 / safeSpeed;
-  const loopBounds = loop?.enabled ? resolveLoopBoundsMs(score, loop) : { startMs: 0, endMs: score.total_duration_ms };
+  const loopBounds = loop?.enabled
+    ? resolveLoopBoundsMs(score, loop)
+    : { startMs: 0, endMs: score.total_duration_ms };
   const shiftMs = loopBounds.startMs;
 
   const events = score.events.map((ev) => ({
@@ -292,13 +506,16 @@ export function projectScoreForSpeed(
 
 /**
  * Builds sample-accurate metronome click schedule (count-in + score/loop beats)
- * respecting meter changes, additive groupings (e.g. 7/8 = 2+2+3), and variable tempo map.
+ * respecting meter changes, additive groupings (e.g. 7/8 = 2+2+3), variable tempo map,
+ * audible subdivision ticks (`off | eighth | sixteenth | triplet`), and Mute Bars
+ * (`off | periodic | random`, never muting count-in or measure 1).
  */
 export function buildMetronomeSchedule(
   score: ScoreIR,
   countInBeats: number,
   speedFactor: number,
-  loop: LoopRange
+  loop: LoopRange,
+  options?: MetronomeScheduleOptions
 ): {
   countInEvents: MetronomeClickEvent[];
   scoreEvents: MetronomeClickEvent[];
@@ -314,12 +531,26 @@ export function buildMetronomeSchedule(
   const loopSpanScoreMs = Math.max(100, loopEndScoreMs - loopStartScoreMs);
   const loopSpanRealMs = loopSpanScoreMs * invSpeed;
 
+  const subdivisionMode: SubdivisionMode = options?.subdivisionMode ?? 'off';
+  const muteBarsConfig = options?.muteBars;
+  const rng = createSeededRng(muteBarsConfig?.seed ?? 1337);
+  const rngCache = new Map<number, boolean>();
+
   const meterMap = [...score.meter_map].sort(
     (a, b) => a.q_start[0] / a.q_start[1] - b.q_start[0] / b.q_start[1]
   );
 
-  // Build full beat list in score time
-  const allScoreBeats: { scoreMs: number; q: number; accent: AccentWeight }[] = [];
+  // Build full beat list (including optional subdivisions) in score time
+  const allScoreBeats: {
+    scoreMs: number;
+    q: number;
+    accent: ClickAccent;
+    isSubdivision: boolean;
+    measureIndex: number;
+  }[] = [];
+
+  let globalMeasureIndex = 0;
+
   for (let i = 0; i < meterMap.length; i++) {
     const entry = meterMap[i];
     const startQ = entry.q_start[0] / entry.q_start[1];
@@ -335,59 +566,116 @@ export function buildMetronomeSchedule(
       entry.accent_pattern.length > 0 ? entry.accent_pattern : ['strong'];
 
     // Determine pulse steps inside one measure using grouping
-    const pulseOffsetsQ: { offsetQ: number; accent: AccentWeight }[] = [];
+    const pulseOffsetsQ: { offsetQ: number; spanQ: number; groupLen: number; accent: AccentWeight }[] = [];
     const sumGrouping = grouping.reduce((acc, g) => acc + g, 0);
+    const isCompoundOrIrregularEighth = entry.denominator === 8 && sumGrouping === entry.numerator;
 
-    if (entry.denominator === 8 && sumGrouping === entry.numerator) {
-      // Compound or irregular meters (6/8 -> [3,3], 7/8 -> [2,2,3], 5/8 -> [2,3])
+    if (isCompoundOrIrregularEighth) {
       let cursor = 0;
       for (let gIdx = 0; gIdx < grouping.length; gIdx++) {
+        const gLen = Math.max(1, grouping[gIdx]);
         const accent: AccentWeight =
           accentPattern[gIdx] ?? (gIdx === 0 ? 'strong' : 'medium');
-        pulseOffsetsQ.push({ offsetQ: cursor * unitQ, accent });
-        cursor += grouping[gIdx];
+        pulseOffsetsQ.push({
+          offsetQ: cursor * unitQ,
+          spanQ: gLen * unitQ,
+          groupLen: gLen,
+          accent,
+        });
+        cursor += gLen;
       }
     } else {
-      // Simple meters (4/4, 3/4, 2/4, etc.)
       for (let b = 0; b < entry.numerator; b++) {
         const accent: AccentWeight =
           accentPattern[b] ??
           (b === 0 ? 'strong' : entry.numerator === 4 && b === 2 ? 'medium' : 'weak');
-        pulseOffsetsQ.push({ offsetQ: b * unitQ, accent });
+        pulseOffsetsQ.push({
+          offsetQ: b * unitQ,
+          spanQ: unitQ,
+          groupLen: 1,
+          accent,
+        });
       }
     }
 
-    // Handle pickup measure offset when meter starts at q = 0 with pickup
+    const pushPulseWithSubdivisions = (
+      pulseStartQ: number,
+      spanQ: number,
+      groupLen: number,
+      accent: AccentWeight,
+      measureIndex: number
+    ) => {
+      if (pulseStartQ >= nextStartQ - 1e-6 || pulseStartQ >= totalQ - 1e-6) return;
+      allScoreBeats.push({
+        scoreMs: tempoBeatToMs(score.tempo_map, pulseStartQ),
+        q: pulseStartQ,
+        accent,
+        isSubdivision: false,
+        measureIndex,
+      });
+
+      if (subdivisionMode === 'off') return;
+
+      let subdivCount = 1;
+      if (isCompoundOrIrregularEighth) {
+        if (subdivisionMode === 'eighth') subdivCount = groupLen;
+        else if (subdivisionMode === 'sixteenth') subdivCount = groupLen * 2;
+        else if (subdivisionMode === 'triplet') subdivCount = 3;
+      } else {
+        if (subdivisionMode === 'eighth') subdivCount = 2;
+        else if (subdivisionMode === 'sixteenth') subdivCount = 4;
+        else if (subdivisionMode === 'triplet') subdivCount = 3;
+      }
+
+      if (subdivCount > 1) {
+        const subStepQ = spanQ / subdivCount;
+        for (let s = 1; s < subdivCount; s++) {
+          const subQ = pulseStartQ + s * subStepQ;
+          if (subQ >= nextStartQ - 1e-6 || subQ >= totalQ - 1e-6) break;
+          allScoreBeats.push({
+            scoreMs: tempoBeatToMs(score.tempo_map, subQ),
+            q: subQ,
+            accent: 'subdivision',
+            isSubdivision: true,
+            measureIndex,
+          });
+        }
+      }
+    };
+
+    // Handle pickup measure offset when meter starts at q = 0 with pickup (never muted)
     const pickupQ =
       i === 0 ? score.metadata.pickup_beats[0] / score.metadata.pickup_beats[1] : 0;
 
     if (pickupQ > 1e-6 && startQ < 1e-6) {
-      // Emit pickup beats anchored at the end of the implicit bar
       const pickupBeatsCount = Math.max(1, Math.round(pickupQ / unitQ));
       for (let pb = 0; pb < pickupBeatsCount && pb * unitQ < pickupQ - 1e-6; pb++) {
         const q = pb * unitQ;
-        const scoreMs = tempoBeatToMs(score.tempo_map, q);
-        allScoreBeats.push({
-          scoreMs,
+        const remainingSpan = Math.min(unitQ, pickupQ - q);
+        pushPulseWithSubdivisions(
           q,
-          accent: pb === 0 ? 'medium' : 'weak',
-        });
+          remainingSpan,
+          1,
+          pb === 0 ? 'medium' : 'weak',
+          0
+        );
       }
     }
 
     let barStartQ = pickupQ > 1e-6 && startQ < 1e-6 ? pickupQ : startQ;
     while (barStartQ < nextStartQ - 1e-6) {
+      const mIdx = globalMeasureIndex;
       for (const pulse of pulseOffsetsQ) {
         const q = barStartQ + pulse.offsetQ;
         if (q >= nextStartQ - 1e-6 || q >= totalQ - 1e-6) break;
-        const scoreMs = tempoBeatToMs(score.tempo_map, q);
-        allScoreBeats.push({ scoreMs, q, accent: pulse.accent });
+        pushPulseWithSubdivisions(q, pulse.spanQ, pulse.groupLen, pulse.accent, mIdx);
       }
       barStartQ += measureQ;
+      globalMeasureIndex++;
     }
   }
 
-  // Filter score beats for loop (or full score)
+  // Filter score beats for loop (or full score) and apply Mute Bars
   const scoreEvents: MetronomeClickEvent[] = [];
   for (const beat of allScoreBeats) {
     if (loop.enabled) {
@@ -396,14 +684,18 @@ export function buildMetronomeSchedule(
       }
     }
     const relScoreMs = beat.scoreMs - (loop.enabled ? loopStartScoreMs : 0);
+    const muted = isMeasureMuted(beat.measureIndex, muteBarsConfig, rngCache, rng);
     scoreEvents.push({
       timeSec: (relScoreMs * invSpeed) / 1000,
       accent: beat.accent,
       isCountIn: false,
+      isSubdivision: beat.isSubdivision,
+      muted,
+      measureNumber: beat.measureIndex + 1,
     });
   }
 
-  // Build count-in events using initial meter & tempo (scaled by speedFactor)
+  // Build count-in events using initial meter & tempo (NEVER muted)
   const initialMeter = meterMap[0];
   const initialBpm = score.metadata.initial_bpm > 0 ? score.metadata.initial_bpm : 100;
   const countInUnitQ =
@@ -412,7 +704,7 @@ export function buildMetronomeSchedule(
       : initialMeter
         ? 4 / initialMeter.denominator
         : 1;
-  const countInStepSec = ((60 / initialBpm) * countInUnitQ) * invSpeed;
+  const countInStepSec = (60 / initialBpm) * countInUnitQ * invSpeed;
 
   const actualCountIn = Math.max(0, countInBeats);
   const countInEvents: MetronomeClickEvent[] = [];
@@ -424,6 +716,9 @@ export function buildMetronomeSchedule(
       timeSec: i * countInStepSec,
       accent,
       isCountIn: true,
+      isSubdivision: false,
+      muted: false,
+      measureNumber: 0,
     });
   }
 
@@ -435,6 +730,64 @@ export function buildMetronomeSchedule(
     loopEndScoreMs: loop.enabled ? loopEndScoreMs : score.total_duration_ms,
     loopSpanRealMs,
   };
+}
+
+/**
+ * Builds synthesized reference playback events ("Escuchar ejemplo") respecting
+ * Gate Ratio articulations, dynamics, accents, voices, melodic pitch, and tempo map.
+ */
+export function buildReferenceSchedule(
+  score: ScoreIR,
+  speedFactor: number,
+  loop?: LoopRange
+): ReferenceNoteEvent[] {
+  const safeSpeed = Math.max(0.4, Math.min(1.2, speedFactor));
+  const invSpeed = 1 / safeSpeed;
+  const loopBounds = loop?.enabled
+    ? resolveLoopBoundsMs(score, loop)
+    : { startMs: 0, endMs: score.total_duration_ms };
+  const shiftMs = loopBounds.startMs;
+
+  const out: ReferenceNoteEvent[] = [];
+  for (const ev of score.events) {
+    if (ev.is_rest) continue;
+    if (loop?.enabled) {
+      if (ev.onset_ms < loopBounds.startMs - 2 || ev.onset_ms >= loopBounds.endMs - 2) {
+        continue;
+      }
+    }
+
+    const arts = ev.articulations || [];
+    let gateRatio = 0.85;
+    if (arts.includes('staccatissimo')) gateRatio = 0.30;
+    else if (arts.includes('staccato')) gateRatio = 0.48;
+    else if (arts.includes('legato') || arts.includes('tenuto')) gateRatio = 0.96;
+
+    let velocityNorm = ev.expected_dynamic?.norm ?? 0.65;
+    const isAccent = arts.includes('accent') || arts.includes('marcato');
+    if (arts.includes('marcato')) velocityNorm = Math.min(1, velocityNorm + 0.28);
+    else if (arts.includes('accent')) velocityNorm = Math.min(1, velocityNorm + 0.18);
+
+    const rawDurSec = Math.max(0.03, ((ev.release_ms - ev.onset_ms) * invSpeed) / 1000);
+    const gatedDurSec = Math.max(0.03, rawDurSec * gateRatio);
+
+    const timeSec = Math.max(0, ((ev.onset_ms - shiftMs) * invSpeed) / 1000);
+    const midi = ev.pitch ? ev.pitch.midi : null;
+    const isMelodic = Boolean(score.has_melodic_pitch && midi !== null);
+
+    out.push({
+      timeSec,
+      durationSec: gatedDurSec,
+      voice: ev.voice || '1',
+      midi,
+      velocityNorm: Math.max(0.08, Math.min(1, velocityNorm)),
+      isMelodic,
+      accent: isAccent,
+    });
+  }
+
+  out.sort((a, b) => a.timeSec - b.timeSec);
+  return out;
 }
 
 /**
@@ -451,10 +804,19 @@ class WebAudioEngine implements IAudioEngine {
   private activeMidiPortId: string | null = null;
 
   private inputSource: InputSource = 'keyboard';
+  private twoHandMode = false;
+  private melodicPitchEnabled = false;
+  private echoGateMs = DEFAULT_ECHO_GATE_MS;
+
   private calibrationOffsetMs = loadStoredLatencyOffset();
+  private calibrationDeviceType: CalibrationDeviceType = loadStoredDeviceType();
+  private lastCalibrationResult: CalibrationResultV2 | null = loadStoredCalibrationResult();
+  private teacherLocked = loadStoredTeacherLock();
   private micCalibration: MicCalibration = loadStoredMicCalibration();
 
   private isPlaying = false;
+  private waitModePaused = false;
+  private waitModeAnchorScoreMs = 0;
   private sessionStartAudioSec = 0;
   private countInDurationSec = 0;
   private speedFactor = 1.0;
@@ -469,16 +831,25 @@ class WebAudioEngine implements IAudioEngine {
   private metronomeMuted = false;
   private metronomeGain = 0.75;
 
-  // Latency calibration state
+  // Latency calibration state (human tap-along)
   private calibratingLatency = false;
   private calibrationStartAudioSec = 0;
   private calibrationStepSec = 0.6; // 100 BPM
   private calibrationErrorsMs: number[] = [];
 
+  // Acoustic loopback calibration pending promise
+  private loopbackPending: {
+    probe: LoopbackProbeSignal;
+    resolve: (res: CalibrationResultV2) => void;
+    reject: (err: Error) => void;
+  } | null = null;
+
   private inputListeners = new Set<(event: UserInputEvent) => void>();
   private beatListeners = new Set<(beat: BeatNotification) => void>();
   private micLevelListeners = new Set<(sample: MicLevelSample) => void>();
   private latencyBeatListeners = new Set<(beatIndex: number) => void>();
+  private pitchListeners = new Set<(sample: DetectedPitchSample) => void>();
+  private referenceEndedListeners = new Set<() => void>();
 
   private boundKeyDown = (e: KeyboardEvent) => this.handleKeyEvent(e, 'onset');
   private boundKeyUp = (e: KeyboardEvent) => this.handleKeyEvent(e, 'release');
@@ -499,6 +870,15 @@ class WebAudioEngine implements IAudioEngine {
         type: 'set-mic-calibration',
         ppRms: this.micCalibration.ppRms,
         ffRms: this.micCalibration.ffRms,
+      });
+      this.workletNode.port.postMessage({
+        type: 'set-echo-gate',
+        enabled: true,
+        ms: this.echoGateMs,
+      });
+      this.workletNode.port.postMessage({
+        type: 'set-melodic-pitch',
+        enabled: this.melodicPitchEnabled,
       });
     }
 
@@ -530,6 +910,36 @@ class WebAudioEngine implements IAudioEngine {
       }
     }
     return this.ctx.currentTime * 1000;
+  }
+
+  /**
+   * Projects a native DOM/MIDI `event.timeStamp` against `AudioContext.getOutputTimestamp()`
+   * with epoch sanity check (`|performance.now() - eventTimeStamp| < 500 ms`).
+   */
+  private projectEventTimeStampToAudioMs(eventTimeStamp: number | undefined): number {
+    if (
+      this.ctx &&
+      typeof eventTimeStamp === 'number' &&
+      Number.isFinite(eventTimeStamp) &&
+      Math.abs(performance.now() - eventTimeStamp) < 500 &&
+      typeof this.ctx.getOutputTimestamp === 'function'
+    ) {
+      const ts = this.ctx.getOutputTimestamp();
+      if (
+        ts &&
+        typeof ts.contextTime === 'number' &&
+        typeof ts.performanceTime === 'number' &&
+        ts.contextTime > 0 &&
+        ts.performanceTime > 0
+      ) {
+        const projectedMs = ts.contextTime * 1000 + (eventTimeStamp - ts.performanceTime);
+        const nowCtxMs = this.ctx.currentTime * 1000;
+        if (Number.isFinite(projectedMs) && Math.abs(projectedMs - nowCtxMs) < 500) {
+          return projectedMs;
+        }
+      }
+    }
+    return this.getPreciseAudioTimeMs();
   }
 
   private handleWorkletMessage(msg: Record<string, unknown>): void {
@@ -571,6 +981,10 @@ class WebAudioEngine implements IAudioEngine {
           loopIteration: typeof msg.loopIteration === 'number' ? msg.loopIteration : 0,
           audioTimeSec: Number(msg.audioTimeSec) || 0,
           scoreTimeSec: Number(msg.scoreTimeSec) || 0,
+          isSubdivision: Boolean(msg.isSubdivision),
+          muted: Boolean(msg.muted),
+          measureNumber:
+            typeof msg.measureNumber === 'number' ? msg.measureNumber : undefined,
         };
         this.beatListeners.forEach((cb) => cb(beat));
         break;
@@ -588,7 +1002,28 @@ class WebAudioEngine implements IAudioEngine {
           velocity_norm: velocityNorm,
           source: 'microphone',
         };
+        if (typeof msg.pitchHz === 'number' && Number.isFinite(msg.pitchHz)) {
+          event.pitch_hz = msg.pitchHz;
+        }
+        if (typeof msg.midiNote === 'number' && Number.isFinite(msg.midiNote)) {
+          event.midi_note = msg.midiNote;
+        }
+        if (typeof msg.centsOff === 'number' && Number.isFinite(msg.centsOff)) {
+          event.pitch_cents_off = msg.centsOff;
+        }
         this.inputListeners.forEach((cb) => cb(event));
+        break;
+      }
+
+      case 'pitch-sample': {
+        const sample: DetectedPitchSample = {
+          frequencyHz: Number(msg.frequencyHz) || 0,
+          midiNote: Number(msg.midiNote) || 0,
+          centsOff: Number(msg.centsOff) || 0,
+          clarity: Number(msg.clarity) || 0,
+          audioTimeSec: Number(msg.audioTimeSec) || 0,
+        };
+        this.pitchListeners.forEach((cb) => cb(sample));
         break;
       }
 
@@ -602,18 +1037,61 @@ class WebAudioEngine implements IAudioEngine {
         break;
       }
 
+      case 'reference-ended': {
+        this.isPlaying = false;
+        this.referenceEndedListeners.forEach((cb) => cb());
+        break;
+      }
+
+      case 'loopback-complete': {
+        const pending = this.loopbackPending;
+        if (!pending) break;
+        this.loopbackPending = null;
+        const recorded =
+          msg.recorded instanceof Float32Array
+            ? msg.recorded
+            : new Float32Array((msg.recorded as ArrayLike<number>) || []);
+        const sr = Number(msg.sampleRate) || pending.probe.sampleRate;
+        const result = estimateLoopbackLatency(
+          recorded,
+          pending.probe.template,
+          pending.probe.pulseEmitFrames,
+          sr,
+          { lockedByTeacher: this.teacherLocked }
+        );
+        this.lastCalibrationResult = result;
+        saveStoredCalibrationResult(result);
+        if (result.quality === 'valid' && !this.teacherLocked) {
+          this.calibrationOffsetMs = Math.round(result.offset_ms * 10) / 10;
+          saveStoredLatencyOffset(this.calibrationOffsetMs);
+        }
+        pending.resolve(result);
+        break;
+      }
+
       default:
         break;
     }
   }
 
   private mapAudioMsToSessionMs(rawAudioTimeMs: number): number {
+    if (this.waitModePaused) {
+      return Math.max(0, (this.waitModeAnchorScoreMs - this.loopStartScoreMs) / this.speedFactor);
+    }
     const scoreStartAudioMs = (this.sessionStartAudioSec + this.countInDurationSec) * 1000;
     const elapsedRealMs = rawAudioTimeMs - this.calibrationOffsetMs - scoreStartAudioMs;
     if (this.loopEnabled && this.loopSpanRealMs > 0 && elapsedRealMs >= 0) {
       return elapsedRealMs % this.loopSpanRealMs;
     }
     return elapsedRealMs;
+  }
+
+  private resolveKeyVoice(code: string): string | undefined {
+    if (!this.twoHandMode) return undefined;
+    if (code === 'KeyJ') return '1';
+    if (code === 'KeyF') return '2';
+    if (code === 'Space') return '1';
+    return undefined;
   }
 
   private handleKeyEvent(e: KeyboardEvent, type: 'onset' | 'release'): void {
@@ -639,13 +1117,15 @@ class WebAudioEngine implements IAudioEngine {
     if (this.calibratingLatency) return;
     if (this.inputSource !== 'keyboard' || !this.isPlaying) return;
 
-    const rawAudioMs = this.getPreciseAudioTimeMs();
+    const rawAudioMs = this.projectEventTimeStampToAudioMs(e.timeStamp);
     const sessionTimestampMs = this.mapAudioMsToSessionMs(rawAudioMs);
+    const voice = this.resolveKeyVoice(e.code);
     const event: UserInputEvent = {
       timestamp_ms: sessionTimestampMs,
       type,
       velocity_norm: type === 'onset' ? 0.72 : 0,
       source: 'keyboard',
+      ...(voice ? { voice } : {}),
     };
     this.inputListeners.forEach((cb) => cb(event));
   }
@@ -669,7 +1149,8 @@ class WebAudioEngine implements IAudioEngine {
 
     if (!type || this.inputSource !== 'midi' || !this.isPlaying) return;
 
-    const rawAudioMs = this.getPreciseAudioTimeMs();
+    // Polyphonic: emit every simultaneous note event with native timestamp projection
+    const rawAudioMs = this.projectEventTimeStampToAudioMs(e.timeStamp);
     const sessionTimestampMs = this.mapAudioMsToSessionMs(rawAudioMs);
     const event: UserInputEvent = {
       timestamp_ms: sessionTimestampMs,
@@ -678,6 +1159,10 @@ class WebAudioEngine implements IAudioEngine {
       midi_note: note,
       source: 'midi',
     };
+    if (type === 'onset' && this.melodicPitchEnabled) {
+      event.pitch_hz = 440 * Math.pow(2, (note - 69) / 12);
+      event.pitch_cents_off = 0;
+    }
     this.inputListeners.forEach((cb) => cb(event));
   }
 
@@ -693,12 +1178,25 @@ class WebAudioEngine implements IAudioEngine {
     if (typeof schedule.metronomeGain === 'number') {
       this.metronomeGain = schedule.metronomeGain;
     }
+    if (typeof schedule.twoHandMode === 'boolean') {
+      this.twoHandMode = schedule.twoHandMode;
+    }
+    if (typeof schedule.melodicPitchEnabled === 'boolean') {
+      this.setMelodicPitchEnabled(schedule.melodicPitchEnabled);
+    }
+    if (typeof schedule.echoGateMs === 'number') {
+      this.setEchoGateMs(schedule.echoGateMs);
+    }
 
     const built = buildMetronomeSchedule(
       schedule.score,
       schedule.countInBeats,
       this.speedFactor,
-      schedule.loop
+      schedule.loop,
+      {
+        subdivisionMode: schedule.subdivisionMode ?? schedule.subdivision,
+        muteBars: schedule.muteBars,
+      }
     );
 
     this.countInDurationSec = built.countInDurationSec;
@@ -708,6 +1206,8 @@ class WebAudioEngine implements IAudioEngine {
     this.loopEndScoreMs = built.loopEndScoreMs;
     this.loopSpanRealMs = built.loopSpanRealMs;
     this.lastKnownLoopIteration = 0;
+    this.waitModePaused = false;
+    this.waitModeAnchorScoreMs = built.loopStartScoreMs;
 
     // Schedule slight future lead (60 ms) for rock-solid sample-accurate frame 0
     const leadSec = 0.06;
@@ -745,8 +1245,133 @@ class WebAudioEngine implements IAudioEngine {
 
   async stopSession(): Promise<void> {
     this.isPlaying = false;
+    this.waitModePaused = false;
     this.currentCountInRemaining = 0;
     this.workletNode?.port.postMessage({ type: 'stop' });
+  }
+
+  async startReferencePlayback(schedule: SessionSchedule): Promise<SessionTimingBounds> {
+    await this.init();
+    if (!this.ctx || !this.workletNode) {
+      throw new Error('AudioWorklet no inicializado');
+    }
+
+    this.speedFactor = Math.max(0.4, Math.min(1.2, schedule.speedFactor));
+    this.loopEnabled = false;
+    this.metronomeMuted = schedule.metronomeMuted;
+    if (typeof schedule.metronomeGain === 'number') {
+      this.metronomeGain = schedule.metronomeGain;
+    }
+
+    const built = buildMetronomeSchedule(
+      schedule.score,
+      schedule.countInBeats,
+      this.speedFactor,
+      schedule.loop,
+      { subdivisionMode: schedule.subdivisionMode ?? schedule.subdivision }
+    );
+    const referenceEvents = buildReferenceSchedule(
+      schedule.score,
+      this.speedFactor,
+      schedule.loop
+    );
+
+    this.countInDurationSec = built.countInDurationSec;
+    this.countInBeatsTotal = built.countInEvents.length;
+    this.currentCountInRemaining = built.countInEvents.length;
+    this.loopStartScoreMs = built.loopStartScoreMs;
+    this.loopEndScoreMs = built.loopEndScoreMs;
+    this.loopSpanRealMs = built.loopSpanRealMs;
+    this.lastKnownLoopIteration = 0;
+    this.waitModePaused = false;
+    this.waitModeAnchorScoreMs = built.loopStartScoreMs;
+
+    const leadSec = 0.06;
+    const startFrame = Math.round((this.ctx.currentTime + leadSec) * this.ctx.sampleRate);
+    this.sessionStartAudioSec = startFrame / this.ctx.sampleRate;
+    this.isPlaying = true;
+
+    this.workletNode.port.postMessage({
+      type: 'set-mic-enabled',
+      enabled: false,
+    });
+
+    this.workletNode.port.postMessage({
+      type: 'start-reference',
+      startFrame,
+      countInEvents: built.countInEvents,
+      scoreEvents: built.scoreEvents,
+      referenceEvents,
+      countInDurationSec: built.countInDurationSec,
+      loopEnabled: false,
+      loopDurationSec: built.loopSpanRealMs / 1000,
+      metronomeMuted: this.metronomeMuted,
+      metronomeGain: this.metronomeGain,
+    });
+
+    return {
+      countInDurationRealMs: built.countInDurationSec * 1000,
+      loopStartScoreMs: built.loopStartScoreMs,
+      loopEndScoreMs: built.loopEndScoreMs,
+      loopSpanScoreMs: built.loopEndScoreMs - built.loopStartScoreMs,
+      loopSpanRealMs: built.loopSpanRealMs,
+      scoreEndMs: schedule.score.total_duration_ms,
+    };
+  }
+
+  async stopReferencePlayback(): Promise<void> {
+    this.isPlaying = false;
+    this.waitModePaused = false;
+    this.workletNode?.port.postMessage({ type: 'stop-reference', stopAll: true });
+  }
+
+  setWaitModePaused(paused: boolean, anchorScoreMs?: number): void {
+    if (!this.isPlaying || !this.ctx || !this.workletNode) {
+      this.waitModePaused = paused;
+      if (typeof anchorScoreMs === 'number' && Number.isFinite(anchorScoreMs)) {
+        this.waitModeAnchorScoreMs = anchorScoreMs;
+      }
+      return;
+    }
+
+    if (paused && !this.waitModePaused) {
+      const currentScoreMs =
+        typeof anchorScoreMs === 'number' && Number.isFinite(anchorScoreMs)
+          ? anchorScoreMs
+          : this.getScoreTimeMs();
+      this.waitModePaused = true;
+      this.waitModeAnchorScoreMs = currentScoreMs;
+      const anchorSec = Math.max(
+        0,
+        (currentScoreMs - this.loopStartScoreMs) / this.speedFactor / 1000
+      );
+      this.workletNode.port.postMessage({
+        type: 'set-wait-paused',
+        paused: true,
+        anchorTimeSec: anchorSec,
+      });
+    } else if (!paused && this.waitModePaused) {
+      const targetScoreMs =
+        typeof anchorScoreMs === 'number' && Number.isFinite(anchorScoreMs)
+          ? anchorScoreMs
+          : this.waitModeAnchorScoreMs;
+      const targetRealSec = Math.max(
+        0,
+        (targetScoreMs - this.loopStartScoreMs) / this.speedFactor / 1000
+      );
+      const nowAudioSec = this.getPreciseAudioTimeMs() / 1000;
+      this.sessionStartAudioSec = nowAudioSec - this.countInDurationSec - targetRealSec;
+      this.waitModePaused = false;
+      this.waitModeAnchorScoreMs = targetScoreMs;
+      this.workletNode.port.postMessage({
+        type: 'set-wait-paused',
+        paused: false,
+        resumeStartFrame: Math.round(this.sessionStartAudioSec * this.ctx.sampleRate),
+        anchorTimeSec: targetRealSec,
+      });
+    } else if (paused && typeof anchorScoreMs === 'number' && Number.isFinite(anchorScoreMs)) {
+      this.waitModeAnchorScoreMs = anchorScoreMs;
+    }
   }
 
   getClockSnapshot(): ClockSnapshot {
@@ -763,6 +1388,25 @@ class WebAudioEngine implements IAudioEngine {
         loopStartScoreMs: this.loopStartScoreMs,
         loopEndScoreMs: this.loopEndScoreMs,
         loopSpanRealMs: this.loopSpanRealMs,
+        isWaitPaused: false,
+      };
+    }
+
+    if (this.waitModePaused) {
+      const sessionRealTimeMs =
+        (this.waitModeAnchorScoreMs - this.loopStartScoreMs) / this.speedFactor;
+      return {
+        isPlaying: true,
+        audioTimeMs,
+        sessionRealTimeMs,
+        scoreTimeMs: this.waitModeAnchorScoreMs,
+        countInRemainingBeats: 0,
+        inCountIn: false,
+        loopIteration: this.lastKnownLoopIteration,
+        loopStartScoreMs: this.loopStartScoreMs,
+        loopEndScoreMs: this.loopEndScoreMs,
+        loopSpanRealMs: this.loopSpanRealMs,
+        isWaitPaused: true,
       };
     }
 
@@ -793,6 +1437,7 @@ class WebAudioEngine implements IAudioEngine {
       loopStartScoreMs: this.loopStartScoreMs,
       loopEndScoreMs: this.loopEndScoreMs,
       loopSpanRealMs: this.loopSpanRealMs,
+      isWaitPaused: false,
     };
   }
 
@@ -818,6 +1463,31 @@ class WebAudioEngine implements IAudioEngine {
     if (source === 'midi') {
       await this.listMidiPorts();
     }
+  }
+
+  setTwoHandMode(enabled: boolean): void {
+    this.twoHandMode = Boolean(enabled);
+  }
+
+  isTwoHandMode(): boolean {
+    return this.twoHandMode;
+  }
+
+  setMelodicPitchEnabled(enabled: boolean): void {
+    this.melodicPitchEnabled = Boolean(enabled);
+    this.workletNode?.port.postMessage({
+      type: 'set-melodic-pitch',
+      enabled: this.melodicPitchEnabled,
+    });
+  }
+
+  setEchoGateMs(ms: number): void {
+    this.echoGateMs = Math.max(0, Math.min(120, Number.isFinite(ms) ? ms : DEFAULT_ECHO_GATE_MS));
+    this.workletNode?.port.postMessage({
+      type: 'set-echo-gate',
+      enabled: this.echoGateMs > 0,
+      ms: this.echoGateMs,
+    });
   }
 
   setMetronome(muted: boolean, gain?: number): void {
@@ -869,7 +1539,6 @@ class WebAudioEngine implements IAudioEngine {
         port.onmidimessage = this.boundMidiMessage;
       }
     } else {
-      // Connect all available MIDI inputs if none specifically selected
       this.midiAccess.inputs.forEach((input) => {
         input.onmidimessage = this.boundMidiMessage;
       });
@@ -893,7 +1562,6 @@ class WebAudioEngine implements IAudioEngine {
           },
         });
         this.micSource = this.ctx.createMediaStreamSource(this.micStream);
-        // Connect ONLY to worklet analysis input; worklet has zero pass-through so no feedback
         this.micSource.connect(this.workletNode);
       } catch {
         return false;
@@ -943,8 +1611,108 @@ class WebAudioEngine implements IAudioEngine {
   }
 
   async setCalibrationOffsetMs(offsetMs: number): Promise<void> {
+    if (this.teacherLocked) {
+      return;
+    }
     this.calibrationOffsetMs = Math.round(offsetMs * 10) / 10;
     saveStoredLatencyOffset(this.calibrationOffsetMs);
+  }
+
+  setCalibrationDeviceType(deviceType: CalibrationDeviceType): void {
+    this.calibrationDeviceType = deviceType;
+    saveStoredDeviceType(deviceType);
+  }
+
+  getCalibrationDeviceType(): CalibrationDeviceType {
+    return this.calibrationDeviceType;
+  }
+
+  getLastCalibrationResult(): CalibrationResultV2 | null {
+    return this.lastCalibrationResult ? { ...this.lastCalibrationResult } : null;
+  }
+
+  isTeacherLocked(): boolean {
+    return this.teacherLocked;
+  }
+
+  verifyTeacherPin(pin: string): boolean {
+    return hashPin(pin.trim()) === getStoredTeacherPinHash();
+  }
+
+  setTeacherLock(locked: boolean, pin?: string): boolean {
+    if (locked) {
+      if (typeof pin === 'string' && pin.trim().length > 0) {
+        safeLocalStorageSet(STORAGE_TEACHER_PIN_HASH_KEY, hashPin(pin.trim()));
+      }
+      this.teacherLocked = true;
+      saveStoredTeacherLock(true);
+      if (this.lastCalibrationResult) {
+        this.lastCalibrationResult = {
+          ...this.lastCalibrationResult,
+          locked_by_teacher: true,
+        };
+        saveStoredCalibrationResult(this.lastCalibrationResult);
+      }
+      return true;
+    }
+
+    // Unlocking requires matching PIN if supplied
+    if (typeof pin === 'string' && pin.length > 0 && !this.verifyTeacherPin(pin)) {
+      return false;
+    }
+    this.teacherLocked = false;
+    saveStoredTeacherLock(false);
+    if (this.lastCalibrationResult) {
+      this.lastCalibrationResult = {
+        ...this.lastCalibrationResult,
+        locked_by_teacher: false,
+      };
+      saveStoredCalibrationResult(this.lastCalibrationResult);
+    }
+    return true;
+  }
+
+  async runLoopbackCalibration(): Promise<CalibrationResultV2> {
+    await this.init();
+    const micOk = await this.startMic();
+    if (!micOk || !this.ctx || !this.workletNode) {
+      const failed: CalibrationResultV2 = {
+        mode: 'loopback',
+        offset_ms: this.calibrationOffsetMs,
+        mad_ms: 0,
+        iqr_ms: 0,
+        std_dev_ms: 0,
+        sample_count: 0,
+        device_type: 'mic',
+        quality: 'unstable',
+        warning: 'No se pudo activar el micrófono para la calibración acústica loopback.',
+        locked_by_teacher: this.teacherLocked,
+        snr_db: 0,
+        confidence: 0,
+      };
+      this.lastCalibrationResult = failed;
+      return failed;
+    }
+
+    if (this.loopbackPending) {
+      this.loopbackPending.reject(new Error('Calibración loopback reemplazada.'));
+      this.loopbackPending = null;
+    }
+
+    const probe = generateLoopbackProbeSignal(this.ctx.sampleRate, 8, 0.26);
+    const signalCopy = new Float32Array(probe.signal);
+
+    return new Promise<CalibrationResultV2>((resolve, reject) => {
+      this.loopbackPending = { probe, resolve, reject };
+      this.workletNode?.port.postMessage(
+        {
+          type: 'start-loopback-calibration',
+          signal: signalCopy,
+          captureLength: signalCopy.length,
+        },
+        [signalCopy.buffer]
+      );
+    });
   }
 
   async startLatencyCalibration(bpm = 100): Promise<void> {
@@ -956,7 +1724,6 @@ class WebAudioEngine implements IAudioEngine {
     this.calibrationErrorsMs = [];
     this.calibrationStepSec = 60 / Math.max(60, Math.min(160, bpm));
 
-    // Schedule 24 beats ahead so the user has room to complete 16 taps comfortably
     const events: MetronomeClickEvent[] = [];
     for (let i = 0; i < 24; i++) {
       events.push({
@@ -999,9 +1766,28 @@ class WebAudioEngine implements IAudioEngine {
       CALIBRATION_DISCARD_TAPS
     );
 
+    let result: CalibrationResultV2 | null = null;
+
     if (complete) {
       this.calibratingLatency = false;
       this.workletNode?.port.postMessage({ type: 'stop' });
+
+      result = evaluateHumanCalibration(
+        this.calibrationErrorsMs,
+        this.calibrationDeviceType,
+        {
+          discardCount: CALIBRATION_DISCARD_TAPS,
+          lockedByTeacher: this.teacherLocked,
+        }
+      );
+      this.lastCalibrationResult = result;
+      saveStoredCalibrationResult(result);
+
+      // Guardrail: NEVER overwrite saved offset if unstable (MAD/SD > 18 ms) or locked by teacher
+      if (result.quality !== 'unstable' && !this.teacherLocked) {
+        this.calibrationOffsetMs = result.offset_ms;
+        saveStoredLatencyOffset(this.calibrationOffsetMs);
+      }
     }
 
     return {
@@ -1012,11 +1798,17 @@ class WebAudioEngine implements IAudioEngine {
       medianOffsetMs,
       rawErrorsMs: [...this.calibrationErrorsMs],
       complete,
+      result,
     };
   }
 
   async stopLatencyCalibration(): Promise<void> {
     this.calibratingLatency = false;
+    if (this.loopbackPending) {
+      this.loopbackPending.reject(new Error('Calibración loopback cancelada.'));
+      this.loopbackPending = null;
+    }
+    this.workletNode?.port.postMessage({ type: 'stop-loopback-calibration' });
     this.workletNode?.port.postMessage({ type: 'stop' });
   }
 
@@ -1040,9 +1832,24 @@ class WebAudioEngine implements IAudioEngine {
     return () => this.latencyBeatListeners.delete(cb);
   }
 
+  onPitchSample(cb: (sample: DetectedPitchSample) => void): () => void {
+    this.pitchListeners.add(cb);
+    return () => this.pitchListeners.delete(cb);
+  }
+
+  onReferenceEnded(cb: () => void): () => void {
+    this.referenceEndedListeners.add(cb);
+    return () => this.referenceEndedListeners.delete(cb);
+  }
+
   dispose(): void {
     this.isPlaying = false;
+    this.waitModePaused = false;
     this.calibratingLatency = false;
+    if (this.loopbackPending) {
+      this.loopbackPending.reject(new Error('AudioEngine cerrado.'));
+      this.loopbackPending = null;
+    }
     window.removeEventListener('keydown', this.boundKeyDown);
     window.removeEventListener('keyup', this.boundKeyUp);
     if (this.midiAccess) {
@@ -1070,10 +1877,19 @@ class TauriAudioEngine implements IAudioEngine {
   readonly backend: EngineBackend = 'tauri-native-dsp';
 
   private inputSource: InputSource = 'keyboard';
+  private twoHandMode = false;
+  private melodicPitchEnabled = false;
+  private echoGateMs = DEFAULT_ECHO_GATE_MS;
+
   private calibrationOffsetMs = loadStoredLatencyOffset();
+  private calibrationDeviceType: CalibrationDeviceType = loadStoredDeviceType();
+  private lastCalibrationResult: CalibrationResultV2 | null = loadStoredCalibrationResult();
+  private teacherLocked = loadStoredTeacherLock();
   private micCalibration: MicCalibration = loadStoredMicCalibration();
 
   private isPlaying = false;
+  private waitModePaused = false;
+  private waitModeAnchorScoreMs = 0;
   private speedFactor = 1.0;
   private loopEnabled = false;
   private loopStartScoreMs = 0;
@@ -1091,6 +1907,8 @@ class TauriAudioEngine implements IAudioEngine {
   private beatListeners = new Set<(beat: BeatNotification) => void>();
   private micLevelListeners = new Set<(sample: MicLevelSample) => void>();
   private latencyBeatListeners = new Set<(beatIndex: number) => void>();
+  private pitchListeners = new Set<(sample: DetectedPitchSample) => void>();
+  private referenceEndedListeners = new Set<() => void>();
 
   private boundKeyDown = (e: KeyboardEvent) => this.handleKeyEvent(e, 'onset');
   private boundKeyUp = (e: KeyboardEvent) => this.handleKeyEvent(e, 'release');
@@ -1103,11 +1921,13 @@ class TauriAudioEngine implements IAudioEngine {
         event_type: 'onset' | 'release';
         velocity_norm: number;
         midi_note?: number | null;
+        voice?: string | null;
+        pitch_hz?: number | null;
+        pitch_cents_off?: number | null;
         source: InputSource;
       }>('rhythm://input-event', (payload) => {
         const raw = payload.payload;
         if (!this.isPlaying) return;
-        // Native MasterAudioClock already applies calibration_offset_us
         const elapsedRealMs = raw.timestamp_ms - this.countInDurationRealMs;
         const sessionTimestampMs =
           this.loopEnabled && this.loopSpanRealMs > 0 && elapsedRealMs >= 0
@@ -1120,8 +1940,27 @@ class TauriAudioEngine implements IAudioEngine {
           velocity_norm: raw.velocity_norm,
           midi_note: raw.midi_note ?? undefined,
           source: raw.source,
+          voice: raw.voice ?? undefined,
+          pitch_hz: raw.pitch_hz ?? undefined,
+          pitch_cents_off: raw.pitch_cents_off ?? undefined,
         };
         this.inputListeners.forEach((cb) => cb(event));
+
+        if (
+          typeof raw.pitch_hz === 'number' &&
+          typeof raw.midi_note === 'number' &&
+          raw.source === 'microphone'
+        ) {
+          this.pitchListeners.forEach((cb) =>
+            cb({
+              frequencyHz: raw.pitch_hz!,
+              midiNote: raw.midi_note!,
+              centsOff: raw.pitch_cents_off ?? 0,
+              clarity: 0.9,
+              audioTimeSec: raw.timestamp_ms / 1000,
+            })
+          );
+        }
       });
     }
 
@@ -1130,9 +1969,17 @@ class TauriAudioEngine implements IAudioEngine {
         latency_offset_ms: number;
         mic_pp_rms: number;
         mic_ff_rms: number;
+        locked_by_teacher?: boolean;
+        device_type?: CalibrationDeviceType;
       }>('audio_get_calibration');
       if (stored && typeof stored.latency_offset_ms === 'number') {
         this.calibrationOffsetMs = stored.latency_offset_ms;
+      }
+      if (typeof stored?.locked_by_teacher === 'boolean') {
+        this.teacherLocked = stored.locked_by_teacher;
+      }
+      if (stored?.device_type) {
+        this.calibrationDeviceType = stored.device_type;
       }
       if (
         stored &&
@@ -1195,12 +2042,25 @@ class TauriAudioEngine implements IAudioEngine {
     await this.init();
     this.speedFactor = Math.max(0.4, Math.min(1.2, schedule.speedFactor));
     this.loopEnabled = schedule.loop.enabled;
+    if (typeof schedule.twoHandMode === 'boolean') {
+      this.setTwoHandMode(schedule.twoHandMode);
+    }
+    if (typeof schedule.melodicPitchEnabled === 'boolean') {
+      this.setMelodicPitchEnabled(schedule.melodicPitchEnabled);
+    }
+    if (typeof schedule.echoGateMs === 'number') {
+      this.setEchoGateMs(schedule.echoGateMs);
+    }
 
     const built = buildMetronomeSchedule(
       schedule.score,
       schedule.countInBeats,
       this.speedFactor,
-      schedule.loop
+      schedule.loop,
+      {
+        subdivisionMode: schedule.subdivisionMode ?? schedule.subdivision,
+        muteBars: schedule.muteBars,
+      }
     );
 
     this.countInDurationRealMs = built.countInDurationSec * 1000;
@@ -1210,25 +2070,34 @@ class TauriAudioEngine implements IAudioEngine {
     this.sessionStartPerfMs = performance.now();
     this.lastClockSyncPerfMs = this.sessionStartPerfMs;
     this.lastKnownClockOffsetMs = 0;
+    this.waitModePaused = false;
+    this.waitModeAnchorScoreMs = built.loopStartScoreMs;
     this.isPlaying = true;
 
     const beatSchedule = [
       ...built.countInEvents.map((ev) => ({
         time_ms: ev.timeSec * 1000,
         accent: ev.accent,
+        muted: Boolean(ev.muted),
+        measure_index: ev.measureNumber ?? 0,
       })),
       ...built.scoreEvents.map((ev) => ({
         time_ms: (ev.timeSec + built.countInDurationSec) * 1000,
         accent: ev.accent,
+        muted: Boolean(ev.muted),
+        measure_index: ev.measureNumber ?? 1,
       })),
     ];
 
+    const subMode = schedule.subdivisionMode ?? schedule.subdivision ?? 'off';
     await invoke('audio_start_session', {
       payload: {
         bpm: schedule.score.metadata.initial_bpm,
         speed_factor: this.speedFactor,
         count_in_beats: schedule.countInBeats,
         metronome_enabled: !schedule.metronomeMuted,
+        subdivision_mode: subMode,
+        mute_bars: schedule.muteBars,
         accent_pattern: schedule.score.meter_map[0]?.accent_pattern,
         beat_schedule: beatSchedule,
       },
@@ -1246,7 +2115,72 @@ class TauriAudioEngine implements IAudioEngine {
 
   async stopSession(): Promise<void> {
     this.isPlaying = false;
+    this.waitModePaused = false;
     await invoke('audio_stop_session').catch(() => undefined);
+  }
+
+  async startReferencePlayback(schedule: SessionSchedule): Promise<SessionTimingBounds> {
+    await this.init();
+    this.speedFactor = Math.max(0.4, Math.min(1.2, schedule.speedFactor));
+    const built = buildMetronomeSchedule(
+      schedule.score,
+      schedule.countInBeats,
+      this.speedFactor,
+      schedule.loop,
+      { subdivisionMode: schedule.subdivisionMode ?? schedule.subdivision }
+    );
+    const refEvents = buildReferenceSchedule(schedule.score, this.speedFactor, schedule.loop);
+
+    this.countInDurationRealMs = built.countInDurationSec * 1000;
+    this.loopStartScoreMs = built.loopStartScoreMs;
+    this.loopEndScoreMs = built.loopEndScoreMs;
+    this.loopSpanRealMs = built.loopSpanRealMs;
+    this.sessionStartPerfMs = performance.now();
+    this.lastClockSyncPerfMs = this.sessionStartPerfMs;
+    this.lastKnownClockOffsetMs = 0;
+    this.isPlaying = true;
+
+    await invoke('audio_start_reference_playback', {
+      payload: {
+        count_in_duration_ms: this.countInDurationRealMs,
+        metronome_enabled: !schedule.metronomeMuted,
+        events: refEvents.map((ev) => ({
+          time_ms: ev.timeSec * 1000,
+          duration_ms: ev.durationSec * 1000,
+          voice: ev.voice,
+          midi: ev.midi,
+          velocity_norm: ev.velocityNorm,
+          is_melodic: ev.isMelodic,
+          accent: ev.accent,
+        })),
+      },
+    }).catch(() => undefined);
+
+    return {
+      countInDurationRealMs: this.countInDurationRealMs,
+      loopStartScoreMs: built.loopStartScoreMs,
+      loopEndScoreMs: built.loopEndScoreMs,
+      loopSpanScoreMs: built.loopEndScoreMs - built.loopStartScoreMs,
+      loopSpanRealMs: built.loopSpanRealMs,
+      scoreEndMs: schedule.score.total_duration_ms,
+    };
+  }
+
+  async stopReferencePlayback(): Promise<void> {
+    this.isPlaying = false;
+    await invoke('audio_stop_reference_playback').catch(() => undefined);
+    this.referenceEndedListeners.forEach((cb) => cb());
+  }
+
+  setWaitModePaused(paused: boolean, anchorScoreMs?: number): void {
+    this.waitModePaused = paused;
+    if (typeof anchorScoreMs === 'number' && Number.isFinite(anchorScoreMs)) {
+      this.waitModeAnchorScoreMs = anchorScoreMs;
+    }
+    void invoke('audio_set_wait_paused', {
+      paused,
+      anchorScoreMs: anchorScoreMs ?? null,
+    }).catch(() => undefined);
   }
 
   getClockSnapshot(): ClockSnapshot {
@@ -1262,10 +2196,26 @@ class TauriAudioEngine implements IAudioEngine {
         loopStartScoreMs: this.loopStartScoreMs,
         loopEndScoreMs: this.loopEndScoreMs,
         loopSpanRealMs: this.loopSpanRealMs,
+        isWaitPaused: false,
       };
     }
 
-    // Request fresh clock snapshot asynchronously (never blocking rAF)
+    if (this.waitModePaused) {
+      return {
+        isPlaying: true,
+        audioTimeMs: this.lastKnownClockOffsetMs,
+        sessionRealTimeMs: (this.waitModeAnchorScoreMs - this.loopStartScoreMs) / this.speedFactor,
+        scoreTimeMs: this.waitModeAnchorScoreMs,
+        countInRemainingBeats: 0,
+        inCountIn: false,
+        loopIteration: 0,
+        loopStartScoreMs: this.loopStartScoreMs,
+        loopEndScoreMs: this.loopEndScoreMs,
+        loopSpanRealMs: this.loopSpanRealMs,
+        isWaitPaused: true,
+      };
+    }
+
     if (performance.now() - this.lastClockSyncPerfMs > 250) {
       this.syncClockSnapshotAsync();
     }
@@ -1296,6 +2246,7 @@ class TauriAudioEngine implements IAudioEngine {
       loopStartScoreMs: this.loopStartScoreMs,
       loopEndScoreMs: this.loopEndScoreMs,
       loopSpanRealMs: this.loopSpanRealMs,
+      isWaitPaused: false,
     };
   }
 
@@ -1316,6 +2267,27 @@ class TauriAudioEngine implements IAudioEngine {
     if (source === 'microphone') {
       await this.startMic();
     }
+  }
+
+  setTwoHandMode(enabled: boolean): void {
+    this.twoHandMode = Boolean(enabled);
+    void invoke('audio_set_two_hand_mode', { enabled: this.twoHandMode }).catch(() => undefined);
+  }
+
+  isTwoHandMode(): boolean {
+    return this.twoHandMode;
+  }
+
+  setMelodicPitchEnabled(enabled: boolean): void {
+    this.melodicPitchEnabled = Boolean(enabled);
+    void invoke('audio_set_melodic_pitch', { enabled: this.melodicPitchEnabled }).catch(
+      () => undefined
+    );
+  }
+
+  setEchoGateMs(ms: number): void {
+    this.echoGateMs = Math.max(0, Math.min(120, Number.isFinite(ms) ? ms : DEFAULT_ECHO_GATE_MS));
+    void invoke('audio_set_echo_gate_ms', { ms: this.echoGateMs }).catch(() => undefined);
   }
 
   setMetronome(_muted: boolean, _gain?: number): void {
@@ -1372,6 +2344,7 @@ class TauriAudioEngine implements IAudioEngine {
   }
 
   async setCalibrationOffsetMs(offsetMs: number): Promise<void> {
+    if (this.teacherLocked) return;
     this.calibrationOffsetMs = Math.round(offsetMs * 10) / 10;
     saveStoredLatencyOffset(this.calibrationOffsetMs);
     await invoke('audio_set_calibration', {
@@ -1379,8 +2352,84 @@ class TauriAudioEngine implements IAudioEngine {
         latency_offset_ms: this.calibrationOffsetMs,
         mic_pp_rms: this.micCalibration.ppRms,
         mic_ff_rms: this.micCalibration.ffRms,
+        device_type: this.calibrationDeviceType,
       },
     }).catch(() => undefined);
+  }
+
+  setCalibrationDeviceType(deviceType: CalibrationDeviceType): void {
+    this.calibrationDeviceType = deviceType;
+    saveStoredDeviceType(deviceType);
+    void invoke('audio_set_calibration_device_type', { deviceType }).catch(() => undefined);
+  }
+
+  getCalibrationDeviceType(): CalibrationDeviceType {
+    return this.calibrationDeviceType;
+  }
+
+  getLastCalibrationResult(): CalibrationResultV2 | null {
+    return this.lastCalibrationResult ? { ...this.lastCalibrationResult } : null;
+  }
+
+  isTeacherLocked(): boolean {
+    return this.teacherLocked;
+  }
+
+  verifyTeacherPin(pin: string): boolean {
+    return hashPin(pin.trim()) === getStoredTeacherPinHash();
+  }
+
+  setTeacherLock(locked: boolean, pin?: string): boolean {
+    if (locked) {
+      if (typeof pin === 'string' && pin.trim().length > 0) {
+        safeLocalStorageSet(STORAGE_TEACHER_PIN_HASH_KEY, hashPin(pin.trim()));
+      }
+      this.teacherLocked = true;
+      saveStoredTeacherLock(true);
+      void invoke('audio_set_teacher_lock', { locked: true, pin: pin ?? null }).catch(
+        () => undefined
+      );
+      return true;
+    }
+    if (typeof pin === 'string' && pin.length > 0 && !this.verifyTeacherPin(pin)) {
+      return false;
+    }
+    this.teacherLocked = false;
+    saveStoredTeacherLock(false);
+    void invoke('audio_set_teacher_lock', { locked: false, pin: pin ?? null }).catch(
+      () => undefined
+    );
+    return true;
+  }
+
+  async runLoopbackCalibration(): Promise<CalibrationResultV2> {
+    try {
+      const result = await invoke<CalibrationResultV2>('audio_run_loopback_calibration');
+      this.lastCalibrationResult = result;
+      saveStoredCalibrationResult(result);
+      if (result.quality === 'valid' && !this.teacherLocked) {
+        this.calibrationOffsetMs = Math.round(result.offset_ms * 10) / 10;
+        saveStoredLatencyOffset(this.calibrationOffsetMs);
+      }
+      return result;
+    } catch {
+      const fallback: CalibrationResultV2 = {
+        mode: 'loopback',
+        offset_ms: this.calibrationOffsetMs,
+        mad_ms: 0,
+        iqr_ms: 0,
+        std_dev_ms: 0,
+        sample_count: 0,
+        device_type: 'mic',
+        quality: 'unstable',
+        warning: 'Calibración loopback nativa no disponible en este dispositivo.',
+        locked_by_teacher: this.teacherLocked,
+        snr_db: 0,
+        confidence: 0,
+      };
+      this.lastCalibrationResult = fallback;
+      return fallback;
+    }
   }
 
   async startLatencyCalibration(bpm = 100): Promise<void> {
@@ -1398,10 +2447,26 @@ class TauriAudioEngine implements IAudioEngine {
       kept_deltas_ms: number[];
       current_median_ms: number | null;
       completed: boolean;
+      result_v2?: CalibrationResultV2 | null;
     }>('audio_tap_calibration');
 
     this.calibrationRawErrorsMs.push(res.delta_ms);
-    if (res.completed) this.calibratingLatency = false;
+    let result: CalibrationResultV2 | null = null;
+    if (res.completed) {
+      this.calibratingLatency = false;
+      result =
+        res.result_v2 ??
+        evaluateHumanCalibration(this.calibrationRawErrorsMs, this.calibrationDeviceType, {
+          discardCount: CALIBRATION_DISCARD_TAPS,
+          lockedByTeacher: this.teacherLocked,
+        });
+      this.lastCalibrationResult = result;
+      saveStoredCalibrationResult(result);
+      if (result.quality !== 'unstable' && !this.teacherLocked) {
+        this.calibrationOffsetMs = result.offset_ms;
+        saveStoredLatencyOffset(this.calibrationOffsetMs);
+      }
+    }
 
     return {
       totalTaps: res.tap_index + 1,
@@ -1411,6 +2476,7 @@ class TauriAudioEngine implements IAudioEngine {
       medianOffsetMs: res.current_median_ms,
       rawErrorsMs: [...this.calibrationRawErrorsMs],
       complete: res.completed,
+      result,
     };
   }
 
@@ -1439,8 +2505,19 @@ class TauriAudioEngine implements IAudioEngine {
     return () => this.latencyBeatListeners.delete(cb);
   }
 
+  onPitchSample(cb: (sample: DetectedPitchSample) => void): () => void {
+    this.pitchListeners.add(cb);
+    return () => this.pitchListeners.delete(cb);
+  }
+
+  onReferenceEnded(cb: () => void): () => void {
+    this.referenceEndedListeners.add(cb);
+    return () => this.referenceEndedListeners.delete(cb);
+  }
+
   dispose(): void {
     this.isPlaying = false;
+    this.waitModePaused = false;
     this.calibratingLatency = false;
     window.removeEventListener('keydown', this.boundKeyDown);
     window.removeEventListener('keyup', this.boundKeyUp);

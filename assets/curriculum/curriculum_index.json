@@ -1,0 +1,62 @@
+[
+  {
+    "id": "L1_01",
+    "file": "L1_01_pulso_negras_corcheas.musicxml",
+    "title": "Nivel 1 — Pulso: Negras y Corcheas",
+    "level": "Nivel 1",
+    "category": "rhythm",
+    "voices": 1,
+    "has_melodic_pitch": false,
+    "description": "Lectura básica en 4/4 con negras, pares de corcheas, silencio de negra y sílabas rítmicas ta/ti."
+  },
+  {
+    "id": "L2_01",
+    "file": "L2_01_sincopa_ligaduras_dc.musicxml",
+    "title": "Nivel 2 — Síncopa, Ligaduras y D.C. al Fine",
+    "level": "Nivel 2",
+    "category": "rhythm",
+    "voices": 1,
+    "has_melodic_pitch": false,
+    "description": "Estudio de síncopas, contratiempos, ligaduras entre compases y navegación estructural D.C. al Fine."
+  },
+  {
+    "id": "L3_01",
+    "file": "L3_01_dinamicas_articulaciones.musicxml",
+    "title": "Nivel 3 — Dinámicas, Articulaciones y Marcas",
+    "level": "Nivel 3",
+    "category": "rhythm",
+    "voices": 1,
+    "has_melodic_pitch": false,
+    "description": "Control expresivo con reguladores crescendo/diminuendo, staccato, tenuto, marcato, marcas de ensayo A/B y digitación."
+  },
+  {
+    "id": "L4_01",
+    "file": "L4_01_polirritmia_dos_manos.musicxml",
+    "title": "Nivel 4 — Polirritmia a Dos Manos (3:2)",
+    "level": "Nivel 4",
+    "category": "polyrhythm",
+    "voices": 2,
+    "has_melodic_pitch": false,
+    "description": "Independencia bimanual en dos voces simultáneas combinando tresillos de negra y corchea contra subdivisión binaria."
+  },
+  {
+    "id": "L5_01",
+    "file": "L5_01_metricas_irregulares.musicxml",
+    "title": "Nivel 5 — Métricas Irregulares (5/8 y 7/8)",
+    "level": "Nivel 5",
+    "category": "irregular",
+    "voices": 1,
+    "has_melodic_pitch": false,
+    "description": "Métricas aditivas 5/8 (3+2) a 7/8 (2+2+3) con accelerando progresivo y cambio de tempo subito."
+  },
+  {
+    "id": "L_MEL_01",
+    "file": "L_MEL_01_solfeo_do_mayor.musicxml",
+    "title": "Melódico 1 — Solfeo en Do Mayor",
+    "level": "Melódico 1",
+    "category": "melodic",
+    "voices": 1,
+    "has_melodic_pitch": true,
+    "description": "Lectura melódica básica en Do mayor (C4-D4-E4-F4-G4-A4-G4-E4-C4) con sílabas de solfeo Do, Re, Mi, Fa, Sol, La."
+  }
+]

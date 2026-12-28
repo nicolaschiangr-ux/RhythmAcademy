@@ -13,12 +13,17 @@ Este documento congela los nombres exactos de comandos, argumentos, respuestas y
     "event_type": "onset",
     "velocity_norm": 0.7874,
     "midi_note": 60,
-    "source": "midi"
+    "source": "midi",
+    "voice": "1",
+    "pitch_hz": 261.63,
+    "pitch_cents_off": 0.0
   }
   ```
   - `event_type`: `"onset" | "release"`
   - `source`: `"keyboard" | "midi" | "microphone"`
-  - `midi_note`: `number | null` (`0..127` para MIDI, `null` para teclado y micrófono)
+  - `midi_note`: `number | null` (`0..127` para MIDI o pitch YIN detectado, `null` para teclado y micrófono rítmico)
+  - `voice?`: `"1" | "2"` (activo en modo 2 manos: `KeyJ`/`Space` -> `"1"`, `KeyF` -> `"2"`)
+  - `pitch_hz?`, `pitch_cents_off?`: presentes cuando `melodicPitchEnabled` está activo (YIN en micrófono o afinación temperada exacta en MIDI)
   - `timestamp_us`: tiempo compensado del `MasterAudioClock` (`(samples * 1_000_000) / sample_rate - calibration_offset_us`)
 
 ---
@@ -36,9 +41,11 @@ Inicia (o reinicia) el stream de salida `cpal` (WASAPI en Windows con fallback s
     speed_factor?: number;         // clamped 0.40..1.20 (default 1.0)
     accent_pattern?: Array<'strong' | 'medium' | 'weak' | 'subdivision'>;
     subdivisions_per_beat?: number;// clamped 1..8 (default 1)
+    subdivision_mode?: 'off' | 'eighth' | 'sixteenth' | 'triplet';
+    mute_bars?: { mode: 'off' | 'periodic' | 'random'; playBars: number; muteBars: number; randomProbability?: number; seed?: number };
     count_in_beats?: number;       // default 0
     metronome_enabled?: boolean;   // default true
-    beat_schedule?: Array<{ time_ms: number; accent: 'strong' | 'medium' | 'weak' | 'subdivision' }>;
+    beat_schedule?: Array<{ time_ms: number; accent: 'strong' | 'medium' | 'weak' | 'subdivision'; muted?: boolean; measure_index?: number }>;
   }
   ```
 - **Retorna:** `AudioSessionInfo`
@@ -157,9 +164,21 @@ Devuelve la calibración persistida actual.
   ```
 
 ### 12. `audio_set_calibration`
-Actualiza y persiste manualmente el offset de latencia (y opcionalmente los límites de micrófono).
-- **Args:** `{ payload: { latency_offset_ms: number; mic_pp_rms?: number; mic_ff_rms?: number } }`
+Actualiza y persiste manualmente el offset de latencia (y opcionalmente los límites de micrófono y `device_type`). Respeta el bloqueo Docente (`locked_by_teacher`).
+- **Args:** `{ payload: { latency_offset_ms: number; mic_pp_rms?: number; mic_ff_rms?: number; device_type?: 'usb_keyboard' | 'usb_midi' | 'mic' | 'bluetooth' | 'unknown' } }`
 - **Retorna:** `CalibrationData`
+
+### Comandos v2 adicionales
+- **13. `audio_start_reference_playback`** (`{ payload: { count_in_duration_ms?, metronome_enabled?, events: ReferenceEvent[] } }`) — Síntesis de referencia ("Escuchar ejemplo"): Voz 1 clave (`1080/2450 Hz`), Voz 2 tom (`230 Hz` + ruido), melódico triángulo/seno (`440 * 2^((midi-69)/12)`).
+- **14. `audio_stop_reference_playback`** — Detiene la reproducción de referencia.
+- **15. `audio_set_wait_paused`** (`{ paused: boolean; anchorScoreMs?: number | null }`) — Congela/reanuda el transporte sample-accurate para Wait Mode.
+- **16. `audio_set_two_hand_mode`** (`{ enabled: boolean }`) — Activa ruteo 2 voces (`KeyJ`/`Space` -> `"1"`, `KeyF` -> `"2"`).
+- **17. `audio_set_melodic_pitch`** (`{ enabled: boolean }`) — Habilita detección de pitch YIN en vivo (mic) y frecuencia temperada en MIDI polifónico.
+- **18. `audio_set_echo_gate_ms`** (`{ ms: number }`) — Configura ventana anti-eco del metrónomo sobre micrófono (default `28 ms`).
+- **19. `audio_run_loopback_calibration`** — Devuelve `CalibrationResultV2` (`mode: 'loopback'`, interpolación parabólica sub-sample, `snr_db`, `confidence`).
+- **20. `audio_set_calibration_device_type`** (`{ deviceType }`) — Persiste tipo de dispositivo para alertas físicas.
+- **21. `audio_set_teacher_lock`** (`{ locked: boolean; pin?: string | null }`) — Bloquea/desbloquea el offset de calibración con PIN docente.
+- **22. `audio_verify_teacher_pin`** (`{ pin: string }`) — Verifica el PIN docente almacenado (hash FNV-1a).
 
 ---
 

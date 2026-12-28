@@ -2,15 +2,20 @@ pub mod audio;
 pub mod input;
 
 use crate::audio::calibration::{
-    CalibrationAssistant, CalibrationData, CalibrationStatus, CalibrationTapResult,
-    DEFAULT_MIC_FF_RMS, DEFAULT_MIC_PP_RMS,
+    CalibrationAssistant, CalibrationData, CalibrationDeviceType, CalibrationQuality,
+    CalibrationResultV2, CalibrationStatus, CalibrationTapResult, DEFAULT_MIC_FF_RMS,
+    DEFAULT_MIC_PP_RMS,
 };
 use crate::audio::clock::{ClockSnapshot, MasterAudioClock};
-use crate::audio::metronome::{AccentLevel, MetronomeConfig, ScheduledBeat};
+use crate::audio::metronome::{
+    AccentLevel, MetronomeConfig, MuteBarsConfig, ReferenceEvent, ScheduledBeat, SubdivisionMode,
+};
 use crate::audio::{AudioOutputHost, AudioSessionInfo};
 use crate::input::keyboard::KeyboardInputHandler;
+use crate::input::mic_onset::{
+    MicCalibration, MicInputHost, MicSessionInfo, SharedMicCalibration, SharedMicDspControls,
+};
 use crate::input::midi::{MidiInputManager, MidiPortInfo};
-use crate::input::mic_onset::{MicCalibration, MicInputHost, MicSessionInfo, SharedMicCalibration};
 use crate::input::{InputEventType, RawInputEvent};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -31,6 +36,7 @@ pub struct AppState {
     pub keyboard: Mutex<KeyboardInputHandler>,
     pub midi: Mutex<MidiInputManager>,
     pub mic_calibration: Arc<SharedMicCalibration>,
+    pub mic_controls: Arc<SharedMicDspControls>,
     pub mic_host: Mutex<MicInputHost>,
     pub calibration: Mutex<CalibrationAssistant>,
 }
@@ -41,13 +47,18 @@ impl Default for AppState {
             DEFAULT_MIC_PP_RMS,
             DEFAULT_MIC_FF_RMS,
         ));
+        let output_host = AudioOutputHost::new();
+        let mic_controls = Arc::new(SharedMicDspControls::new(
+            output_host.last_click_sample_handle(),
+        ));
         Self {
             clock: Arc::new(MasterAudioClock::default()),
-            output_host: Mutex::new(AudioOutputHost::new()),
+            output_host: Mutex::new(output_host),
             keyboard: Mutex::new(KeyboardInputHandler::new()),
             midi: Mutex::new(MidiInputManager::new()),
             mic_host: Mutex::new(MicInputHost::new(Arc::clone(&mic_calibration))),
             mic_calibration,
+            mic_controls,
             calibration: Mutex::new(CalibrationAssistant::new()),
         }
     }
@@ -61,9 +72,20 @@ pub struct StartSessionPayload {
     pub speed_factor: Option<f64>,
     pub accent_pattern: Option<Vec<AccentLevel>>,
     pub subdivisions_per_beat: Option<u8>,
+    pub subdivision_mode: Option<SubdivisionMode>,
+    pub mute_bars: Option<MuteBarsConfig>,
     pub count_in_beats: Option<u32>,
     pub metronome_enabled: Option<bool>,
     pub beat_schedule: Option<Vec<ScheduledBeat>>,
+}
+
+/// Payload for `audio_start_reference_playback`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StartReferencePlaybackPayload {
+    pub count_in_duration_ms: Option<f64>,
+    pub metronome_enabled: Option<bool>,
+    pub events: Vec<ReferenceEvent>,
 }
 
 /// Optional payload for `audio_start_latency_calibration`.
@@ -96,6 +118,8 @@ pub struct SetCalibrationPayload {
     pub mic_pp_rms: Option<f32>,
     #[serde(default)]
     pub mic_ff_rms: Option<f32>,
+    #[serde(default)]
+    pub device_type: Option<CalibrationDeviceType>,
 }
 
 fn calibration_file_path(app: &AppHandle) -> Option<PathBuf> {
@@ -135,8 +159,12 @@ pub fn audio_start_session(
             ]
         }),
         subdivisions_per_beat: opts.subdivisions_per_beat.unwrap_or(1),
+        subdivision_mode: opts.subdivision_mode.unwrap_or_default(),
+        mute_bars: opts.mute_bars,
         count_in_beats: opts.count_in_beats.unwrap_or(0),
         beat_schedule: opts.beat_schedule,
+        reference_schedule: None,
+        count_in_duration_ms_override: None,
     };
 
     if let Ok(mut kb) = state.keyboard.lock() {
@@ -148,6 +176,79 @@ pub fn audio_start_session(
         .lock()
         .map_err(lock_err("output_host"))?;
     host.start(Arc::clone(&state.clock), config)
+}
+
+/// Starts synthesized reference playback ("Escuchar ejemplo") on the native output stream.
+#[tauri::command]
+pub fn audio_start_reference_playback(
+    state: State<'_, AppState>,
+    payload: StartReferencePlaybackPayload,
+) -> Result<AudioSessionInfo, String> {
+    let config = MetronomeConfig {
+        enabled: payload.metronome_enabled.unwrap_or(false),
+        bpm: 120.0,
+        speed_factor: 1.0,
+        reference_schedule: Some(payload.events),
+        count_in_duration_ms_override: payload.count_in_duration_ms,
+        ..Default::default()
+    };
+
+    let mut host = state
+        .output_host
+        .lock()
+        .map_err(lock_err("output_host"))?;
+    host.start(Arc::clone(&state.clock), config)
+}
+
+/// Stops reference playback and returns the clock snapshot.
+#[tauri::command]
+pub fn audio_stop_reference_playback(state: State<'_, AppState>) -> Result<ClockSnapshot, String> {
+    let mut host = state
+        .output_host
+        .lock()
+        .map_err(lock_err("output_host"))?;
+    host.stop(state.clock.as_ref());
+    Ok(state.clock.snapshot())
+}
+
+/// Pauses or resumes Wait Mode transport on the native output stream.
+#[tauri::command]
+pub fn audio_set_wait_paused(
+    state: State<'_, AppState>,
+    paused: bool,
+    _anchor_score_ms: Option<f64>,
+) -> Result<(), String> {
+    let host = state
+        .output_host
+        .lock()
+        .map_err(lock_err("output_host"))?;
+    host.set_wait_paused(paused);
+    Ok(())
+}
+
+/// Enables or disables two-hand voice routing (`KeyJ`->`"1"`, `KeyF`->`"2"`, `Space`->`"1"`).
+#[tauri::command]
+pub fn audio_set_two_hand_mode(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+    let mut kb = state.keyboard.lock().map_err(lock_err("keyboard"))?;
+    kb.set_two_hand_mode(enabled);
+    Ok(())
+}
+
+/// Enables or disables live melodic pitch detection (YIN on mic, equal temperament on MIDI).
+#[tauri::command]
+pub fn audio_set_melodic_pitch(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+    state.mic_controls.set_melodic_pitch(enabled);
+    if let Ok(midi) = state.midi.lock() {
+        midi.set_melodic_pitch_enabled(enabled);
+    }
+    Ok(())
+}
+
+/// Updates the anti-echo gate window in milliseconds (default 28 ms) applied after clicks.
+#[tauri::command]
+pub fn audio_set_echo_gate_ms(state: State<'_, AppState>, ms: f32) -> Result<(), String> {
+    state.mic_controls.set_echo_gate_ms(ms);
+    Ok(())
 }
 
 /// Stops the native audio output stream, microphone stream, and resets pressed keys.
@@ -263,7 +364,6 @@ pub fn audio_start_latency_calibration(
 ) -> Result<CalibrationStatus, String> {
     let bpm = payload.and_then(|p| p.bpm).unwrap_or(100.0);
 
-    // Ensure the native output stream and steady metronome grid are active.
     let session_config = MetronomeConfig {
         enabled: true,
         bpm,
@@ -277,6 +377,7 @@ pub fn audio_start_latency_calibration(
         subdivisions_per_beat: 1,
         count_in_beats: 0,
         beat_schedule: None,
+        ..Default::default()
     };
 
     {
@@ -298,7 +399,7 @@ pub fn audio_start_latency_calibration(
 
 /// Records one calibration tap using the uncompensated hardware clock time.
 ///
-/// Automatically applies and persists the median offset upon completion of tap 16.
+/// Enforces v2 stability guard (`MAD/SD <= 18 ms`) and teacher lock before persisting.
 #[tauri::command]
 pub fn audio_tap_calibration(
     app: AppHandle,
@@ -312,14 +413,102 @@ pub fn audio_tap_calibration(
     let result = cal.record_tap_at(raw_ms)?;
 
     if result.completed {
-        let data = cal.data();
-        state.clock.set_calibration_offset_us(data.latency_offset_us);
-        if let Some(path) = calibration_file_path(&app) {
-            let _ = cal.save_to_file(&path);
+        let should_persist = result
+            .result_v2
+            .as_ref()
+            .map(|r| r.quality != CalibrationQuality::Unstable && !r.locked_by_teacher)
+            .unwrap_or(false);
+        if should_persist {
+            let data = cal.data();
+            state.clock.set_calibration_offset_us(data.latency_offset_us);
+            if let Some(path) = calibration_file_path(&app) {
+                let _ = cal.save_to_file(&path);
+            }
         }
     }
 
     Ok(result)
+}
+
+/// Runs native acoustic loopback calibration (placeholder hook returning structured v2 result
+/// when full-duplex WASAPI loopback capture is unavailable).
+#[tauri::command]
+pub fn audio_run_loopback_calibration(
+    state: State<'_, AppState>,
+) -> Result<CalibrationResultV2, String> {
+    let mut cal = state
+        .calibration
+        .lock()
+        .map_err(lock_err("calibration"))?;
+    let locked = cal.data().locked_by_teacher;
+    let res = CalibrationResultV2 {
+        mode: "loopback".to_string(),
+        offset_ms: cal.data().latency_offset_ms,
+        mad_ms: 0.0,
+        iqr_ms: 0.0,
+        std_dev_ms: 0.0,
+        sample_count: 0,
+        device_type: CalibrationDeviceType::Mic,
+        quality: CalibrationQuality::Unstable,
+        warning: Some(
+            "Usa la calibración loopback en el modo Web Audio o ejecuta la calibración acústica manual."
+                .to_string(),
+        ),
+        locked_by_teacher: locked,
+        snr_db: Some(0.0),
+        confidence: Some(0.0),
+        raw_errors_ms: Some(Vec::new()),
+    };
+    Ok(cal.apply_loopback_result(res))
+}
+
+/// Sets the calibration device type used for physical latency range validation.
+#[tauri::command]
+pub fn audio_set_calibration_device_type(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    device_type: CalibrationDeviceType,
+) -> Result<(), String> {
+    let mut cal = state
+        .calibration
+        .lock()
+        .map_err(lock_err("calibration"))?;
+    cal.set_device_type(device_type);
+    if let Some(path) = calibration_file_path(&app) {
+        let _ = cal.save_to_file(&path);
+    }
+    Ok(())
+}
+
+/// Locks or unlocks calibration offset updates with an optional teacher PIN.
+#[tauri::command]
+pub fn audio_set_teacher_lock(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    locked: bool,
+    pin: Option<String>,
+) -> Result<bool, String> {
+    let mut cal = state
+        .calibration
+        .lock()
+        .map_err(lock_err("calibration"))?;
+    let ok = cal.set_teacher_lock(locked, pin.as_deref());
+    if ok {
+        if let Some(path) = calibration_file_path(&app) {
+            let _ = cal.save_to_file(&path);
+        }
+    }
+    Ok(ok)
+}
+
+/// Verifies whether `pin` matches the stored teacher lock PIN.
+#[tauri::command]
+pub fn audio_verify_teacher_pin(state: State<'_, AppState>, pin: String) -> Result<bool, String> {
+    let cal = state
+        .calibration
+        .lock()
+        .map_err(lock_err("calibration"))?;
+    Ok(cal.verify_teacher_pin(&pin))
 }
 
 /// Returns the current latency and microphone calibration data.
@@ -343,6 +532,9 @@ pub fn audio_set_calibration(
         .calibration
         .lock()
         .map_err(lock_err("calibration"))?;
+    if let Some(device_type) = payload.device_type {
+        cal.set_device_type(device_type);
+    }
     cal.set_latency_offset_ms(payload.latency_offset_ms);
     if let (Some(pp), Some(ff)) = (payload.mic_pp_rms, payload.mic_ff_rms) {
         cal.set_mic_calibration(pp, ff);
@@ -365,7 +557,6 @@ pub fn run() {
     tauri::Builder::default()
         .manage(app_state)
         .setup(|app| {
-            // Load persisted calibration JSON if it exists in app data directory.
             if let Some(path) = calibration_file_path(app.handle()) {
                 if path.exists() {
                     let state: State<'_, AppState> = app.state();
@@ -382,6 +573,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             audio_start_session,
             audio_stop_session,
+            audio_start_reference_playback,
+            audio_stop_reference_playback,
+            audio_set_wait_paused,
+            audio_set_two_hand_mode,
+            audio_set_melodic_pitch,
+            audio_set_echo_gate_ms,
             audio_get_clock_snapshot,
             audio_record_key_event,
             audio_list_midi_ports,
@@ -390,6 +587,10 @@ pub fn run() {
             audio_set_mic_calibration,
             audio_start_latency_calibration,
             audio_tap_calibration,
+            audio_run_loopback_calibration,
+            audio_set_calibration_device_type,
+            audio_set_teacher_lock,
+            audio_verify_teacher_pin,
             audio_get_calibration,
             audio_set_calibration,
         ])

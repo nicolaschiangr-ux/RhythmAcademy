@@ -1,14 +1,24 @@
+import { useState } from 'react';
 import {
   PROFILE_WINDOWS,
   type ErrorCategory,
   type PedagogicalReport,
+  type StructuralErrorType,
   type VisualFeedbackStatus,
 } from '@rhythm-academy/judge-core';
+import {
+  downloadTextFile,
+  printEditorialReport,
+  reportToCSV,
+  reportToJSON,
+} from '../classroom/exporters';
 
 interface ReportViewProps {
   report: PedagogicalReport;
   scoreTitle: string;
   speedFactor: number;
+  studentName?: string;
+  studentCourse?: string;
   onPracticeAgain: () => void;
   onClose: () => void;
 }
@@ -24,6 +34,14 @@ const ERROR_LABELS: Record<ErrorCategory, string> = {
   articulation_duration: 'Articulación / duración',
   dynamics: 'Dinámica',
   ghost_note: 'Notas fantasma',
+  pitch: 'Altura (afinación)',
+};
+
+const STRUCTURAL_LABELS: Record<StructuralErrorType, string> = {
+  subdivision_stretched: 'Subdivisión estirada',
+  subdivision_compressed: 'Subdivisión comprimida',
+  rushed_rest: 'Silencio apurado',
+  omitted_figure: 'Figura omitida',
 };
 
 const STATUS_COLORS: Record<VisualFeedbackStatus, string> = {
@@ -32,10 +50,20 @@ const STATUS_COLORS: Record<VisualFeedbackStatus, string> = {
   red: '#B91C1C',
 };
 
-function TimingScatterPlot({ report }: { report: PedagogicalReport }) {
+function sanitizeFilename(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9-_]+/gi, '_').replace(/^_+|_+$/g, '') || 'reporte';
+}
+
+function TimingScatterPlot({
+  report,
+  useCentered,
+}: {
+  report: PedagogicalReport;
+  useCentered: boolean;
+}) {
   const windowCfg = PROFILE_WINDOWS[report.profile];
   const width = 760;
-  const height = 240;
+  const height = 236;
   const padLeft = 56;
   const padRight = 24;
   const padTop = 20;
@@ -61,7 +89,6 @@ function TimingScatterPlot({ report }: { report: PedagogicalReport }) {
   const accTop = yToSvg(windowCfg.acceptable_ms);
   const accBot = yToSvg(-windowCfg.acceptable_ms);
 
-  // Measure tick positions (deduplicated)
   const measureTicks: { idx: number; measure: number }[] = [];
   let prevMeasure = -1;
   report.events.forEach((ev, idx) => {
@@ -71,179 +98,164 @@ function TimingScatterPlot({ report }: { report: PedagogicalReport }) {
     }
   });
 
+  const pointColor = (ms: number | null, fallback: VisualFeedbackStatus): string => {
+    if (ms === null) return STATUS_COLORS.red;
+    if (!useCentered) return STATUS_COLORS[fallback];
+    const abs = Math.abs(ms);
+    if (abs <= windowCfg.perfect_ms) return STATUS_COLORS.green;
+    if (abs <= windowCfg.good_ms) return STATUS_COLORS.yellow;
+    return STATUS_COLORS.red;
+  };
+
   return (
-    <div className="scatter-wrapper">
-      <div className="scatter-header">
-        <h3>Dispersión de timing (ms por evento)</h3>
-        <div className="scatter-legend">
-          <span>
-            <i className="dot" style={{ background: STATUS_COLORS.green }} />
-            ±{windowCfg.perfect_ms} ms
-          </span>
-          <span>
-            <i className="dot" style={{ background: STATUS_COLORS.yellow }} />
-            ±{windowCfg.good_ms} ms
-          </span>
-          <span>
-            <i className="dot" style={{ background: STATUS_COLORS.red }} />
-            &gt; ±{windowCfg.acceptable_ms} ms
-          </span>
-        </div>
-      </div>
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      className="scatter-svg"
+      role="img"
+      aria-label="Gráfico de dispersión de precisión temporal en milisegundos"
+    >
+      <rect
+        x={padLeft}
+        y={accTop}
+        width={plotW}
+        height={accBot - accTop}
+        fill="#F9FAFB"
+        stroke="#E5E5E5"
+        strokeWidth="1"
+      />
+      <rect
+        x={padLeft}
+        y={goodTop}
+        width={plotW}
+        height={goodBot - goodTop}
+        fill="rgba(180, 83, 9, 0.08)"
+      />
+      <rect
+        x={padLeft}
+        y={perfTop}
+        width={plotW}
+        height={perfBot - perfTop}
+        fill="rgba(21, 128, 61, 0.11)"
+      />
 
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        className="scatter-svg"
-        role="img"
-        aria-label="Gráfico de dispersión de precisión temporal en milisegundos"
-      >
-        {/* Tolerance bands */}
-        <rect
-          x={padLeft}
-          y={accTop}
-          width={plotW}
-          height={accBot - accTop}
-          fill="#F9FAFB"
-          stroke="#E5E5E5"
-          strokeWidth="1"
-        />
-        <rect
-          x={padLeft}
-          y={goodTop}
-          width={plotW}
-          height={goodBot - goodTop}
-          fill="rgba(180, 83, 9, 0.08)"
-        />
-        <rect
-          x={padLeft}
-          y={perfTop}
-          width={plotW}
-          height={perfBot - perfTop}
-          fill="rgba(21, 128, 61, 0.11)"
-        />
+      <line
+        x1={padLeft}
+        y1={accTop}
+        x2={padLeft + plotW}
+        y2={accTop}
+        stroke="#B91C1C"
+        strokeOpacity="0.35"
+        strokeDasharray="4 4"
+      />
+      <line
+        x1={padLeft}
+        y1={accBot}
+        x2={padLeft + plotW}
+        y2={accBot}
+        stroke="#B91C1C"
+        strokeOpacity="0.35"
+        strokeDasharray="4 4"
+      />
 
-        {/* Acceptable boundary dashed lines */}
-        <line
-          x1={padLeft}
-          y1={accTop}
-          x2={padLeft + plotW}
-          y2={accTop}
-          stroke="#B91C1C"
-          strokeOpacity="0.35"
-          strokeDasharray="4 4"
-        />
-        <line
-          x1={padLeft}
-          y1={accBot}
-          x2={padLeft + plotW}
-          y2={accBot}
-          stroke="#B91C1C"
-          strokeOpacity="0.35"
-          strokeDasharray="4 4"
-        />
+      <line
+        x1={padLeft}
+        y1={zeroY}
+        x2={padLeft + plotW}
+        y2={zeroY}
+        stroke="#111111"
+        strokeWidth="1"
+        strokeOpacity="0.55"
+      />
 
-        {/* Zero center line */}
-        <line
-          x1={padLeft}
-          y1={zeroY}
-          x2={padLeft + plotW}
-          y2={zeroY}
-          stroke="#111111"
-          strokeWidth="1"
-          strokeOpacity="0.55"
-        />
+      <text x={padLeft - 8} y={accTop + 4} textAnchor="end" className="svg-axis-label">
+        +{windowCfg.acceptable_ms}
+      </text>
+      <text x={padLeft - 8} y={perfTop + 4} textAnchor="end" className="svg-axis-label">
+        +{windowCfg.perfect_ms}
+      </text>
+      <text x={padLeft - 8} y={zeroY + 4} textAnchor="end" className="svg-axis-label strong">
+        0 ms
+      </text>
+      <text x={padLeft - 8} y={perfBot + 4} textAnchor="end" className="svg-axis-label">
+        −{windowCfg.perfect_ms}
+      </text>
+      <text x={padLeft - 8} y={accBot + 4} textAnchor="end" className="svg-axis-label">
+        −{windowCfg.acceptable_ms}
+      </text>
 
-        {/* Y axis labels */}
-        <text x={padLeft - 8} y={accTop + 4} textAnchor="end" className="svg-axis-label">
-          +{windowCfg.acceptable_ms}
-        </text>
-        <text x={padLeft - 8} y={perfTop + 4} textAnchor="end" className="svg-axis-label">
-          +{windowCfg.perfect_ms}
-        </text>
-        <text x={padLeft - 8} y={zeroY + 4} textAnchor="end" className="svg-axis-label strong">
-          0 ms
-        </text>
-        <text x={padLeft - 8} y={perfBot + 4} textAnchor="end" className="svg-axis-label">
-          −{windowCfg.perfect_ms}
-        </text>
-        <text x={padLeft - 8} y={accBot + 4} textAnchor="end" className="svg-axis-label">
-          −{windowCfg.acceptable_ms}
-        </text>
+      <text x={padLeft + 6} y={padTop + 12} className="svg-zone-hint">
+        Tarde (+)
+      </text>
+      <text x={padLeft + 6} y={padTop + plotH - 5} className="svg-zone-hint">
+        Temprano (−)
+      </text>
 
-        {/* Subtle orientation tags */}
-        <text x={padLeft + 6} y={padTop + 12} className="svg-zone-hint">
-          Tarde (+)
-        </text>
-        <text x={padLeft + 6} y={padTop + plotH - 5} className="svg-zone-hint">
-          Temprano (−)
-        </text>
+      {measureTicks.map((tick) => {
+        const x = xToSvg(tick.idx);
+        return (
+          <g key={`m-${tick.measure}-${tick.idx}`}>
+            <line
+              x1={x}
+              y1={padTop}
+              x2={x}
+              y2={padTop + plotH}
+              stroke="#E5E5E5"
+              strokeWidth="1"
+            />
+            <text x={x} y={height - 14} textAnchor="middle" className="svg-axis-label">
+              C.{tick.measure}
+            </text>
+          </g>
+        );
+      })}
 
-        {/* Measure vertical guides */}
-        {measureTicks.map((tick) => {
-          const x = xToSvg(tick.idx);
-          return (
-            <g key={`m-${tick.measure}-${tick.idx}`}>
+      {report.events.map((ev, idx) => {
+        const x = xToSvg(idx);
+        const offset = useCentered
+          ? (ev.centered_offset_ms ??
+            (ev.timing_offset_ms !== null
+              ? ev.timing_offset_ms - report.mean_offset_ms
+              : null))
+          : ev.timing_offset_ms;
+        const isMiss = offset === null;
+        const y = isMiss ? padTop + plotH - 4 : yToSvg(offset);
+        const fill = pointColor(offset, ev.visual_status);
+        const label = isMiss
+          ? `Compás ${ev.unrolled_measure} · Perdida`
+          : `Compás ${ev.unrolled_measure} · ${offset > 0 ? '+' : ''}${offset.toFixed(1)} ms${
+              useCentered ? ' (centrado)' : ` (${ev.timing_rating})`
+            }`;
+
+        return (
+          <g key={ev.event_id}>
+            {!isMiss && (
               <line
                 x1={x}
-                y1={padTop}
+                y1={zeroY}
                 x2={x}
-                y2={padTop + plotH}
-                stroke="#E5E5E5"
+                y2={y}
+                stroke={fill}
+                strokeOpacity="0.22"
                 strokeWidth="1"
               />
-              <text
-                x={x}
-                y={height - 14}
-                textAnchor="middle"
-                className="svg-axis-label"
+            )}
+            {isMiss ? (
+              <path
+                d={`M ${x - 3.5} ${y - 3.5} L ${x + 3.5} ${y + 3.5} M ${x + 3.5} ${y - 3.5} L ${x - 3.5} ${y + 3.5}`}
+                stroke={fill}
+                strokeWidth="1.6"
               >
-                C.{tick.measure}
-              </text>
-            </g>
-          );
-        })}
-
-        {/* Data points */}
-        {report.events.map((ev, idx) => {
-          const x = xToSvg(idx);
-          const isMiss = ev.timing_offset_ms === null;
-          const y = isMiss ? padTop + plotH - 4 : yToSvg(ev.timing_offset_ms ?? 0);
-          const fill = STATUS_COLORS[ev.visual_status];
-          const label = isMiss
-            ? `Compás ${ev.unrolled_measure} · Perdida`
-            : `Compás ${ev.unrolled_measure} · ${ev.timing_offset_ms! > 0 ? '+' : ''}${ev.timing_offset_ms!.toFixed(1)} ms (${ev.timing_rating})`;
-
-          return (
-            <g key={ev.event_id}>
-              {!isMiss && (
-                <line
-                  x1={x}
-                  y1={zeroY}
-                  x2={x}
-                  y2={y}
-                  stroke={fill}
-                  strokeOpacity="0.22"
-                  strokeWidth="1"
-                />
-              )}
-              {isMiss ? (
-                <path
-                  d={`M ${x - 3.5} ${y - 3.5} L ${x + 3.5} ${y + 3.5} M ${x + 3.5} ${y - 3.5} L ${x - 3.5} ${y + 3.5}`}
-                  stroke={fill}
-                  strokeWidth="1.6"
-                >
-                  <title>{label}</title>
-                </path>
-              ) : (
-                <circle cx={x} cy={y} r="3.8" fill={fill} stroke="#FFFFFF" strokeWidth="1">
-                  <title>{label}</title>
-                </circle>
-              )}
-            </g>
-          );
-        })}
-      </svg>
-    </div>
+                <title>{label}</title>
+              </path>
+            ) : (
+              <circle cx={x} cy={y} r="3.8" fill={fill} stroke="#FFFFFF" strokeWidth="1">
+                <title>{label}</title>
+              </circle>
+            )}
+          </g>
+        );
+      })}
+    </svg>
   );
 }
 
@@ -251,11 +263,35 @@ export function ReportView({
   report,
   scoreTitle,
   speedFactor,
+  studentName,
+  studentCourse,
   onPracticeAgain,
   onClose,
 }: ReportViewProps) {
+  const [scatterCentered, setScatterCentered] = useState(false);
+
   const meanSign = report.mean_offset_ms > 0 ? '+' : '';
   const speedPct = Math.round(speedFactor * 100);
+  const centeredScore = report.centered_score ?? report.total_score;
+  const consistencySd = report.pure_consistency_sd_ms ?? report.std_dev_ms;
+  const voiceEntries = Object.values(report.voice_breakdown ?? {});
+  const structuralErrors = report.structural_errors ?? [];
+  const windowCfg = PROFILE_WINDOWS[report.profile];
+  const exportMeta = { scoreTitle, studentName, studentCourse, speedFactor };
+
+  const handleExportJSON = () => {
+    const filename = `${sanitizeFilename(scoreTitle)}_reporte.json`;
+    downloadTextFile(filename, reportToJSON(report, exportMeta), 'application/json;charset=utf-8');
+  };
+
+  const handleExportCSV = () => {
+    const filename = `${sanitizeFilename(scoreTitle)}_reporte.csv`;
+    downloadTextFile(filename, reportToCSV(report, exportMeta), 'text/csv;charset=utf-8');
+  };
+
+  const handlePrintPDF = () => {
+    printEditorialReport(report, exportMeta);
+  };
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="report-title">
@@ -263,8 +299,11 @@ export function ReportView({
         <header className="modal-header">
           <div>
             <p className="report-eyebrow">
-              Reporte Pedagógico · Perfil {report.profile} · {speedPct}%
+              Reporte Pedagógico v2 · Perfil {report.profile} · {speedPct}%
               {!report.evaluate_dynamics ? ' · Sin dinámicas' : ''}
+              {report.pitch_summary ? ' · Melódico' : ''}
+              {studentName ? ` · ${studentName}` : ''}
+              {studentCourse ? ` (${studentCourse})` : ''}
             </p>
             <h2 id="report-title">{scoreTitle}</h2>
           </div>
@@ -279,10 +318,10 @@ export function ReportView({
         </header>
 
         <div className="report-body">
-          {/* Headline metrics strip */}
-          <div className="report-kpi-grid">
+          {/* Headline KPI Strip */}
+          <div className="report-kpi-grid report-kpi-grid-5">
             <div className="kpi-card">
-              <span className="metric-label">Puntaje total</span>
+              <span className="metric-label">Puntaje Absoluto</span>
               <span
                 className={`kpi-number tabular ${
                   report.total_score >= 85
@@ -298,6 +337,23 @@ export function ReportView({
             </div>
 
             <div className="kpi-card">
+              <span className="metric-label">Precisión Centrada</span>
+              <span
+                className={`kpi-number tabular ${
+                  centeredScore >= 85
+                    ? 'accent-green'
+                    : centeredScore >= 60
+                      ? 'accent-yellow'
+                      : 'accent-red'
+                }`}
+              >
+                {centeredScore.toFixed(1)}
+                <small>/100</small>
+              </span>
+              <span className="kpi-sub">Consistencia pura</span>
+            </div>
+
+            <div className="kpi-card">
               <span className="metric-label">Desvío medio</span>
               <span className="kpi-number tabular">
                 {meanSign}
@@ -308,12 +364,12 @@ export function ReportView({
             </div>
 
             <div className="kpi-card">
-              <span className="metric-label">Desviación estándar</span>
+              <span className="metric-label">SD (dispersión)</span>
               <span className="kpi-number tabular">
-                {report.std_dev_ms.toFixed(1)}
+                {consistencySd.toFixed(1)}
                 <small> ms</small>
               </span>
-              <span className="kpi-sub">Consistencia rítmica</span>
+              <span className="kpi-sub">Estabilidad interna</span>
             </div>
 
             <div className="kpi-card">
@@ -323,27 +379,180 @@ export function ReportView({
                 <small>/{report.total_events}</small>
               </span>
               <span className="kpi-sub">
-                {report.perfect_events} exactas · {report.missed_events} perdidas
+                {report.perfect_events} exactas · {report.missed_events} omitidas
               </span>
             </div>
           </div>
 
-          {/* Editorial Timing Scatter Plot */}
-          <TimingScatterPlot report={report} />
+          {/* Pedagogical Diagnostic Summary */}
+          {report.diagnostic_summary && (
+            <div className="diagnostic-card">
+              <span className="metric-label">Diagnóstico pedagógico</span>
+              <p>{report.diagnostic_summary}</p>
+            </div>
+          )}
 
-          {/* Error breakdown */}
+          {/* Timing Scatter Plot with Absolute / Centered toggle */}
+          <div className="scatter-wrapper">
+            <div className="scatter-header">
+              <div className="scatter-title-group">
+                <h3>Dispersión de timing (ms por evento)</h3>
+                <div className="segmented segmented-compact">
+                  <button
+                    type="button"
+                    className={`seg-btn ${!scatterCentered ? 'active' : ''}`}
+                    onClick={() => setScatterCentered(false)}
+                  >
+                    Absoluto
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn ${scatterCentered ? 'active' : ''}`}
+                    onClick={() => setScatterCentered(true)}
+                  >
+                    Centrado
+                  </button>
+                </div>
+              </div>
+              <div className="scatter-legend">
+                <span>
+                  <i className="dot" style={{ background: STATUS_COLORS.green }} />
+                  ±{windowCfg.perfect_ms} ms
+                </span>
+                <span>
+                  <i className="dot" style={{ background: STATUS_COLORS.yellow }} />
+                  ±{windowCfg.good_ms} ms
+                </span>
+                <span>
+                  <i className="dot" style={{ background: STATUS_COLORS.red }} />
+                  &gt; ±{windowCfg.acceptable_ms} ms
+                </span>
+              </div>
+            </div>
+            <TimingScatterPlot report={report} useCentered={scatterCentered} />
+          </div>
+
+          {/* Structural Errors */}
+          <section className="report-section">
+            <h3>Errores estructurales ({structuralErrors.length})</h3>
+            {structuralErrors.length === 0 ? (
+              <div className="inline-note success">
+                0 errores estructurales de subdivisión, silencios apurados ni figuras omitidas.
+              </div>
+            ) : (
+              <div className="table-scroll">
+                <table className="editorial-table">
+                  <thead>
+                    <tr>
+                      <th>Compás</th>
+                      <th>Tipo</th>
+                      <th>Ratio IOI</th>
+                      <th>Descripción</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {structuralErrors.map((se, i) => (
+                      <tr key={`${se.event_id}-${se.type}-${i}`}>
+                        <td className="tabular strong">C. {se.unrolled_measure}</td>
+                        <td>{STRUCTURAL_LABELS[se.type] ?? se.type}</td>
+                        <td className="tabular">{se.ratio.toFixed(2)}×</td>
+                        <td>{se.description}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* Voice Breakdown */}
+          {voiceEntries.length > 0 && (
+            <section className="report-section">
+              <h3>Desglose por voz</h3>
+              <div className="voice-breakdown-grid">
+                {voiceEntries.map((vb) => (
+                  <div key={vb.voice} className="voice-card">
+                    <div className="voice-card-header">
+                      <strong>{vb.label}</strong>
+                      <span
+                        className={`tabular strong ${
+                          vb.score >= 85
+                            ? 'accent-green'
+                            : vb.score >= 60
+                              ? 'accent-yellow'
+                              : 'accent-red'
+                        }`}
+                      >
+                        {vb.score.toFixed(1)}/100
+                      </span>
+                    </div>
+                    <div className="voice-card-stats tabular">
+                      <span>
+                        Aciertos: {vb.hit_events}/{vb.total_events} ({vb.accuracy_pct.toFixed(0)}%)
+                      </span>
+                      <span>
+                        Desvío: {vb.mean_offset_ms > 0 ? '+' : ''}
+                        {vb.mean_offset_ms.toFixed(1)} ms
+                      </span>
+                      <span>SD: {vb.std_dev_ms.toFixed(1)} ms</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Pitch Summary (when melodic evaluation active) */}
+          {report.pitch_summary && (
+            <section className="report-section">
+              <h3>Resumen de altura (afinación)</h3>
+              <div className="report-kpi-grid">
+                <div className="kpi-card">
+                  <span className="metric-label">Precisión tonal</span>
+                  <span className="kpi-number tabular accent-green">
+                    {report.pitch_summary.pitch_accuracy_pct.toFixed(1)}
+                    <small>%</small>
+                  </span>
+                </div>
+                <div className="kpi-card">
+                  <span className="metric-label">Notas evaluadas</span>
+                  <span className="kpi-number tabular">
+                    {report.pitch_summary.pitch_hit_events}
+                    <small>/{report.pitch_summary.evaluated_events}</small>
+                  </span>
+                </div>
+                <div className="kpi-card">
+                  <span className="metric-label">Error medio</span>
+                  <span className="kpi-number tabular">
+                    {report.pitch_summary.mean_cents_error > 0 ? '+' : ''}
+                    {report.pitch_summary.mean_cents_error.toFixed(1)}
+                    <small> ¢</small>
+                  </span>
+                </div>
+                <div className="kpi-card">
+                  <span className="metric-label">Error absoluto medio</span>
+                  <span className="kpi-number tabular">
+                    {report.pitch_summary.abs_cents_error.toFixed(1)}
+                    <small> ¢</small>
+                  </span>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* Error category breakdown */}
           <section className="report-section">
             <h3>Errores por categoría</h3>
-            <div className="error-category-grid">
+            <div className="error-category-grid error-category-grid-5">
               {(Object.keys(ERROR_LABELS) as ErrorCategory[]).map((cat) => (
                 <div key={cat} className="error-category-card">
                   <span className="metric-label">{ERROR_LABELS[cat]}</span>
                   <span
                     className={`error-count tabular ${
-                      report.error_counts[cat] > 0 ? 'accent-red' : 'accent-green'
+                      (report.error_counts[cat] ?? 0) > 0 ? 'accent-red' : 'accent-green'
                     }`}
                   >
-                    {report.error_counts[cat]}
+                    {report.error_counts[cat] ?? 0}
                   </span>
                 </div>
               ))}
@@ -367,7 +576,10 @@ export function ReportView({
                 </thead>
                 <tbody>
                   {report.measure_breakdown.map((m) => (
-                    <tr key={`${m.unrolled_measure}-${m.measure}`}>
+                    <tr
+                      key={`${m.unrolled_measure}-${m.measure}`}
+                      className={m.accuracy_pct < 75 ? 'row-weak' : undefined}
+                    >
                       <td className="tabular strong">C. {m.unrolled_measure}</td>
                       <td className="tabular">
                         {m.hit_events}/{m.total_events}
@@ -405,13 +617,26 @@ export function ReportView({
           </section>
         </div>
 
-        <footer className="modal-footer">
-          <button type="button" className="btn-hairline" onClick={onClose}>
-            Cerrar
-          </button>
-          <button type="button" className="btn-primary" onClick={onPracticeAgain}>
-            Volver a practicar
-          </button>
+        <footer className="modal-footer modal-footer-split">
+          <div className="footer-left-actions">
+            <button type="button" className="btn-hairline btn-sm" onClick={handleExportJSON}>
+              Exportar JSON
+            </button>
+            <button type="button" className="btn-hairline btn-sm" onClick={handleExportCSV}>
+              Exportar CSV
+            </button>
+            <button type="button" className="btn-hairline btn-sm" onClick={handlePrintPDF}>
+              Imprimir PDF
+            </button>
+          </div>
+          <div className="footer-right-actions">
+            <button type="button" className="btn-hairline" onClick={onClose}>
+              Cerrar
+            </button>
+            <button type="button" className="btn-primary" onClick={onPracticeAgain}>
+              Volver a practicar
+            </button>
+          </div>
         </footer>
       </div>
     </div>

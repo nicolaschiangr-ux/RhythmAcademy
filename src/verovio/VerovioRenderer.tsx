@@ -8,23 +8,38 @@ import {
 } from 'react';
 import createVerovioModule from 'verovio/wasm';
 import { VerovioToolkit, type VerovioTimemapEntry } from 'verovio/esm';
-import type { ScoreIR } from '@rhythm-academy/score-compiler';
+import type { RehearsalMark, ScoreIR } from '@rhythm-academy/score-compiler';
 import type { EventJudgment, VisualFeedbackStatus } from '@rhythm-academy/judge-core';
 
 export interface VerovioRendererHandle {
   applyJudgments: (judgments: EventJudgment[]) => void;
   clearJudgments: () => void;
   goToPage: (page: number) => void;
+  setActiveEventIds: (eventIds: string[]) => void;
 }
 
-interface AnchorPoint {
-  timeMs: number;
+interface ElementBox {
+  xmlId: string;
   page: number;
   systemIndex: number;
   x: number;
+  width: number;
   topY: number;
   bottomY: number;
+}
+
+interface AnchorPoint {
+  eventId: string;
   xmlId: string;
+  timeMs: number;
+  endTimeMs: number;
+  passIndex: number;
+  page: number;
+  systemIndex: number;
+  x: number;
+  width: number;
+  topY: number;
+  bottomY: number;
 }
 
 interface VerovioRendererProps {
@@ -36,6 +51,8 @@ interface VerovioRendererProps {
   loopEnabled?: boolean;
   loopStartMeasure?: number;
   loopEndMeasure?: number;
+  classroomMode?: boolean;
+  onRehearsalMarkClick?: (mark: RehearsalMark) => void;
   className?: string;
 }
 
@@ -68,8 +85,19 @@ function findSvgElementById(svgRoot: SVGSVGElement, xmlId: string): Element | nu
   );
 }
 
+function parsePassIndex(eventId: string, fallbackCount: number): number {
+  const match = /__p(\d+)$/.exec(eventId);
+  if (match) {
+    const parsed = Number.parseInt(match[1], 10);
+    if (Number.isFinite(parsed) && parsed >= 1) return parsed;
+  }
+  return fallbackCount;
+}
+
 /**
- * Extracts precise note & measure x/y anchor positions on a rendered Verovio SVG page.
+ * Measures bounding boxes for each unique xml_id on the rendered Verovio SVG page,
+ * then builds a chronological AnchorPoint for every unrolled ScoreEvent `ev.id`
+ * so repeats, voltas, D.C./D.S. al Fine/Coda track accurately across every pass.
  */
 function measurePageAnchors(
   svgRoot: SVGSVGElement,
@@ -99,63 +127,106 @@ function measurePageAnchors(
     return { index: 0, topY: 20, bottomY: Math.max(120, svgRect.height - 20) };
   };
 
-  const anchors: AnchorPoint[] = [];
-  const seenXmlIds = new Set<string>();
-
-  // 1. Primary anchors from ScoreIR events (exact tempo-map aligned ms)
+  // Step 1: cache bounding boxes by original xml_id on this page
+  const elementBoxByXmlId = new Map<string, ElementBox>();
   for (const ev of scoreIr.events) {
-    if (seenXmlIds.has(ev.xml_id)) continue;
+    if (elementBoxByXmlId.has(ev.xml_id)) continue;
     const el = findSvgElementById(svgRoot, ev.xml_id);
     if (!el) continue;
-
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) continue;
-
     const sysInfo = getSystemInfo(el);
-    anchors.push({
-      timeMs: ev.onset_ms,
+    elementBoxByXmlId.set(ev.xml_id, {
+      xmlId: ev.xml_id,
       page: pageNumber,
       systemIndex: sysInfo.index,
-      x: rect.left - svgRect.left + Math.min(rect.width * 0.25, 4),
+      x: rect.left - svgRect.left + Math.min(rect.width * 0.2, 3),
+      width: Math.max(8, rect.width),
       topY: sysInfo.topY,
       bottomY: sysInfo.bottomY,
-      xmlId: ev.xml_id,
     });
-    seenXmlIds.add(ev.xml_id);
   }
 
-  // 2. Fallback / extra measure anchors from Verovio timemap when ScoreIR has repeats
-  //    or empty XML ID matches
+  // Step 2: create one chronological AnchorPoint per unrolled event `ev.id`
+  const occurrenceCounter = new Map<string, number>();
+  const anchors: AnchorPoint[] = [];
+
+  for (const ev of scoreIr.events) {
+    const box = elementBoxByXmlId.get(ev.xml_id);
+    if (!box) continue;
+
+    const count = (occurrenceCounter.get(ev.xml_id) ?? 0) + 1;
+    occurrenceCounter.set(ev.xml_id, count);
+    const passIndex = parsePassIndex(ev.id, count);
+
+    anchors.push({
+      eventId: ev.id,
+      xmlId: ev.xml_id,
+      timeMs: ev.onset_ms,
+      endTimeMs: Math.max(ev.release_ms, ev.onset_ms),
+      passIndex,
+      page: box.page,
+      systemIndex: box.systemIndex,
+      x: box.x,
+      width: box.width,
+      topY: box.topY,
+      bottomY: box.bottomY,
+    });
+  }
+
+  // Step 3: fallback to Verovio timemap only when ScoreIR xml_id lookup yielded < 2 anchors
   if (anchors.length < 2 && timemap.length > 0) {
     const maxScoreMs = Math.max(scoreIr.total_duration_ms, 1);
     const maxTmMs = Math.max(timemap[timemap.length - 1]?.tstamp ?? 1, 1);
     const scale = maxScoreMs / maxTmMs;
 
-    for (const entry of timemap) {
+    for (let tIdx = 0; tIdx < timemap.length; tIdx++) {
+      const entry = timemap[tIdx];
+      const nextEntry = timemap[tIdx + 1];
       const ids = [...(entry.on ?? []), ...(entry.restsOn ?? [])];
       for (const id of ids) {
-        if (seenXmlIds.has(id)) continue;
-        const el = findSvgElementById(svgRoot, id);
-        if (!el) continue;
-        const rect = el.getBoundingClientRect();
-        if (rect.width === 0 && rect.height === 0) continue;
-        const sysInfo = getSystemInfo(el);
+        let box = elementBoxByXmlId.get(id);
+        if (!box) {
+          const el = findSvgElementById(svgRoot, id);
+          if (!el) continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.width === 0 && rect.height === 0) continue;
+          const sysInfo = getSystemInfo(el);
+          box = {
+            xmlId: id,
+            page: pageNumber,
+            systemIndex: sysInfo.index,
+            x: rect.left - svgRect.left + Math.min(rect.width * 0.2, 3),
+            width: Math.max(8, rect.width),
+            topY: sysInfo.topY,
+            bottomY: sysInfo.bottomY,
+          };
+          elementBoxByXmlId.set(id, box);
+        }
+
+        const timeMs = entry.tstamp * scale;
+        const endTimeMs = nextEntry ? Math.max(timeMs, nextEntry.tstamp * scale) : timeMs + 250;
+        const count = (occurrenceCounter.get(id) ?? 0) + 1;
+        occurrenceCounter.set(id, count);
         anchors.push({
-          timeMs: entry.tstamp * scale,
-          page: pageNumber,
-          systemIndex: sysInfo.index,
-          x: rect.left - svgRect.left + Math.min(rect.width * 0.25, 4),
-          topY: sysInfo.topY,
-          bottomY: sysInfo.bottomY,
+          eventId: `${id}__tm${tIdx}`,
           xmlId: id,
+          timeMs,
+          endTimeMs,
+          passIndex: count,
+          page: box.page,
+          systemIndex: box.systemIndex,
+          x: box.x,
+          width: box.width,
+          topY: box.topY,
+          bottomY: box.bottomY,
         });
-        seenXmlIds.add(id);
         break;
       }
     }
   }
 
-  anchors.sort((a, b) => a.timeMs - b.timeMs);
+  anchors.sort((a, b) => a.timeMs - b.timeMs || a.passIndex - b.passIndex);
   return anchors;
 }
 
@@ -170,6 +241,8 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
       loopEnabled,
       loopStartMeasure,
       loopEndMeasure,
+      classroomMode,
+      onRehearsalMarkClick,
       className,
     },
     ref
@@ -184,11 +257,16 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
     const [pageCount, setPageCount] = useState(1);
     const [currentPage, setCurrentPage] = useState(1);
     const [verovioVersion, setVerovioVersion] = useState<string | null>(null);
+    const [activeRehearsalIdx, setActiveRehearsalIdx] = useState<number>(-1);
 
     const timemapRef = useRef<VerovioTimemapEntry[]>([]);
     const pageAnchorsRef = useRef<AnchorPoint[]>([]);
     const notePageMapRef = useRef<Map<string, number>>(new Map());
-    const judgmentsRef = useRef<Map<string, VisualFeedbackStatus>>(new Map());
+    const eventPassMapRef = useRef<Map<string, number>>(new Map());
+    const passJudgmentsRef = useRef<Map<number, Map<string, VisualFeedbackStatus>>>(new Map());
+    const currentXmlJudgmentRef = useRef<Map<string, VisualFeedbackStatus>>(new Map());
+    const activePassRef = useRef<number>(1);
+    const activeHighlightIdsRef = useRef<Set<string>>(new Set());
     const currentPageRef = useRef(1);
     const pageCountRef = useRef(1);
     const activeXmlRef = useRef<string>('');
@@ -198,17 +276,53 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
     currentPageRef.current = currentPage;
     pageCountRef.current = pageCount;
 
-    const applyStoredJudgmentsToDom = useCallback(() => {
-      const host = svgHostRef.current;
-      if (!host) return;
-      const svg = host.querySelector('svg');
+    const clearDomJudgments = useCallback(() => {
+      const svg = svgHostRef.current?.querySelector('svg');
       if (!svg) return;
+      svg.querySelectorAll('[data-judgment]').forEach((el) => {
+        el.removeAttribute('data-judgment');
+      });
+      currentXmlJudgmentRef.current.clear();
+    }, []);
 
-      judgmentsRef.current.forEach((status, xmlId) => {
-        const el = findSvgElementById(svg, xmlId);
-        if (el) {
-          el.setAttribute('data-judgment', status);
+    const paintPassJudgmentsToDom = useCallback(
+      (passIndex: number) => {
+        const svg = svgHostRef.current?.querySelector('svg');
+        if (!svg) return;
+        const passMap = passJudgmentsRef.current.get(passIndex);
+
+        // Clear xml_ids that are no longer colored in this pass
+        const prevEntries = Array.from(currentXmlJudgmentRef.current.keys());
+        for (const xmlId of prevEntries) {
+          if (!passMap || !passMap.has(xmlId)) {
+            const el = findSvgElementById(svg, xmlId);
+            if (el) el.removeAttribute('data-judgment');
+            currentXmlJudgmentRef.current.delete(xmlId);
+          }
         }
+
+        if (!passMap) return;
+        passMap.forEach((status, xmlId) => {
+          if (currentXmlJudgmentRef.current.get(xmlId) === status) return;
+          const el = findSvgElementById(svg, xmlId);
+          if (el) {
+            el.setAttribute('data-judgment', status);
+            currentXmlJudgmentRef.current.set(xmlId, status);
+          }
+        });
+      },
+      []
+    );
+
+    const paintActiveHighlights = useCallback(() => {
+      const svg = svgHostRef.current?.querySelector('svg');
+      if (!svg) return;
+      svg.querySelectorAll('[data-wait-active]').forEach((el) => {
+        el.removeAttribute('data-wait-active');
+      });
+      activeHighlightIdsRef.current.forEach((xmlId) => {
+        const el = findSvgElementById(svg, xmlId);
+        if (el) el.setAttribute('data-wait-active', 'true');
       });
     }, []);
 
@@ -226,21 +340,20 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
         scoreIr,
         timemapRef.current
       );
-      applyStoredJudgmentsToDom();
-    }, [scoreIr, applyStoredJudgmentsToDom]);
+      currentXmlJudgmentRef.current.clear();
+      paintPassJudgmentsToDom(activePassRef.current);
+      paintActiveHighlights();
+    }, [scoreIr, paintPassJudgmentsToDom, paintActiveHighlights]);
 
-    const renderPage = useCallback(
-      async (pageNo: number) => {
-        const tk = await getVerovioToolkit();
-        const total = tk.getPageCount();
-        const clamped = Math.max(1, Math.min(pageNo, Math.max(1, total)));
-        const svg = tk.renderToSVG(clamped, false);
-        setPageCount(total);
-        setCurrentPage(clamped);
-        setSvgMarkup(svg);
-      },
-      []
-    );
+    const renderPage = useCallback(async (pageNo: number) => {
+      const tk = await getVerovioToolkit();
+      const total = tk.getPageCount();
+      const clamped = Math.max(1, Math.min(pageNo, Math.max(1, total)));
+      const svg = tk.renderToSVG(clamped, false);
+      setPageCount(total);
+      setCurrentPage(clamped);
+      setSvgMarkup(svg);
+    }, []);
 
     const loadScoreIntoVerovio = useCallback(
       async (xml: string, widthPx: number) => {
@@ -250,7 +363,9 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
           const tk = await getVerovioToolkit();
           setVerovioVersion(tk.getVersion());
 
-          const scale = widthPx < 680 ? 34 : 42;
+          const scale = classroomMode
+            ? widthPx < 800 ? 44 : 52
+            : widthPx < 680 ? 34 : 42;
           const verovioWidth = Math.max(1000, Math.round((widthPx * 100) / scale));
 
           tk.setOptions({
@@ -281,10 +396,10 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
             includeRests: true,
           });
 
-          // Index xml_id -> page number for instant auto-pagination
           const pageMap = new Map<string, number>();
           if (scoreIr) {
             for (const ev of scoreIr.events) {
+              if (pageMap.has(ev.xml_id)) continue;
               const page = tk.getPageWithElement(ev.xml_id);
               if (page > 0) pageMap.set(ev.xml_id, page);
             }
@@ -305,10 +420,26 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
           setLoading(false);
         }
       },
-      [scoreIr]
+      [scoreIr, classroomMode]
     );
 
-    // Load score whenever normalized_musicxml / rawXml changes
+    // Precompute eventId -> passIndex map whenever scoreIr changes
+    useEffect(() => {
+      const passMap = new Map<string, number>();
+      const occurrence = new Map<string, number>();
+      if (scoreIr) {
+        for (const ev of scoreIr.events) {
+          const count = (occurrence.get(ev.xml_id) ?? 0) + 1;
+          occurrence.set(ev.xml_id, count);
+          passMap.set(ev.id, parsePassIndex(ev.id, count));
+        }
+      }
+      eventPassMapRef.current = passMap;
+      activePassRef.current = 1;
+      setActiveRehearsalIdx(-1);
+    }, [scoreIr]);
+
+    // Load score whenever normalized_musicxml / rawXml / classroomMode changes
     useEffect(() => {
       const xml = scoreIr?.normalized_musicxml || rawXml;
       if (!xml) {
@@ -316,7 +447,8 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
         setPageCount(1);
         setCurrentPage(1);
         pageAnchorsRef.current = [];
-        judgmentsRef.current.clear();
+        passJudgmentsRef.current.clear();
+        currentXmlJudgmentRef.current.clear();
         return;
       }
 
@@ -324,12 +456,13 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
         ? Math.max(480, containerRef.current.clientWidth - 48)
         : 920;
       measureWidthRef.current = width;
-      judgmentsRef.current.clear();
+      passJudgmentsRef.current.clear();
+      currentXmlJudgmentRef.current.clear();
+      activePassRef.current = 1;
       setCurrentPage(1);
       void loadScoreIntoVerovio(xml, width);
     }, [scoreIr, rawXml, loadScoreIntoVerovio]);
 
-    // Measure SVG anchor coordinates whenever rendered SVG changes
     useEffect(() => {
       if (!svgMarkup) return;
       const raf = requestAnimationFrame(() => {
@@ -338,7 +471,6 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
       return () => cancelAnimationFrame(raf);
     }, [svgMarkup, rebuildAnchors]);
 
-    // Observe container width changes cleanly
     useEffect(() => {
       const container = containerRef.current;
       if (!container || typeof ResizeObserver === 'undefined') return;
@@ -359,47 +491,65 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
       return () => observer.disconnect();
     }, [loadScoreIntoVerovio, rebuildAnchors]);
 
-    // Imperative handle for zero-latency SVG judgment painting
     useImperativeHandle(
       ref,
       () => ({
         applyJudgments(judgments: EventJudgment[]) {
-          const host = svgHostRef.current;
-          const svg = host?.querySelector('svg');
-
+          const svg = svgHostRef.current?.querySelector('svg');
           for (const j of judgments) {
+            const passIdx = eventPassMapRef.current.get(j.event_id) ?? parsePassIndex(j.event_id, 1);
+            let passMap = passJudgmentsRef.current.get(passIdx);
+            if (!passMap) {
+              passMap = new Map<string, VisualFeedbackStatus>();
+              passJudgmentsRef.current.set(passIdx, passMap);
+            }
             const ids = [j.xml_id, ...(j.tied_xml_ids ?? [])];
             for (const id of ids) {
               if (!id) continue;
-              const prev = judgmentsRef.current.get(id);
-              if (prev === j.visual_status) continue;
-              judgmentsRef.current.set(id, j.visual_status);
-              if (svg) {
-                const el = findSvgElementById(svg, id);
-                if (el) {
-                  el.setAttribute('data-judgment', j.visual_status);
+              passMap.set(id, j.visual_status);
+              if (passIdx === activePassRef.current && svg) {
+                if (currentXmlJudgmentRef.current.get(id) !== j.visual_status) {
+                  const el = findSvgElementById(svg, id);
+                  if (el) {
+                    el.setAttribute('data-judgment', j.visual_status);
+                    currentXmlJudgmentRef.current.set(id, j.visual_status);
+                  }
                 }
               }
             }
           }
         },
         clearJudgments() {
-          judgmentsRef.current.clear();
-          const host = svgHostRef.current;
-          const svg = host?.querySelector('svg');
-          if (!svg) return;
-          svg.querySelectorAll('[data-judgment]').forEach((el) => {
-            el.removeAttribute('data-judgment');
-          });
+          passJudgmentsRef.current.clear();
+          activeHighlightIdsRef.current.clear();
+          activePassRef.current = 1;
+          clearDomJudgments();
+          paintActiveHighlights();
         },
         goToPage(page: number) {
           void renderPage(page);
         },
+        setActiveEventIds(eventIds: string[]) {
+          const next = new Set<string>();
+          if (scoreIr) {
+            for (const evId of eventIds) {
+              const ev = scoreIr.events.find((item) => item.id === evId);
+              if (ev) {
+                next.add(ev.xml_id);
+                if (ev.tied_xml_ids) {
+                  for (const tid of ev.tied_xml_ids) next.add(tid);
+                }
+              }
+            }
+          }
+          activeHighlightIdsRef.current = next;
+          paintActiveHighlights();
+        },
       }),
-      [renderPage]
+      [renderPage, clearDomJudgments, paintActiveHighlights, scoreIr]
     );
 
-    // Smooth playhead animation strictly driven by requestAnimationFrame + audio clock
+    // Smooth playhead animation strictly driven by requestAnimationFrame + hardware audio clock
     useEffect(() => {
       let rafId = 0;
 
@@ -411,8 +561,20 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
           onFrameTick(scoreTimeMs);
         }
 
+        if (scoreIr?.rehearsal_marks && scoreIr.rehearsal_marks.length > 0 && isPlaying) {
+          let activeIdx = -1;
+          for (let i = 0; i < scoreIr.rehearsal_marks.length; i++) {
+            if (scoreTimeMs >= scoreIr.rehearsal_marks[i].time_ms - 10) {
+              activeIdx = i;
+            } else {
+              break;
+            }
+          }
+          setActiveRehearsalIdx((prev) => (prev === activeIdx ? prev : activeIdx));
+        }
+
         if (playhead && scoreIr) {
-          // Check auto-pagination if score spans multiple pages
+          // Auto-pagination across multiple pages based on chronological unrolled events
           if (pageCountRef.current > 1 && isPlaying) {
             const nowPerf = performance.now();
             if (nowPerf - lastAppliedPageSwitchRef.current > 220) {
@@ -434,14 +596,14 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
           if (anchors.length === 0 || (!isPlaying && scoreTimeMs <= 0)) {
             playhead.style.opacity = '0';
           } else {
-            let prev = anchors[0];
+            let curr = anchors[0];
             let next = anchors[anchors.length - 1];
 
             if (scoreTimeMs <= anchors[0].timeMs) {
-              prev = anchors[0];
+              curr = anchors[0];
               next = anchors[0];
             } else if (scoreTimeMs >= anchors[anchors.length - 1].timeMs) {
-              prev = anchors[anchors.length - 1];
+              curr = anchors[anchors.length - 1];
               next = anchors[anchors.length - 1];
             } else {
               for (let i = 0; i < anchors.length - 1; i++) {
@@ -449,27 +611,47 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
                   scoreTimeMs >= anchors[i].timeMs &&
                   scoreTimeMs <= anchors[i + 1].timeMs
                 ) {
-                  prev = anchors[i];
+                  curr = anchors[i];
                   next = anchors[i + 1];
                   break;
                 }
               }
             }
 
-            let x = prev.x;
-            let topY = prev.topY;
-            let bottomY = prev.bottomY;
+            // Switch active pass coloring cleanly when entering a repeat/volta/DC/DS pass
+            if (curr.passIndex !== activePassRef.current) {
+              activePassRef.current = curr.passIndex;
+              paintPassJudgmentsToDom(curr.passIndex);
+            }
 
-            if (next.timeMs > prev.timeMs && prev.systemIndex === next.systemIndex) {
+            let x = curr.x;
+            let topY = curr.topY;
+            let bottomY = curr.bottomY;
+
+            const isBackwardOrSystemJump =
+              next.x < curr.x - 4 ||
+              next.systemIndex !== curr.systemIndex ||
+              next.page !== curr.page ||
+              next.passIndex !== curr.passIndex;
+
+            if (next.timeMs > curr.timeMs && !isBackwardOrSystemJump) {
               const t = Math.max(
                 0,
-                Math.min(1, (scoreTimeMs - prev.timeMs) / (next.timeMs - prev.timeMs))
+                Math.min(1, (scoreTimeMs - curr.timeMs) / (next.timeMs - curr.timeMs))
               );
-              x = prev.x + (next.x - prev.x) * t;
-            } else if (next.systemIndex !== prev.systemIndex && scoreTimeMs >= next.timeMs) {
-              x = next.x;
-              topY = next.topY;
-              bottomY = next.bottomY;
+              x = curr.x + (next.x - curr.x) * t;
+            } else if (isBackwardOrSystemJump) {
+              if (scoreTimeMs >= next.timeMs - 8) {
+                // Clean jump to the repeated measure / new system
+                x = next.x;
+                topY = next.topY;
+                bottomY = next.bottomY;
+              } else {
+                // Smoothly finish travelling across the current note until curr.endTimeMs
+                const spanMs = Math.max(40, curr.endTimeMs - curr.timeMs);
+                const t = Math.max(0, Math.min(1, (scoreTimeMs - curr.timeMs) / spanMs));
+                x = curr.x + Math.min(curr.width, 32) * t;
+              }
             }
 
             playhead.style.opacity = isPlaying && scoreTimeMs >= -10 ? '1' : '0.35';
@@ -492,14 +674,54 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
       return () => {
         if (rafId) cancelAnimationFrame(rafId);
       };
-    }, [isPlaying, getScoreTimeMs, onFrameTick, scoreIr, renderPage]);
+    }, [isPlaying, getScoreTimeMs, onFrameTick, scoreIr, renderPage, paintPassJudgmentsToDom]);
+
+    const hasTwoVoices = (scoreIr?.voices?.length ?? 0) >= 2;
+    const hasMelodicPitch = Boolean(scoreIr?.has_melodic_pitch);
+    const rehearsalMarks = scoreIr?.rehearsal_marks ?? [];
+    const navCount = scoreIr?.navigation_map?.length ?? 0;
 
     return (
       <div className={`score-sheet-wrapper ${className ?? ''}`} ref={containerRef}>
-        {loopEnabled && loopStartMeasure !== undefined && loopEndMeasure !== undefined && (
-          <div className="score-loop-banner">
-            Bucle A-B activo: compás {Math.min(loopStartMeasure, loopEndMeasure)} —{' '}
-            {Math.max(loopStartMeasure, loopEndMeasure)}
+        <div className="score-badges-bar">
+          {loopEnabled && loopStartMeasure !== undefined && loopEndMeasure !== undefined && (
+            <span className="score-loop-banner">
+              Bucle A-B: compás {Math.min(loopStartMeasure, loopEndMeasure)} —{' '}
+              {Math.max(loopStartMeasure, loopEndMeasure)}
+            </span>
+          )}
+          {hasTwoVoices && (
+            <span className="score-feature-pill">
+              2 voces ({scoreIr?.voices?.join(' · ')})
+            </span>
+          )}
+          {hasMelodicPitch && (
+            <span className="score-feature-pill melodic">Melódica (altura)</span>
+          )}
+          {navCount > 0 && (
+            <span className="score-feature-pill">
+              {navCount} marca{navCount === 1 ? '' : 's'} de navegación
+            </span>
+          )}
+        </div>
+
+        {rehearsalMarks.length > 0 && (
+          <div className="rehearsal-bar" aria-label="Marcas de ensayo">
+            <span className="rehearsal-bar-label">Ensayo</span>
+            <div className="rehearsal-chips">
+              {rehearsalMarks.map((mark, idx) => (
+                <button
+                  key={`${mark.label}-${mark.unrolled_measure}-${idx}`}
+                  type="button"
+                  className={`rehearsal-chip ${activeRehearsalIdx === idx ? 'active' : ''}`}
+                  title={`Compás ${mark.unrolled_measure} (${(mark.time_ms / 1000).toFixed(1)} s)`}
+                  onClick={() => onRehearsalMarkClick?.(mark)}
+                >
+                  <strong>{mark.label}</strong>
+                  <span className="tabular">C.{mark.unrolled_measure}</span>
+                </button>
+              ))}
+            </div>
           </div>
         )}
 
@@ -521,7 +743,7 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
           <div className="score-placeholder">
             <p className="score-empty-title">Sin partitura seleccionada</p>
             <p className="score-empty-sub">
-              Selecciona una partitura de referencia o carga un archivo MusicXML / MXL local.
+              Selecciona una obra curricular, una partitura de referencia o carga un archivo MusicXML / MXL.
             </p>
           </div>
         )}

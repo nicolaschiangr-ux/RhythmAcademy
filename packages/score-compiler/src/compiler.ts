@@ -8,8 +8,11 @@ import type {
   DynamicLevel,
   DynamicRamp,
   MeterEntry,
+  NavigationMarker,
+  NavigationMarkerType,
   PitchInfo,
   Rational,
+  RehearsalMark,
   ScoreEvent,
   ScoreIR,
   ScoreMetadata,
@@ -330,25 +333,243 @@ function inspectMeasureBarlines(measureEl: Element): MeasureBarInfo {
   return info;
 }
 
+interface MeasureNavigationInfo {
+  hasSegno: boolean;
+  hasCoda: boolean;
+  hasToCoda: boolean;
+  hasFine: boolean;
+  jump: NavigationMarkerType | null;
+  markers: NavigationMarker[];
+}
+
+function isTruthySoundAttr(raw: string | null): boolean {
+  if (raw == null) return false;
+  const trimmed = raw.trim().toLowerCase();
+  return trimmed.length > 0 && trimmed !== 'no' && trimmed !== 'false' && trimmed !== '0';
+}
+
+function isJumpMarkerType(type: NavigationMarkerType): boolean {
+  return (
+    type === 'dc' ||
+    type === 'dc_al_fine' ||
+    type === 'dc_al_coda' ||
+    type === 'ds' ||
+    type === 'ds_al_fine' ||
+    type === 'ds_al_coda'
+  );
+}
+
+function defaultNavLabel(type: NavigationMarkerType): string {
+  switch (type) {
+    case 'segno':
+      return 'Segno';
+    case 'coda':
+      return 'Coda';
+    case 'to_coda':
+      return 'To Coda';
+    case 'fine':
+      return 'Fine';
+    case 'dc':
+      return 'D.C.';
+    case 'dc_al_fine':
+      return 'D.C. al Fine';
+    case 'dc_al_coda':
+      return 'D.C. al Coda';
+    case 'ds':
+      return 'D.S.';
+    case 'ds_al_fine':
+      return 'D.S. al Fine';
+    case 'ds_al_coda':
+      return 'D.S. al Coda';
+  }
+}
+
+function classifyNavigationWords(
+  rawText: string
+): { type: NavigationMarkerType; label: string } | null {
+  const label = rawText.trim();
+  const lower = label.toLowerCase();
+  if (!lower) return null;
+
+  const isDC =
+    lower.includes('d.c.') ||
+    containsWord(lower, 'd.c') ||
+    containsWord(lower, 'dc') ||
+    containsWord(lower, 'da capo');
+  const isDS =
+    lower.includes('d.s.') ||
+    containsWord(lower, 'd.s') ||
+    containsWord(lower, 'ds') ||
+    containsWord(lower, 'dal segno');
+  const hasFine = containsWord(lower, 'fine');
+  const hasCoda = containsWord(lower, 'coda');
+  const hasToCoda =
+    containsWord(lower, 'to coda') ||
+    containsWord(lower, 'al coda') ||
+    containsWord(lower, 'tocoda') ||
+    lower.includes('poi la coda');
+
+  if (isDC) {
+    if (hasFine) return { type: 'dc_al_fine', label };
+    if (hasCoda || hasToCoda) return { type: 'dc_al_coda', label };
+    return { type: 'dc', label };
+  }
+  if (isDS) {
+    if (hasFine) return { type: 'ds_al_fine', label };
+    if (hasCoda || hasToCoda) return { type: 'ds_al_coda', label };
+    return { type: 'ds', label };
+  }
+  if (hasToCoda) return { type: 'to_coda', label };
+  if (hasFine) return { type: 'fine', label };
+  if (containsWord(lower, 'segno')) return { type: 'segno', label };
+  if (hasCoda) return { type: 'coda', label };
+  return null;
+}
+
+function mergeNavigationMarkers(
+  raw: Array<{ type: NavigationMarkerType; label: string; fromWords: boolean }>,
+  measureNum: number
+): NavigationMarker[] {
+  const hasSpecificDC = raw.some((m) => m.type === 'dc_al_fine' || m.type === 'dc_al_coda');
+  const hasSpecificDS = raw.some((m) => m.type === 'ds_al_fine' || m.type === 'ds_al_coda');
+
+  const filtered = raw.filter((m) => {
+    if (m.type === 'dc' && hasSpecificDC) return false;
+    if (m.type === 'ds' && hasSpecificDS) return false;
+    return true;
+  });
+
+  const byType = new Map<NavigationMarkerType, { label: string; fromWords: boolean }>();
+  const order: NavigationMarkerType[] = [];
+  for (const item of filtered) {
+    const existing = byType.get(item.type);
+    if (!existing) {
+      byType.set(item.type, { label: item.label, fromWords: item.fromWords });
+      order.push(item.type);
+    } else if (!existing.fromWords && item.fromWords) {
+      byType.set(item.type, { label: item.label, fromWords: true });
+    }
+  }
+
+  return order.map((type) => ({
+    type,
+    measure: Math.max(0, measureNum),
+    label: byType.get(type)!.label,
+  }));
+}
+
+function inspectMeasureNavigation(
+  measureEl: Element,
+  measureNum: number
+): MeasureNavigationInfo {
+  const collected: Array<{ type: NavigationMarkerType; label: string; fromWords: boolean }> = [];
+
+  for (const dirEl of directChildren(measureEl, 'direction')) {
+    const dirFound: Array<{ type: NavigationMarkerType; label: string; fromWords: boolean }> = [];
+
+    for (const dt of directChildren(dirEl, 'direction-type')) {
+      if (firstChild(dt, 'segno')) {
+        dirFound.push({ type: 'segno', label: 'Segno', fromWords: false });
+      }
+      if (firstChild(dt, 'coda')) {
+        dirFound.push({ type: 'coda', label: 'Coda', fromWords: false });
+      }
+      for (const wordsEl of directChildren(dt, 'words')) {
+        const classified = classifyNavigationWords(wordsEl.textContent ?? '');
+        if (classified) {
+          dirFound.push({ type: classified.type, label: classified.label, fromWords: true });
+        }
+      }
+    }
+
+    const soundEl = firstChild(dirEl, 'sound');
+    if (soundEl) {
+      if (isTruthySoundAttr(soundEl.getAttribute('segno'))) {
+        dirFound.push({ type: 'segno', label: defaultNavLabel('segno'), fromWords: false });
+      }
+      if (isTruthySoundAttr(soundEl.getAttribute('coda'))) {
+        dirFound.push({ type: 'coda', label: defaultNavLabel('coda'), fromWords: false });
+      }
+      if (isTruthySoundAttr(soundEl.getAttribute('tocoda'))) {
+        dirFound.push({ type: 'to_coda', label: defaultNavLabel('to_coda'), fromWords: false });
+      }
+      if (isTruthySoundAttr(soundEl.getAttribute('fine'))) {
+        dirFound.push({ type: 'fine', label: defaultNavLabel('fine'), fromWords: false });
+      }
+      if (isTruthySoundAttr(soundEl.getAttribute('dacapo'))) {
+        dirFound.push({ type: 'dc', label: defaultNavLabel('dc'), fromWords: false });
+      }
+      if (isTruthySoundAttr(soundEl.getAttribute('dalsegno'))) {
+        dirFound.push({ type: 'ds', label: defaultNavLabel('ds'), fromWords: false });
+      }
+    }
+
+    collected.push(...dirFound);
+  }
+
+  const markers = mergeNavigationMarkers(collected, measureNum);
+  let hasSegno = false;
+  let hasCoda = false;
+  let hasToCoda = false;
+  let hasFine = false;
+  let jump: NavigationMarkerType | null = null;
+
+  for (const m of markers) {
+    if (m.type === 'segno') hasSegno = true;
+    else if (m.type === 'coda') hasCoda = true;
+    else if (m.type === 'to_coda') hasToCoda = true;
+    else if (m.type === 'fine') hasFine = true;
+    else if (isJumpMarkerType(m.type)) jump = m.type;
+  }
+
+  return { hasSegno, hasCoda, hasToCoda, hasFine, jump, markers };
+}
+
 interface UnrolledMeasureRef {
   measureIndex: number;
   pass: number;
 }
 
-function unrollMeasures(measures: Element[]): UnrolledMeasureRef[] {
+function unrollMeasures(
+  measures: Element[],
+  navInfos: MeasureNavigationInfo[]
+): UnrolledMeasureRef[] {
   const barInfos = measures.map(inspectMeasureBarlines);
   const result: UnrolledMeasureRef[] = [];
   const repeatJumpsTaken = new Map<number, number>();
   const visitCounts = new Map<number, number>();
+  const jumpsTaken = new Set<number>();
+
+  const segnoIdx = navInfos.findIndex((n) => n.hasSegno);
+  const codaIdx = navInfos.findIndex((n) => n.hasCoda);
+  const hasAlCodaJump = navInfos.some(
+    (n) => n.jump === 'dc_al_coda' || n.jump === 'ds_al_coda'
+  );
 
   let idx = 0;
   let repeatStart = 0;
   let currentRepeatPass = 1;
   let justJumpedTo = -1;
+  let jumpActive = false;
+  let activeJumpMode: 'none' | 'al_fine' | 'al_coda' = 'none';
+  let enteredCoda = false;
   const maxSteps = Math.max(measures.length * 16, 1024);
 
   for (let steps = 0; steps < maxSteps && idx >= 0 && idx < measures.length; steps++) {
+    // Skip Coda section on the initial pass when an al-Coda jump will route into it later
+    if (hasAlCodaJump && !enteredCoda && codaIdx >= 0 && idx === codaIdx) {
+      const hasPendingJumpAfter = navInfos.some(
+        (n, k) => k > idx && n.jump !== null && !jumpsTaken.has(k)
+      );
+      if (!hasPendingJumpAfter) {
+        break;
+      }
+      idx++;
+      continue;
+    }
+
     const bar = barInfos[idx];
+    const nav = navInfos[idx];
 
     if (bar.forwardRepeat && justJumpedTo !== idx) {
       repeatStart = idx;
@@ -378,7 +599,20 @@ function unrollMeasures(measures: Element[]): UnrolledMeasureRef[] {
     visitCounts.set(idx, pass);
     result.push({ measureIndex: idx, pass });
 
-    if (bar.backwardRepeat) {
+    // End of measure: check active D.C./D.S. targets (Fine / To Coda)
+    if (jumpActive && activeJumpMode === 'al_fine' && nav.hasFine) {
+      break;
+    }
+    if (jumpActive && activeJumpMode === 'al_coda' && nav.hasToCoda && codaIdx >= 0) {
+      activeJumpMode = 'none';
+      enteredCoda = true;
+      justJumpedTo = codaIdx;
+      idx = codaIdx;
+      continue;
+    }
+
+    // Standard backward repeats (not re-taken after a D.C./D.S. jump)
+    if (!jumpActive && bar.backwardRepeat) {
       const jumpsNeeded = Math.max(1, bar.backwardTimes - 1);
       const taken = repeatJumpsTaken.get(idx) ?? 0;
       if (taken < jumpsNeeded) {
@@ -391,6 +625,34 @@ function unrollMeasures(measures: Element[]): UnrolledMeasureRef[] {
       repeatJumpsTaken.delete(idx);
       currentRepeatPass = 1;
       repeatStart = idx + 1;
+    }
+
+    // D.C. / D.S. jumps (taken at most once per marker)
+    if (nav.jump !== null && !jumpsTaken.has(idx)) {
+      jumpsTaken.add(idx);
+      jumpActive = true;
+      repeatJumpsTaken.clear();
+
+      const target =
+        nav.jump === 'dc' || nav.jump === 'dc_al_fine' || nav.jump === 'dc_al_coda'
+          ? 0
+          : segnoIdx >= 0
+            ? segnoIdx
+            : 0;
+
+      if (nav.jump === 'dc_al_fine' || nav.jump === 'ds_al_fine') {
+        activeJumpMode = 'al_fine';
+      } else if (nav.jump === 'dc_al_coda' || nav.jump === 'ds_al_coda') {
+        activeJumpMode = 'al_coda';
+      } else {
+        activeJumpMode = 'none';
+      }
+
+      repeatStart = target;
+      currentRepeatPass = 1;
+      justJumpedTo = target;
+      idx = target;
+      continue;
     }
 
     idx++;
@@ -617,6 +879,29 @@ function extractNoteArticulations(
   }
 
   return { articulations: [...found], hasFermata };
+}
+
+function extractNoteLyrics(noteEl: Element): string[] {
+  const lyrics: string[] = [];
+  for (const lyricEl of directChildren(noteEl, 'lyric')) {
+    const text = childText(lyricEl, 'text');
+    if (text != null && text.length > 0) {
+      lyrics.push(text);
+    }
+  }
+  return lyrics;
+}
+
+function extractNoteFingering(noteEl: Element): string | null {
+  const notations = firstChild(noteEl, 'notations');
+  if (!notations) return null;
+  for (const tech of directChildren(notations, 'technical')) {
+    const fingering = childText(tech, 'fingering');
+    if (fingering != null && fingering.length > 0) {
+      return fingering;
+    }
+  }
+  return null;
 }
 
 function tieKeyForNote(noteEl: Element, voice: string, pitch: PitchInfo | null): string {
@@ -1105,8 +1390,15 @@ export function compileMusicXML(xml: string): ScoreIR {
       : R_ZERO;
   const hasPickup = rCmp(pickup_beats, R_ZERO) > 0;
 
-  // Step 2: Unroll repeats & voltas BEFORE tie merging
-  const unrolledRefs = unrollMeasures(measures);
+  // Step 2: Inspect navigation markers (Segno, Coda, To Coda, Fine, D.C., D.S.) & unroll BEFORE tie merging
+  const navInfos = measures.map((measureEl, mIdx) => {
+    const rawNumAttr = parseIntStrict(measureEl.getAttribute('number'));
+    const measureNum =
+      rawNumAttr != null && rawNumAttr >= 0 ? rawNumAttr : mIdx + (hasPickup ? 0 : 1);
+    return inspectMeasureNavigation(measureEl, measureNum);
+  });
+  const navigation_map: NavigationMarker[] = navInfos.flatMap((n) => n.markers);
+  const unrolledRefs = unrollMeasures(measures, navInfos);
 
   // Pre-scan document-order inherited <divisions> and <time> per measure so repeats never corrupt state
   const measureEntryState: Array<{ divisions: number; meter: MeterSpec }> = [];
@@ -1137,6 +1429,7 @@ export function compileMusicXML(xml: string): ScoreIR {
   const rawRampMarkers: RawRampMarker[] = [];
   const rawFermatas: RawFermataSpan[] = [];
   const rawDynamics: RawDynamicEvent[] = [];
+  const rehearsalMarks: RehearsalMark[] = [];
   const openWedges = new Map<string, { type: 'cresc' | 'dim'; q_start: Rational }>();
   const rawWedges: RawWedgeSpan[] = [];
   const activeSlurs = new Map<string, Set<string>>();
@@ -1227,6 +1520,19 @@ export function compileMusicXML(xml: string): ScoreIR {
         }
 
         for (const dt of directChildren(child, 'direction-type')) {
+          for (const rehearsalEl of directChildren(dt, 'rehearsal')) {
+            const label = (rehearsalEl.textContent ?? '').trim();
+            if (label.length > 0) {
+              rehearsalMarks.push({
+                measure: Math.max(0, measureNum),
+                unrolled_measure: unrolledMeasureNum,
+                q_position: dirQ,
+                time_ms: 0,
+                label,
+              });
+            }
+          }
+
           const metronomeEl = firstChild(dt, 'metronome');
           if (metronomeEl) {
             const bpm = parseMetronomeBpm(metronomeEl);
@@ -1267,6 +1573,11 @@ export function compileMusicXML(xml: string): ScoreIR {
                 explicitTargetBpm: extractTrailingNumber(lower),
                 seq: markerSeq++,
               });
+            } else if (containsWord(lower, 'subito')) {
+              const target = extractTrailingNumber(lower);
+              if (target != null && target > 0) {
+                rawTempoPoints.push({ q: dirQ, bpm: target, isReturn: false, seq: markerSeq++ });
+              }
             }
           }
 
@@ -1386,6 +1697,8 @@ export function compileMusicXML(xml: string): ScoreIR {
           }
 
           const eventId = ref.pass > 1 ? `${xmlId}__p${ref.pass}` : xmlId;
+          const lyrics = extractNoteLyrics(child);
+          const fingering = extractNoteFingering(child);
           const ev: ScoreEvent = {
             id: eventId,
             xml_id: xmlId,
@@ -1408,6 +1721,12 @@ export function compileMusicXML(xml: string): ScoreIR {
             articulations,
             pitch,
           };
+          if (lyrics.length > 0) {
+            ev.lyrics = lyrics;
+          }
+          if (fingering !== null) {
+            ev.fingering = fingering;
+          }
           events.push(ev);
           if (tieStart) {
             openTies.set(tieKey, ev);
@@ -1521,6 +1840,29 @@ export function compileMusicXML(xml: string): ScoreIR {
 
   const total_duration_ms = Math.max(0, beat_to_ms(tempoMap, total_beats_rational));
 
+  for (const rm of rehearsalMarks) {
+    rm.time_ms = Math.max(0, beat_to_ms(tempoMap, rm.q_position));
+  }
+
+  const activeVoicesSet = new Set<string>();
+  let has_melodic_pitch = false;
+  for (const ev of events) {
+    if (!ev.is_rest) {
+      activeVoicesSet.add(ev.voice);
+      if (ev.pitch !== null) {
+        has_melodic_pitch = true;
+      }
+    }
+  }
+  const voices = [...activeVoicesSet].sort((a, b) => {
+    const na = Number(a);
+    const nb = Number(b);
+    if (Number.isFinite(na) && Number.isFinite(nb) && na !== nb) {
+      return na - nb;
+    }
+    return a.localeCompare(b);
+  });
+
   const metadata: ScoreMetadata = {
     title,
     composer,
@@ -1533,10 +1875,14 @@ export function compileMusicXML(xml: string): ScoreIR {
   };
 
   return {
-    schema_version: '1.0',
+    schema_version: '1.1',
     metadata,
     tempo_map: tempoMap,
     meter_map: meterMap,
+    rehearsal_marks: rehearsalMarks,
+    navigation_map,
+    voices,
+    has_melodic_pitch,
     events,
     total_duration_ms,
     total_beats_rational,

@@ -6,7 +6,7 @@ use rustfft::{num_complex::Complex, Fft, FftPlanner};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::f32::consts::PI;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -15,6 +15,157 @@ pub const FFT_SIZE: usize = 512;
 pub const HOP_SIZE: usize = 128;
 pub const ENERGY_WINDOW_MS: f64 = 30.0;
 pub const FLUX_HISTORY_LEN: usize = 21;
+pub const DEFAULT_ECHO_GATE_MS: f32 = 28.0;
+pub const YIN_WINDOW_SIZE: usize = 2048;
+
+/// Converts a frequency in Hz to nearest MIDI note and cents deviation relative to `A4 = 440 Hz`.
+pub fn frequency_to_midi_cents(freq_hz: f32) -> (u8, f32) {
+    if !freq_hz.is_finite() || freq_hz <= 0.0 {
+        return (0, 0.0);
+    }
+    let exact_midi = 69.0 + 12.0 * (freq_hz / 440.0).log2();
+    let midi_rounded = exact_midi.round();
+    let cents_off = ((exact_midi - midi_rounded) * 1000.0).round() / 10.0;
+    (midi_rounded.clamp(0.0, 127.0) as u8, cents_off)
+}
+
+/// Full YIN fundamental frequency detector returning `(freq_hz, midi_note, cents_off, clarity)`.
+pub fn detect_pitch_yin(
+    samples: &[f32],
+    sample_rate: u32,
+    threshold: f32,
+    min_freq_hz: f32,
+    max_freq_hz: f32,
+) -> Option<(f32, u8, f32, f32)> {
+    if samples.len() < 32 || sample_rate == 0 {
+        return None;
+    }
+    let sr = sample_rate as f64;
+    let min_f = (min_freq_hz.max(20.0)) as f64;
+    let max_f = (max_freq_hz.min(sample_rate as f32 * 0.45)) as f64;
+    if max_f <= min_f {
+        return None;
+    }
+
+    let rms = (samples.iter().map(|&s| (s as f64) * (s as f64)).sum::<f64>() / samples.len() as f64).sqrt();
+    if rms < 0.008 {
+        return None;
+    }
+
+    let tau_min = (sr / max_f).floor().max(2.0) as usize;
+    let tau_max = (samples.len() / 2).min((sr / min_f).ceil() as usize);
+    if tau_max <= tau_min + 2 {
+        return None;
+    }
+    let win_len = samples.len() - tau_max;
+    if win_len < 16 {
+        return None;
+    }
+
+    let mut diff = vec![0.0_f64; tau_max + 1];
+    let mut cmndf = vec![0.0_f64; tau_max + 1];
+    cmndf[0] = 1.0;
+
+    let mut running_sum = 0.0_f64;
+    for tau in 1..=tau_max {
+        let mut sum = 0.0_f64;
+        for j in 0..win_len {
+            let d = samples[j] as f64 - samples[j + tau] as f64;
+            sum += d * d;
+        }
+        diff[tau] = sum;
+        running_sum += sum;
+        cmndf[tau] = if running_sum > 0.0 {
+            (sum * tau as f64) / running_sum
+        } else {
+            1.0
+        };
+    }
+
+    let thresh = threshold as f64;
+    let mut tau_est: Option<usize> = None;
+    for tau in tau_min..=tau_max {
+        if cmndf[tau] < thresh {
+            let mut best = tau;
+            while best + 1 <= tau_max && cmndf[best + 1] < cmndf[best] {
+                best += 1;
+            }
+            tau_est = Some(best);
+            break;
+        }
+    }
+
+    let tau_best = tau_est?;
+    let mut better_tau = tau_best as f64;
+    if tau_best > 1 && tau_best < tau_max {
+        let s0 = diff[tau_best - 1];
+        let s1 = diff[tau_best];
+        let s2 = diff[tau_best + 1];
+        let denom = 2.0 * (s0 - 2.0 * s1 + s2);
+        if denom.abs() > 1e-18 {
+            let shift = (s0 - s2) / denom;
+            if (-1.0..=1.0).contains(&shift) {
+                better_tau = tau_best as f64 + shift;
+            }
+        }
+    }
+
+    let freq_hz = (sr / better_tau) as f32;
+    if !freq_hz.is_finite() || (freq_hz as f64) < min_f * 0.9 || (freq_hz as f64) > max_f * 1.1 {
+        return None;
+    }
+    let clarity = (1.0 - cmndf[tau_best]).clamp(0.0, 1.0) as f32;
+    let (midi_note, cents_off) = frequency_to_midi_cents(freq_hz);
+    Some((freq_hz, midi_note, cents_off, clarity))
+}
+
+/// Shared lock-free runtime switches for live microphone DSP.
+#[derive(Debug)]
+pub struct SharedMicDspControls {
+    pub melodic_pitch_enabled: AtomicBool,
+    echo_gate_ms_bits: AtomicU32,
+    pub last_click_sample: Arc<AtomicU64>,
+}
+
+impl SharedMicDspControls {
+    pub fn new(last_click_sample: Arc<AtomicU64>) -> Self {
+        Self {
+            melodic_pitch_enabled: AtomicBool::new(false),
+            echo_gate_ms_bits: AtomicU32::new(DEFAULT_ECHO_GATE_MS.to_bits()),
+            last_click_sample,
+        }
+    }
+
+    pub fn set_melodic_pitch(&self, enabled: bool) {
+        self.melodic_pitch_enabled.store(enabled, Ordering::Release);
+    }
+
+    pub fn melodic_pitch_enabled(&self) -> bool {
+        self.melodic_pitch_enabled.load(Ordering::Acquire)
+    }
+
+    pub fn set_echo_gate_ms(&self, ms: f32) {
+        let clamped = ms.clamp(0.0, 120.0);
+        self.echo_gate_ms_bits.store(clamped.to_bits(), Ordering::Release);
+    }
+
+    pub fn echo_gate_ms(&self) -> f32 {
+        f32::from_bits(self.echo_gate_ms_bits.load(Ordering::Acquire))
+    }
+
+    pub fn is_inside_echo_gate(&self, current_sample: u64, sample_rate: u32) -> bool {
+        let gate_ms = self.echo_gate_ms();
+        if gate_ms <= 0.0 {
+            return false;
+        }
+        let last = self.last_click_sample.load(Ordering::Acquire);
+        if last == u64::MAX || current_sample < last {
+            return false;
+        }
+        let gate_samples = ((sample_rate as f32) * (gate_ms / 1000.0)) as u64;
+        current_sample.saturating_sub(last) < gate_samples
+    }
+}
 
 /// Dynamic calibration bounds for microphone RMS/peak velocity normalization.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -666,5 +817,21 @@ mod tests {
         assert!((detector.normalize_energy(0.15, 0.0) - 0.5).abs() < 1e-6);
         assert!((detector.normalize_energy(0.25, 0.0) - 1.0).abs() < 1e-6);
         assert!((detector.normalize_energy(0.90, 0.0) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn yin_detects_pure_sine_pitches_within_one_cent() {
+        let sr = 48_000;
+        let cases = [(440.0_f32, 69u8), (261.63_f32, 60u8), (392.0_f32, 67u8)];
+        for (freq, expected_midi) in cases {
+            let sig: Vec<f32> = (0..YIN_WINDOW_SIZE)
+                .map(|n| (TAU * freq * (n as f32) / (sr as f32)).sin() * 0.6)
+                .collect();
+            let (est_hz, midi, cents, _clarity) =
+                detect_pitch_yin(&sig, sr, 0.12, 65.0, 1200.0).expect("pitch detected");
+            let err_cents = (1200.0 * (est_hz / freq).log2()).abs();
+            assert_eq!(midi, expected_midi);
+            assert!(err_cents < 1.0, "freq={freq} est={est_hz} err={err_cents}c cents={cents}");
+        }
     }
 }

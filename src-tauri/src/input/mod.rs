@@ -30,6 +30,12 @@ pub struct RawInputEvent {
     pub velocity_norm: f32,
     pub midi_note: Option<u8>,
     pub source: InputSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pitch_hz: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pitch_cents_off: Option<f32>,
 }
 
 impl RawInputEvent {
@@ -53,6 +59,28 @@ impl RawInputEvent {
             velocity_norm: clamped_velocity,
             midi_note,
             source,
+            voice: None,
+            pitch_hz: None,
+            pitch_cents_off: None,
         }
+    }
+
+    /// Attaches a rhythmic voice identifier (e.g. `"1"` or `"2"` in two-hand mode).
+    pub fn with_voice(mut self, voice: Option<String>) -> Self {
+        self.voice = voice;
+        self
+    }
+
+    /// Attaches live pitch detection metadata (Hz, MIDI note, cents deviation from A4=440 Hz).
+    pub fn with_pitch(
+        mut self,
+        pitch_hz: f32,
+        midi_note: u8,
+        pitch_cents_off: f32,
+    ) -> Self {
+        self.pitch_hz = Some(pitch_hz);
+        self.midi_note = Some(midi_note);
+        self.pitch_cents_off = Some(pitch_cents_off);
+        self
     }
 }

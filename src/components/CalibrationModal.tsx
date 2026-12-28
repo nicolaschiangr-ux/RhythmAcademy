@@ -2,10 +2,23 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CALIBRATION_DISCARD_TAPS,
   CALIBRATION_TARGET_TAPS,
+  DEVICE_LATENCY_BOUNDS,
+  evaluateHumanCalibration,
+  type CalibrationDeviceType,
+  type CalibrationResultV2,
   type CalibrationStatus,
   type IAudioEngine,
   type MicCalibration,
 } from '../engine/AudioBridge';
+import type { TeacherPreset } from '../contracts/v2Types';
+import {
+  deleteTeacherPreset,
+  loadTeacherLockState,
+  loadTeacherPresets,
+  saveTeacherLockState,
+  saveTeacherPreset,
+  verifyTeacherLockPin,
+} from '../classroom/storage';
 
 interface CalibrationModalProps {
   open: boolean;
@@ -14,13 +27,49 @@ interface CalibrationModalProps {
   onSaved: (offsetMs: number, micCal: MicCalibration) => void;
 }
 
-type ModalTab = 'latency' | 'microphone';
+type ModalTab = 'loopback' | 'audio_only' | 'microphone';
 
-export function CalibrationModal({ open, engine, onClose, onSaved }: CalibrationModalProps) {
-  const [tab, setTab] = useState<ModalTab>('latency');
+const DEVICE_OPTIONS: CalibrationDeviceType[] = [
+  'usb_keyboard',
+  'usb_midi',
+  'mic',
+  'bluetooth',
+];
 
-  // Latency calibration state
+function formatSignedMs(val: number | null | undefined): string {
+  if (val === null || val === undefined || !Number.isFinite(val)) return '—';
+  return `${val > 0 ? '+' : ''}${val.toFixed(1)} ms`;
+}
+
+export function CalibrationModal({
+  open,
+  engine,
+  onClose,
+  onSaved,
+}: CalibrationModalProps) {
+  const [tab, setTab] = useState<ModalTab>('loopback');
+
+  // Teacher lock & presets
+  const [locked, setLocked] = useState(false);
+  const [hasPin, setHasPin] = useState(false);
+  const [pinInput, setPinInput] = useState('');
+  const [lockMessage, setLockMessage] = useState<string | null>(null);
+  const [presets, setPresets] = useState<TeacherPreset[]>([]);
+  const [newPresetLabel, setNewPresetLabel] = useState('');
+
+  // Shared offset / quality state
+  const [deviceType, setDeviceType] = useState<CalibrationDeviceType>('usb_keyboard');
+  const [savedOffsetMs, setSavedOffsetMs] = useState<number>(0);
+  const [draftOffsetMs, setDraftOffsetMs] = useState<number>(0);
+  const [activeResult, setActiveResult] = useState<CalibrationResultV2 | null>(null);
+
+  // Loopback state
+  const [loopbackRunning, setLoopbackRunning] = useState(false);
+  const [loopbackError, setLoopbackError] = useState<string | null>(null);
+
+  // Audio-only (human) calibration state
   const [calibrating, setCalibrating] = useState(false);
+  const [visualFlashEnabled, setVisualFlashEnabled] = useState(false); // OFF by default!
   const [status, setStatus] = useState<CalibrationStatus>({
     totalTaps: 0,
     discardedTaps: 0,
@@ -29,8 +78,8 @@ export function CalibrationModal({ open, engine, onClose, onSaved }: Calibration
     medianOffsetMs: null,
     rawErrorsMs: [],
     complete: false,
+    result: null,
   });
-  const [manualOffsetMs, setManualOffsetMs] = useState<number>(0);
   const [beatFlash, setBeatFlash] = useState(false);
   const beatFlashTimerRef = useRef<number>(0);
 
@@ -41,17 +90,29 @@ export function CalibrationModal({ open, engine, onClose, onSaved }: Calibration
   const [ffRms, setFfRms] = useState<number>(0.25);
   const [capturingTarget, setCapturingTarget] = useState<'pp' | 'ff' | null>(null);
   const latestRmsRef = useRef<number>(0);
-  const latestPeakRef = useRef<number>(0);
   const captureSamplesRef = useRef<number[]>([]);
   const meterBarRef = useRef<HTMLDivElement | null>(null);
   const meterTextRef = useRef<HTMLSpanElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    setManualOffsetMs(engine.getCalibrationOffsetMs());
+    const currentOffset = engine.getCalibrationOffsetMs();
+    setSavedOffsetMs(currentOffset);
+    setDraftOffsetMs(currentOffset);
+    setDeviceType(engine.getCalibrationDeviceType());
+    setActiveResult(engine.getLastCalibrationResult());
+
     const storedMic = engine.getMicCalibration();
     setPpRms(storedMic.ppRms);
     setFfRms(storedMic.ffRms);
+
+    const lockState = loadTeacherLockState();
+    setLocked(lockState.locked || engine.isTeacherLocked());
+    setHasPin(Boolean(lockState.pin));
+    setPinInput('');
+    setLockMessage(null);
+    setPresets(loadTeacherPresets());
+
     setStatus({
       totalTaps: 0,
       discardedTaps: 0,
@@ -60,21 +121,25 @@ export function CalibrationModal({ open, engine, onClose, onSaved }: Calibration
       medianOffsetMs: null,
       rawErrorsMs: [],
       complete: false,
+      result: null,
     });
+    setVisualFlashEnabled(false); // Strictly disabled by default in Solo Oído
     setCalibrating(false);
+    setLoopbackRunning(false);
+    setLoopbackError(null);
     setMicError(null);
   }, [open, engine]);
 
-  // Listen to worklet beat notifications for subtle visual flash (no timers)
   useEffect(() => {
     if (!open) return;
     const unsubBeat = engine.onLatencyBeat(() => {
-      beatFlashTimerRef.current = performance.now();
-      setBeatFlash(true);
+      if (visualFlashEnabled) {
+        beatFlashTimerRef.current = performance.now();
+        setBeatFlash(true);
+      }
     });
     const unsubMic = engine.onMicLevel((sample) => {
       latestRmsRef.current = sample.rms;
-      latestPeakRef.current = sample.peak;
       if (capturingTarget) {
         captureSamplesRef.current.push(sample.rms);
       }
@@ -83,19 +148,16 @@ export function CalibrationModal({ open, engine, onClose, onSaved }: Calibration
       unsubBeat();
       unsubMic();
     };
-  }, [open, engine, capturingTarget]);
+  }, [open, engine, capturingTarget, visualFlashEnabled]);
 
-  // Smooth rAF loop for live mic meter & visual beat flash decay
   useEffect(() => {
     if (!open) return;
     let rafId = 0;
-
     const tick = () => {
       if (beatFlashTimerRef.current > 0 && performance.now() - beatFlashTimerRef.current > 110) {
         beatFlashTimerRef.current = 0;
         setBeatFlash(false);
       }
-
       if (meterBarRef.current) {
         const rms = latestRmsRef.current;
         const db = rms > 1e-5 ? 20 * Math.log10(rms) : -60;
@@ -105,13 +167,108 @@ export function CalibrationModal({ open, engine, onClose, onSaved }: Calibration
       if (meterTextRef.current) {
         meterTextRef.current.textContent = latestRmsRef.current.toFixed(4);
       }
-
       rafId = requestAnimationFrame(tick);
     };
-
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
   }, [open]);
+
+  const handleToggleLock = () => {
+    setLockMessage(null);
+    const trimmed = pinInput.trim();
+    if (!locked) {
+      if (trimmed.length < 4 && !hasPin) {
+        setLockMessage('Define un PIN de al menos 4 dígitos/caracteres para bloquear.');
+        return;
+      }
+      const nextState = saveTeacherLockState({
+        locked: true,
+        pin: trimmed || loadTeacherLockState().pin,
+      });
+      engine.setTeacherLock(true, nextState.pin ?? undefined);
+      setLocked(true);
+      setHasPin(Boolean(nextState.pin));
+      setPinInput('');
+      setLockMessage('Candado activado: los estudiantes solo pueden visualizar el offset.');
+    } else {
+      if (hasPin && !verifyTeacherLockPin(trimmed) && !engine.verifyTeacherPin(trimmed)) {
+        setLockMessage('PIN incorrecto. El offset permanece bloqueado.');
+        return;
+      }
+      saveTeacherLockState({ locked: false, pin: loadTeacherLockState().pin });
+      engine.setTeacherLock(false, trimmed || undefined);
+      setLocked(false);
+      setPinInput('');
+      setLockMessage('Candado desbloqueado.');
+    }
+  };
+
+  const handleSavePreset = () => {
+    if (locked) return;
+    const label = newPresetLabel.trim();
+    if (!label) {
+      setLockMessage('Ingresa un nombre de equipo/aula para guardar el preset.');
+      return;
+    }
+    const next = saveTeacherPreset({
+      label,
+      device_type: deviceType,
+      offset_ms: draftOffsetMs,
+    });
+    setPresets(next);
+    setNewPresetLabel('');
+    setLockMessage(`Preset "${label}" guardado.`);
+  };
+
+  const handleApplyPreset = (preset: TeacherPreset) => {
+    if (locked) return;
+    setDeviceType(preset.device_type);
+    engine.setCalibrationDeviceType(preset.device_type);
+    setDraftOffsetMs(preset.offset_ms);
+    setActiveResult(null);
+    setLockMessage(`Preset "${preset.label}" cargado (${formatSignedMs(preset.offset_ms)}).`);
+  };
+
+  const handleDeletePreset = (id: string) => {
+    if (locked) return;
+    setPresets(deleteTeacherPreset(id));
+  };
+
+  const handleDeviceTypeChange = (next: CalibrationDeviceType) => {
+    setDeviceType(next);
+    engine.setCalibrationDeviceType(next);
+    if (status.rawErrorsMs.length > CALIBRATION_DISCARD_TAPS) {
+      const reeval = evaluateHumanCalibration(status.rawErrorsMs, next, {
+        discardCount: CALIBRATION_DISCARD_TAPS,
+        lockedByTeacher: locked,
+      });
+      setActiveResult(reeval);
+    }
+  };
+
+  const handleRunLoopback = async () => {
+    if (locked) return;
+    setLoopbackError(null);
+    setLoopbackRunning(true);
+    try {
+      const result = await engine.runLoopbackCalibration();
+      setActiveResult(result);
+      if (result.quality !== 'unstable') {
+        setDraftOffsetMs(result.offset_ms);
+        if (result.quality === 'valid') {
+          setSavedOffsetMs(result.offset_ms);
+        }
+      }
+    } catch (err) {
+      setLoopbackError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo completar la calibración loopback. Verifica micrófono y volumen.'
+      );
+    } finally {
+      setLoopbackRunning(false);
+    }
+  };
 
   const handleStopCalibration = useCallback(async () => {
     setCalibrating(false);
@@ -119,6 +276,8 @@ export function CalibrationModal({ open, engine, onClose, onSaved }: Calibration
   }, [engine]);
 
   const handleStartCalibration = useCallback(async () => {
+    if (locked) return;
+    setActiveResult(null);
     setStatus({
       totalTaps: 0,
       discardedTaps: 0,
@@ -127,22 +286,34 @@ export function CalibrationModal({ open, engine, onClose, onSaved }: Calibration
       medianOffsetMs: null,
       rawErrorsMs: [],
       complete: false,
+      result: null,
     });
     setCalibrating(true);
     await engine.startLatencyCalibration(100);
-  }, [engine]);
+  }, [engine, locked]);
 
   const handleTap = useCallback(async () => {
-    if (!calibrating) return;
+    if (!calibrating || locked) return;
     const next = await engine.tapCalibration();
     setStatus(next);
-    if (next.complete && next.medianOffsetMs !== null) {
+    if (next.complete) {
       setCalibrating(false);
-      setManualOffsetMs(next.medianOffsetMs);
+      const evalResult =
+        next.result ??
+        evaluateHumanCalibration(next.rawErrorsMs, deviceType, {
+          discardCount: CALIBRATION_DISCARD_TAPS,
+          lockedByTeacher: locked,
+        });
+      setActiveResult(evalResult);
+      // Do NOT overwrite offset when quality is unstable (>18 ms MAD/SD)
+      if (evalResult.quality !== 'unstable') {
+        setDraftOffsetMs(evalResult.offset_ms);
+      } else {
+        setDraftOffsetMs(savedOffsetMs);
+      }
     }
-  }, [calibrating, engine]);
+  }, [calibrating, locked, engine, deviceType, savedOffsetMs]);
 
-  // Capture Spacebar inside modal during latency calibration
   useEffect(() => {
     if (!open || !calibrating) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -182,7 +353,6 @@ export function CalibrationModal({ open, engine, onClose, onSaved }: Calibration
     if (!capturingTarget) return;
     const samples = captureSamplesRef.current.filter((v) => v > 0.0002);
     if (samples.length > 0) {
-      // For pp take median, for ff take 85th percentile to capture real forte peak
       samples.sort((a, b) => a - b);
       const idx =
         capturingTarget === 'pp'
@@ -192,7 +362,7 @@ export function CalibrationModal({ open, engine, onClose, onSaved }: Calibration
       if (capturingTarget === 'pp') {
         setPpRms(measured);
         if (ffRms <= measured) {
-          setFfRms(Math.round((measured * 4) * 10000) / 10000);
+          setFfRms(Math.round(measured * 4 * 10000) / 10000);
         }
       } else {
         setFfRms(Math.max(ppRms + 0.01, measured));
@@ -201,7 +371,11 @@ export function CalibrationModal({ open, engine, onClose, onSaved }: Calibration
     setCapturingTarget(null);
   };
 
+  const isUnstableRejected = activeResult?.quality === 'unstable';
+  const saveDisabled = locked || isUnstableRejected || loopbackRunning;
+
   const handleSaveAndClose = async () => {
+    if (saveDisabled) return;
     if (calibrating) {
       await handleStopCalibration();
     }
@@ -209,13 +383,13 @@ export function CalibrationModal({ open, engine, onClose, onSaved }: Calibration
       ppRms: Math.max(0.0005, ppRms),
       ffRms: Math.max(ppRms + 0.001, ffRms),
     };
-    await engine.setCalibrationOffsetMs(manualOffsetMs);
+    await engine.setCalibrationOffsetMs(draftOffsetMs);
     await engine.setMicCalibration(safeMic);
     if (micActive && engine.getInputSource() !== 'microphone') {
       await engine.stopMic();
       setMicActive(false);
     }
-    onSaved(manualOffsetMs, safeMic);
+    onSaved(draftOffsetMs, safeMic);
     onClose();
   };
 
@@ -232,16 +406,17 @@ export function CalibrationModal({ open, engine, onClose, onSaved }: Calibration
 
   if (!open) return null;
 
+  const bounds = DEVICE_LATENCY_BOUNDS[deviceType];
   const dynamicRatio = ppRms > 0 ? (ffRms / ppRms).toFixed(1) : '—';
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="cal-title">
-      <div className="modal-panel">
+      <div className="modal-panel modal-panel-wide">
         <header className="modal-header">
           <div>
-            <h2 id="cal-title">Calibración de sistema</h2>
+            <h2 id="cal-title">Calibración profesional de latencia</h2>
             <p className="modal-subtitle">
-              Compensación exacta de latencia audio/entrada y rango dinámico de micrófono
+              Loopback acústico sin sesgo humano, modo solo oído y rango dinámico de micrófono
             </p>
           </div>
           <button
@@ -254,13 +429,46 @@ export function CalibrationModal({ open, engine, onClose, onSaved }: Calibration
           </button>
         </header>
 
+        {/* Teacher Lock Bar */}
+        <div className={`teacher-lock-bar ${locked ? 'locked' : ''}`}>
+          <div className="teacher-lock-status">
+            <span>{locked ? 'Candado de Docente: ACTIVO (solo lectura)' : 'Candado de Docente: desbloqueado'}</span>
+            <span className="pill-offset tabular">
+              Offset guardado: {formatSignedMs(savedOffsetMs)}
+            </span>
+          </div>
+          <div className="teacher-lock-controls">
+            <input
+              type="password"
+              className="input-editorial"
+              placeholder={locked ? 'PIN docente' : 'PIN (4+ car.)'}
+              value={pinInput}
+              onChange={(e) => setPinInput(e.target.value)}
+              aria-label="PIN de docente"
+            />
+            <button type="button" className="btn-hairline btn-sm" onClick={handleToggleLock}>
+              {locked ? 'Desbloquear' : 'Bloquear con PIN'}
+            </button>
+          </div>
+        </div>
+
         <div className="modal-tabs">
           <button
             type="button"
-            className={`modal-tab ${tab === 'latency' ? 'active' : ''}`}
-            onClick={() => setTab('latency')}
+            className={`modal-tab ${tab === 'loopback' ? 'active' : ''}`}
+            onClick={() => {
+              if (calibrating) void handleStopCalibration();
+              setTab('loopback');
+            }}
           >
-            Latencia (16 golpes)
+            Loopback Acústico (Sin sesgo humano)
+          </button>
+          <button
+            type="button"
+            className={`modal-tab ${tab === 'audio_only' ? 'active' : ''}`}
+            onClick={() => setTab('audio_only')}
+          >
+            Solo Oído (Teclado USB / MIDI)
           </button>
           <button
             type="button"
@@ -275,19 +483,106 @@ export function CalibrationModal({ open, engine, onClose, onSaved }: Calibration
         </div>
 
         <div className="modal-body">
-          {tab === 'latency' && (
+          {lockMessage && <div className="inline-note">{lockMessage}</div>}
+
+          {/* Quality banners */}
+          {activeResult?.quality === 'unstable' && (
+            <div className="cal-quality-banner unstable" role="alert">
+              Calibración rechazada por inestabilidad (MAD {activeResult.mad_ms.toFixed(1)} ms · SD{' '}
+              {activeResult.std_dev_ms.toFixed(1)} ms &gt; 18 ms).{' '}
+              {activeResult.warning ?? 'Repite la prueba en silencio.'} Se preserva el offset previo (
+              {formatSignedMs(savedOffsetMs)}).
+            </div>
+          )}
+
+          {activeResult?.quality === 'out_of_range' && (
+            <div className="cal-quality-banner out_of_range" role="alert">
+              Advertencia de rango físico ({bounds.label}):{' '}
+              {activeResult.warning ??
+                'El offset medido cae fuera del rango esperado (posible audio Bluetooth o driver con buffering alto).'}
+            </div>
+          )}
+
+          {activeResult?.quality === 'valid' && (
+            <div className="cal-quality-banner valid">
+              Calibración válida ({activeResult.mode === 'loopback' ? 'Loopback acústico' : 'Solo oído'}):{' '}
+              <strong>{formatSignedMs(activeResult.offset_ms)}</strong>
+              {activeResult.snr_db !== undefined ? ` · SNR ${activeResult.snr_db.toFixed(1)} dB` : ''}
+              {activeResult.confidence !== undefined
+                ? ` · Confianza ${(activeResult.confidence * 100).toFixed(0)}%`
+                : ''}
+            </div>
+          )}
+
+          {tab === 'loopback' && (
             <div className="cal-section">
               <p className="cal-desc">
-                Pulsa <kbd>Espacio</kbd> exactamente sobre el clic del metrónomo (100 BPM) durante{' '}
+                Emite una secuencia corta de <strong>8 chirps acústicos (800 → 4200 Hz)</strong> y los
+                captura simultáneamente por el micrófono mediante correlación cruzada sub-sample.
+                Mide la latencia física real del equipo <strong>sin tiempo de reacción humano</strong>.
+              </p>
+
+              {loopbackError && <div className="cal-error">{loopbackError}</div>}
+
+              <div className="cal-actions-row">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={locked || loopbackRunning}
+                  onClick={() => void handleRunLoopback()}
+                >
+                  {loopbackRunning
+                    ? 'Emitiendo y midiendo chirps…'
+                    : 'Ejecutar calibración loopback (8 chirps)'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {tab === 'audio_only' && (
+            <div className="cal-section">
+              <div className="inline-note warning">
+                <strong>Modo solo oído</strong> — cierra los ojos o escucha el pulso sin guía visual
+                para evitar sesgo ojo-oído.
+              </div>
+
+              <div className="cal-device-bounds">
+                <div className="control-group">
+                  <label htmlFor="cal-device-select" className="field-label">
+                    Dispositivo
+                  </label>
+                  <select
+                    id="cal-device-select"
+                    className="select-editorial"
+                    value={deviceType}
+                    disabled={locked}
+                    onChange={(e) => handleDeviceTypeChange(e.target.value as CalibrationDeviceType)}
+                  >
+                    {DEVICE_OPTIONS.map((dev) => (
+                      <option key={dev} value={dev}>
+                        {DEVICE_LATENCY_BOUNDS[dev].label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <span className="tabular">
+                  Rango físico esperado: <strong>{bounds.expectedMinMs}–{bounds.expectedMaxMs} ms</strong>{' '}
+                  (alerta si &lt; {bounds.alertMinMs} o &gt; {bounds.alertMaxMs} ms)
+                </span>
+              </div>
+
+              <p className="cal-desc">
+                Pulsa <kbd>Espacio</kbd> sobre el clic (100 BPM) durante{' '}
                 <strong>{CALIBRATION_TARGET_TAPS} golpes</strong>. Los primeros{' '}
-                <strong>{CALIBRATION_DISCARD_TAPS} golpes</strong> se descartan como calentamiento y
-                se calcula la mediana exacta de los 12 restantes.
+                <strong>{CALIBRATION_DISCARD_TAPS}</strong> se descartan como calentamiento y se
+                valida la dispersión (MAD / SD ≤ 18 ms).
               </p>
 
               <div className="cal-pulse-row">
                 <span
-                  className={`cal-pulse-dot ${beatFlash ? 'flash' : ''}`}
+                  className={`cal-pulse-dot ${visualFlashEnabled && beatFlash ? 'flash' : ''}`}
                   aria-hidden="true"
+                  title={visualFlashEnabled ? 'Guía visual activa' : 'Guía visual desactivada (solo oído)'}
                 />
                 <div className="cal-tap-grid">
                   {Array.from({ length: CALIBRATION_TARGET_TAPS }).map((_, idx) => {
@@ -314,39 +609,15 @@ export function CalibrationModal({ open, engine, onClose, onSaved }: Calibration
                 </div>
               </div>
 
-              <div className="cal-metrics-strip">
-                <div className="metric-box">
-                  <span className="metric-label">Último golpe</span>
-                  <span className="metric-value tabular">
-                    {status.lastErrorMs !== null
-                      ? `${status.lastErrorMs > 0 ? '+' : ''}${status.lastErrorMs.toFixed(1)} ms`
-                      : '—'}
-                  </span>
-                </div>
-                <div className="metric-box">
-                  <span className="metric-label">Mediana (5..16)</span>
-                  <span className="metric-value tabular accent-green">
-                    {status.medianOffsetMs !== null
-                      ? `${status.medianOffsetMs > 0 ? '+' : ''}${status.medianOffsetMs.toFixed(1)} ms`
-                      : '—'}
-                  </span>
-                </div>
-                <div className="metric-box">
-                  <span className="metric-label">Progreso</span>
-                  <span className="metric-value tabular">
-                    {status.totalTaps} / {CALIBRATION_TARGET_TAPS}
-                  </span>
-                </div>
-              </div>
-
               <div className="cal-actions-row">
                 {!calibrating ? (
                   <button
                     type="button"
                     className="btn-primary"
+                    disabled={locked}
                     onClick={() => void handleStartCalibration()}
                   >
-                    Iniciar metrónomo de calibración
+                    Iniciar calibración solo oído
                   </button>
                 ) : (
                   <>
@@ -366,6 +637,58 @@ export function CalibrationModal({ open, engine, onClose, onSaved }: Calibration
                     </button>
                   </>
                 )}
+
+                <label className="checkbox-editorial">
+                  <input
+                    type="checkbox"
+                    checked={visualFlashEnabled}
+                    disabled={locked}
+                    onChange={(e) => setVisualFlashEnabled(e.target.checked)}
+                  />
+                  <span>Activar parpadeo visual (opcional, desactivado por defecto)</span>
+                </label>
+              </div>
+            </div>
+          )}
+
+          {tab !== 'microphone' && (
+            <>
+              {/* Shared statistical readout */}
+              <div className="cal-stats-grid">
+                <div className="metric-box">
+                  <span className="metric-label">Mediana</span>
+                  <span className="metric-value tabular">
+                    {activeResult
+                      ? formatSignedMs(activeResult.offset_ms)
+                      : formatSignedMs(status.medianOffsetMs)}
+                  </span>
+                </div>
+                <div className="metric-box">
+                  <span className="metric-label">MAD</span>
+                  <span
+                    className={`metric-value tabular ${
+                      activeResult && activeResult.mad_ms > 18 ? 'accent-red' : ''
+                    }`}
+                  >
+                    {activeResult ? `${activeResult.mad_ms.toFixed(1)} ms` : '—'}
+                  </span>
+                </div>
+                <div className="metric-box">
+                  <span className="metric-label">IQR</span>
+                  <span className="metric-value tabular">
+                    {activeResult ? `${activeResult.iqr_ms.toFixed(1)} ms` : '—'}
+                  </span>
+                </div>
+                <div className="metric-box">
+                  <span className="metric-label">SD</span>
+                  <span
+                    className={`metric-value tabular ${
+                      activeResult && activeResult.std_dev_ms > 18 ? 'accent-red' : ''
+                    }`}
+                  >
+                    {activeResult ? `${activeResult.std_dev_ms.toFixed(1)} ms` : '—'}
+                  </span>
+                </div>
               </div>
 
               <div className="cal-manual-row">
@@ -374,15 +697,69 @@ export function CalibrationModal({ open, engine, onClose, onSaved }: Calibration
                   id="manual-offset-input"
                   type="number"
                   step={0.5}
-                  value={manualOffsetMs}
-                  onChange={(e) => setManualOffsetMs(Number(e.target.value) || 0)}
+                  disabled={locked}
+                  value={draftOffsetMs}
+                  onChange={(e) => setDraftOffsetMs(Number(e.target.value) || 0)}
                   className="input-editorial tabular"
                 />
                 <span className="cal-hint">
                   Valor positivo compensa retardo del dispositivo de entrada.
                 </span>
               </div>
-            </div>
+
+              {/* Presets por equipo */}
+              <div className="cal-preset-row">
+                <span className="field-label">Presets por equipo</span>
+                {presets.length === 0 ? (
+                  <span className="cal-hint">Sin presets guardados aún.</span>
+                ) : (
+                  presets.map((p) => (
+                    <span key={p.id} className="preset-chip">
+                      <button
+                        type="button"
+                        className="btn-icon"
+                        style={{ width: 'auto', height: 'auto', padding: 0, fontSize: '11px' }}
+                        disabled={locked}
+                        onClick={() => handleApplyPreset(p)}
+                        title={`${DEVICE_LATENCY_BOUNDS[p.device_type]?.label ?? p.device_type}`}
+                      >
+                        <strong>{p.label}</strong>{' '}
+                        <span className="tabular">{formatSignedMs(p.offset_ms)}</span>
+                      </button>
+                      {!locked && (
+                        <button
+                          type="button"
+                          className="preset-chip-del"
+                          aria-label={`Eliminar preset ${p.label}`}
+                          onClick={() => handleDeletePreset(p.id)}
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </span>
+                  ))
+                )}
+                {!locked && (
+                  <>
+                    <input
+                      type="text"
+                      className="input-editorial"
+                      style={{ width: 140 }}
+                      placeholder="Ej. Sala 3 · Yamaha"
+                      value={newPresetLabel}
+                      onChange={(e) => setNewPresetLabel(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn-hairline btn-sm"
+                      onClick={handleSavePreset}
+                    >
+                      Guardar preset
+                    </button>
+                  </>
+                )}
+              </div>
+            </>
           )}
 
           {tab === 'microphone' && (
@@ -433,7 +810,7 @@ export function CalibrationModal({ open, engine, onClose, onSaved }: Calibration
                     <button
                       type="button"
                       className="btn-hairline btn-sm"
-                      disabled={!micActive}
+                      disabled={!micActive || locked}
                       onClick={() => handleStartCapture('pp')}
                     >
                       Capturar pp
@@ -456,7 +833,7 @@ export function CalibrationModal({ open, engine, onClose, onSaved }: Calibration
                     <button
                       type="button"
                       className="btn-hairline btn-sm"
-                      disabled={!micActive}
+                      disabled={!micActive || locked}
                       onClick={() => handleStartCapture('ff')}
                     >
                       Capturar ff
@@ -474,9 +851,19 @@ export function CalibrationModal({ open, engine, onClose, onSaved }: Calibration
 
         <footer className="modal-footer">
           <button type="button" className="btn-hairline" onClick={() => void handleCancel()}>
-            Cancelar
+            {locked ? 'Cerrar' : 'Cancelar'}
           </button>
-          <button type="button" className="btn-primary" onClick={() => void handleSaveAndClose()}>
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={saveDisabled}
+            title={
+              isUnstableRejected
+                ? 'Deshabilitado por calibración inestable (>18 ms). Se conserva el offset anterior.'
+                : undefined
+            }
+            onClick={() => void handleSaveAndClose()}
+          >
             Guardar calibración
           </button>
         </footer>

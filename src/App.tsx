@@ -9,11 +9,14 @@ import {
 import {
   compileMXL,
   compileMusicXML,
+  type RehearsalMark,
+  type ScoreEvent,
   type ScoreIR,
 } from '@rhythm-academy/score-compiler';
 import {
   PROFILE_WINDOWS,
   createLiveJudge,
+  evaluateWaitStep,
   type DifficultyProfile,
   type EventJudgment,
   type LiveJudge,
@@ -29,15 +32,44 @@ import {
   type MicCalibration,
   type MidiPortInfo,
 } from './engine/AudioBridge';
+import type {
+  CurriculumIndexItem,
+  DetectedPitchSample,
+  MuteBarsConfig,
+  PracticeHistoryEntry,
+  PracticeMode,
+  RhythmPackItem,
+  RhythmPackV1,
+  SubdivisionMode,
+} from './contracts/v2Types';
+import curriculumIndexData from '../assets/curriculum/curriculum_index.json';
 import {
   VerovioRenderer,
   type VerovioRendererHandle,
 } from './verovio/VerovioRenderer';
 import { CalibrationModal } from './components/CalibrationModal';
 import { ReportView } from './components/ReportView';
+import {
+  RhythmPackModal,
+  type LibraryScoreOption,
+} from './components/RhythmPackModal';
+import { parseRhythmPack } from './classroom/rhythmpack';
+import {
+  appendPracticeHistory,
+  clearPracticeHistory,
+  loadPracticeHistory,
+  loadStudentProfile,
+  type StudentProfile,
+} from './classroom/storage';
 
-// Vite eager glob for the 5 Golden Scores in tests/fixtures/
+// Vite eager globs for the 5 Golden Scores and the 6 curriculum works
 const FIXTURE_MODULES = import.meta.glob<string>('../tests/fixtures/*.musicxml', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+});
+
+const CURRICULUM_MODULES = import.meta.glob<string>('../assets/curriculum/*.musicxml', {
   query: '?raw',
   import: 'default',
   eager: true,
@@ -46,6 +78,8 @@ const FIXTURE_MODULES = import.meta.glob<string>('../tests/fixtures/*.musicxml',
 interface FixtureOption {
   id: string;
   label: string;
+  level: string;
+  group: 'curriculum' | 'golden';
   xml: string;
 }
 
@@ -57,19 +91,70 @@ const FIXTURE_LABELS: Record<string, string> = {
   '05_variable_bpm.musicxml': '05 · Tempo variable / fermata',
 };
 
-const GOLDEN_FIXTURES: FixtureOption[] = Object.entries(FIXTURE_MODULES)
+const CURRICULUM_INDEX = curriculumIndexData as CurriculumIndexItem[];
+
+const CURRICULUM_SCORES: FixtureOption[] = Object.entries(CURRICULUM_MODULES)
   .map(([path, xml]) => {
     const file = path.split('/').pop() ?? path;
+    const meta = CURRICULUM_INDEX.find((item) => item.file === file);
     return {
-      id: file,
-      label: FIXTURE_LABELS[file] ?? file.replace(/\.musicxml$/i, ''),
+      id: `curr:${file}`,
+      label: meta ? meta.title : file.replace(/\.musicxml$/i, ''),
+      level: meta?.level ?? 'Currículo',
+      group: 'curriculum' as const,
       xml,
     };
   })
   .sort((a, b) => a.id.localeCompare(b.id));
 
+const GOLDEN_FIXTURES: FixtureOption[] = Object.entries(FIXTURE_MODULES)
+  .map(([path, xml]) => {
+    const file = path.split('/').pop() ?? path;
+    return {
+      id: `gold:${file}`,
+      label: FIXTURE_LABELS[file] ?? file.replace(/\.musicxml$/i, ''),
+      level: 'Referencia',
+      group: 'golden' as const,
+      xml,
+    };
+  })
+  .sort((a, b) => a.id.localeCompare(b.id));
+
+const ALL_SCORES: FixtureOption[] = [...CURRICULUM_SCORES, ...GOLDEN_FIXTURES];
+
+const LIBRARY_OPTIONS: LibraryScoreOption[] = ALL_SCORES.map((s) => ({
+  id: s.id,
+  label: s.label,
+  level: s.level,
+  xml: s.xml,
+}));
+
 const PROFILES: DifficultyProfile[] = ['Estudiante', 'Académico', 'Conservatorio'];
 const SPEED_PRESETS = [0.5, 0.75, 1.0, 1.2];
+const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+type MutePresetKey = 'off' | '2_2' | '4_2' | 'random';
+
+function buildMuteBarsConfig(preset: MutePresetKey): MuteBarsConfig {
+  switch (preset) {
+    case '2_2':
+      return { mode: 'periodic', playBars: 2, muteBars: 2 };
+    case '4_2':
+      return { mode: 'periodic', playBars: 4, muteBars: 2 };
+    case 'random':
+      return { mode: 'random', playBars: 1, muteBars: 1, randomProbability: 0.35 };
+    case 'off':
+    default:
+      return { mode: 'off', playBars: 4, muteBars: 0 };
+  }
+}
+
+function midiToNoteLabel(midi: number): string {
+  const rounded = Math.round(midi);
+  const name = NOTE_NAMES[((rounded % 12) + 12) % 12];
+  const octave = Math.floor(rounded / 12) - 1;
+  return `${name}${octave}`;
+}
 
 interface LiveFeedbackBadge {
   text: string;
@@ -77,7 +162,10 @@ interface LiveFeedbackBadge {
   detail: string;
 }
 
-function formatTimingBadge(judgment: EventJudgment | null, profile: DifficultyProfile): LiveFeedbackBadge {
+function formatTimingBadge(
+  judgment: EventJudgment | null,
+  profile: DifficultyProfile
+): LiveFeedbackBadge {
   if (!judgment) {
     return { text: '— ms', status: 'neutral', detail: 'LISTO' };
   }
@@ -103,6 +191,27 @@ function formatTimingBadge(judgment: EventJudgment | null, profile: DifficultyPr
   };
 }
 
+interface WaitStepGroup {
+  onsetMs: number;
+  events: ScoreEvent[];
+}
+
+function buildWaitStepGroups(score: ScoreIR): WaitStepGroup[] {
+  const playable = score.events
+    .filter((ev) => !ev.is_rest)
+    .sort((a, b) => a.onset_ms - b.onset_ms);
+  const groups: WaitStepGroup[] = [];
+  for (const ev of playable) {
+    const last = groups[groups.length - 1];
+    if (last && Math.abs(last.onsetMs - ev.onset_ms) < 8) {
+      last.events.push(ev);
+    } else {
+      groups.push({ onsetMs: ev.onset_ms, events: [ev] });
+    }
+  }
+  return groups;
+}
+
 export default function App() {
   const engineRef = useRef<IAudioEngine | null>(null);
   if (!engineRef.current) {
@@ -116,10 +225,16 @@ export default function App() {
   const activeLoopIterRef = useRef<number>(0);
   const sessionEndRealMsRef = useRef<number>(0);
   const isPlayingRef = useRef<boolean>(false);
+  const isReferenceRef = useRef<boolean>(false);
+  const waitGroupsRef = useRef<WaitStepGroup[]>([]);
+  const waitGroupIdxRef = useRef<number>(0);
+  const waitCompletedIdsRef = useRef<Set<string>>(new Set());
+  const waitPausedAtIdxRef = useRef<number>(-1);
+  const activeScoreRef = useRef<ScoreIR | null>(null);
 
   // Score state
-  const [selectedFixtureId, setSelectedFixtureId] = useState<string>(
-    GOLDEN_FIXTURES[0]?.id ?? ''
+  const [selectedScoreId, setSelectedScoreId] = useState<string>(
+    CURRICULUM_SCORES[0]?.id ?? GOLDEN_FIXTURES[0]?.id ?? ''
   );
   const [scoreIr, setScoreIr] = useState<ScoreIR | null>(null);
   const [rawXml, setRawXml] = useState<string | null>(null);
@@ -128,8 +243,13 @@ export default function App() {
   // Practice parameters
   const [profile, setProfile] = useState<DifficultyProfile>('Académico');
   const [speedFactor, setSpeedFactor] = useState<number>(1.0);
+  const [practiceMode, setPracticeMode] = useState<PracticeMode>('a_tempo');
+  const [subdivisionMode, setSubdivisionMode] = useState<SubdivisionMode>('off');
+  const [mutePreset, setMutePreset] = useState<MutePresetKey>('off');
+  const [twoHandMode, setTwoHandMode] = useState<boolean>(false);
+  const [melodicMode, setMelodicMode] = useState<boolean>(false);
   const [inputSource, setInputSource] = useState<InputSource>('keyboard');
-  const [evaluateDynamics, setEvaluateDynamics] = useState<boolean>(false); // disabled by default for keyboard
+  const [evaluateDynamics, setEvaluateDynamics] = useState<boolean>(false);
   const [metronomeMuted, setMetronomeMuted] = useState<boolean>(false);
   const [midiPorts, setMidiPorts] = useState<MidiPortInfo[]>([]);
   const [selectedMidiPortId, setSelectedMidiPortId] = useState<string>('');
@@ -140,27 +260,81 @@ export default function App() {
   const [loopStartMeasure, setLoopStartMeasure] = useState<number>(1);
   const [loopEndMeasure, setLoopEndMeasure] = useState<number>(4);
 
-  // Live playback / feedback state
+  // Live playback / reference / classroom state
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [isReferencePlaying, setIsReferencePlaying] = useState<boolean>(false);
+  const [classroomMode, setClassroomMode] = useState<boolean>(false);
+  const [controlsCollapsed, setControlsCollapsed] = useState<boolean>(false);
   const [countInDisplay, setCountInDisplay] = useState<number>(0);
+  const [activeBeatInfo, setActiveBeatInfo] = useState<{ index: number; accent: 'strong' | 'medium' | 'weak' }>({
+    index: -1,
+    accent: 'weak',
+  });
   const [liveBadge, setLiveBadge] = useState<LiveFeedbackBadge>({
     text: '— ms',
     status: 'neutral',
     detail: 'LISTO',
   });
+  const [livePitch, setLivePitch] = useState<DetectedPitchSample | null>(null);
+  const [waitStatus, setWaitStatus] = useState<{ message: string; isError: boolean } | null>(null);
   const [latencyOffsetMs, setLatencyOffsetMs] = useState<number>(() =>
     engine.getCalibrationOffsetMs()
   );
+
+  // Classroom / RhythmPack / History
+  const [studentProfile, setStudentProfile] = useState<StudentProfile>(() =>
+    loadStudentProfile()
+  );
+  const [history, setHistory] = useState<PracticeHistoryEntry[]>(() => loadPracticeHistory());
+  const [packModalOpen, setPackModalOpen] = useState<boolean>(false);
+  const [activePack, setActivePack] = useState<RhythmPackV1 | null>(null);
+  const [activePackItemId, setActivePackItemId] = useState<string | null>(null);
+  const [attemptsByItemId, setAttemptsByItemId] = useState<Record<string, PedagogicalReport[]>>({});
 
   // Modals / Report
   const [calibrationOpen, setCalibrationOpen] = useState<boolean>(false);
   const [report, setReport] = useState<PedagogicalReport | null>(null);
 
   isPlayingRef.current = isPlaying;
+  isReferenceRef.current = isReferencePlaying;
+  activeScoreRef.current = scoreIr;
+
+  const packLocked = activePack?.role_mode === 'assessment';
+  const hasMelodicPitch = Boolean(scoreIr?.has_melodic_pitch);
 
   const availableMeasures = useMemo(
     () => (scoreIr ? getAvailableMeasures(scoreIr) : []),
     [scoreIr]
+  );
+
+  const recordReportToHistory = useCallback(
+    (finalReport: PedagogicalReport, title: string) => {
+      const entry: PracticeHistoryEntry = {
+        id: `hist_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        timestamp_iso: new Date().toISOString(),
+        student_name: studentProfile.studentName,
+        student_course: studentProfile.studentCourse,
+        score_title: title,
+        profile: finalReport.profile,
+        speed_pct: Math.round(speedFactor * 100),
+        total_score: finalReport.total_score,
+        centered_score: finalReport.centered_score ?? finalReport.total_score,
+        mean_offset_ms: finalReport.mean_offset_ms,
+        std_dev_ms: finalReport.std_dev_ms,
+        tendency: finalReport.tendency,
+        structural_error_count: finalReport.structural_errors?.length ?? 0,
+        pitch_accuracy_pct: finalReport.pitch_summary?.pitch_accuracy_pct ?? null,
+      };
+      setHistory(appendPracticeHistory(entry));
+
+      if (activePack && activePackItemId) {
+        setAttemptsByItemId((prev) => ({
+          ...prev,
+          [activePackItemId]: [...(prev[activePackItemId] ?? []), finalReport],
+        }));
+      }
+    },
+    [studentProfile, speedFactor, activePack, activePackItemId]
   );
 
   const loadCompiledScore = useCallback((compiled: ScoreIR, xmlFallback: string) => {
@@ -168,8 +342,18 @@ export default function App() {
     setScoreIr(compiled);
     setRawXml(compiled.normalized_musicxml ?? xmlFallback);
     setReport(null);
+    setWaitStatus(null);
+    setLivePitch(null);
     setLiveBadge({ text: '— ms', status: 'neutral', detail: 'LISTO' });
     rendererRef.current?.clearJudgments();
+
+    // Smart defaults based on compiled ScoreIR v1.1 metadata
+    if ((compiled.voices?.length ?? 0) >= 2) {
+      setTwoHandMode(true);
+    } else {
+      setTwoHandMode(false);
+    }
+    setMelodicMode(Boolean(compiled.has_melodic_pitch));
 
     const measures = getAvailableMeasures(compiled);
     if (measures.length > 0) {
@@ -178,34 +362,167 @@ export default function App() {
     }
   }, []);
 
-  // Load initial golden score once fixtures are available
+  // Load selected built-in score
   useEffect(() => {
-    if (!selectedFixtureId) return;
-    const fixture = GOLDEN_FIXTURES.find((f) => f.id === selectedFixtureId);
-    if (!fixture) return;
+    if (!selectedScoreId) return;
+    const item = ALL_SCORES.find((s) => s.id === selectedScoreId);
+    if (!item) return;
     try {
-      const compiled = compileMusicXML(fixture.xml);
-      loadCompiledScore(compiled, fixture.xml);
+      const compiled = compileMusicXML(item.xml);
+      loadCompiledScore(compiled, item.xml);
     } catch (err) {
       setScoreError(
         err instanceof Error ? err.message : 'No se pudo compilar la partitura.'
       );
       setScoreIr(null);
-      setRawXml(fixture.xml);
+      setRawXml(item.xml);
     }
-  }, [selectedFixtureId, loadCompiledScore]);
+  }, [selectedScoreId, loadCompiledScore]);
 
-  // Dispose audio engine on unmount
+  useEffect(() => {
+    engine.setTwoHandMode(twoHandMode);
+  }, [engine, twoHandMode]);
+
+  useEffect(() => {
+    engine.setMelodicPitchEnabled(melodicMode && hasMelodicPitch);
+  }, [engine, melodicMode, hasMelodicPitch]);
+
   useEffect(() => {
     return () => {
       engine.dispose();
     };
   }, [engine]);
 
-  // Wire live input events from AudioBridge into LiveJudge
+  const handleStop = useCallback(
+    async (openReport = false) => {
+      if (!isPlayingRef.current) return;
+      if (isReferenceRef.current) {
+        await engine.stopReferencePlayback();
+        isReferenceRef.current = false;
+        setIsReferencePlaying(false);
+      } else {
+        engine.setWaitModePaused(false);
+        await engine.stopSession();
+      }
+      isPlayingRef.current = false;
+      setIsPlaying(false);
+      setCountInDisplay(0);
+      setWaitStatus(null);
+      setActiveBeatInfo({ index: -1, accent: 'weak' });
+      rendererRef.current?.setActiveEventIds([]);
+
+      if (judgeRef.current && !isReferenceRef.current) {
+        const finalReport = judgeRef.current.finalize();
+        if (finalReport.events.length > 0) {
+          rendererRef.current?.applyJudgments(finalReport.events);
+        }
+        if (openReport) {
+          recordReportToHistory(finalReport, activeScoreRef.current?.metadata.title || 'Sesión');
+          setReport(finalReport);
+        }
+      }
+    },
+    [engine, recordReportToHistory]
+  );
+
+  // Wire live input, beat, pitch, and reference-end events
   useEffect(() => {
     const unsubInput = engine.onInputEvent((ev) => {
-      if (!isPlayingRef.current || !judgeRef.current) return;
+      if (!isPlayingRef.current || isReferenceRef.current) return;
+
+      // Wait Mode step evaluation
+      if (practiceMode === 'wait_mode') {
+        if (ev.type !== 'onset') return;
+        const groups = waitGroupsRef.current;
+        const groupIdx = waitGroupIdxRef.current;
+        if (groupIdx >= groups.length) return;
+        const currentGroup = groups[groupIdx];
+        const pending = currentGroup.events.filter(
+          (item) => !waitCompletedIdsRef.current.has(item.id)
+        );
+        if (pending.length === 0) return;
+
+        const res = evaluateWaitStep(pending, ev, {
+          twoHandMode,
+          evaluatePitch: melodicMode && hasMelodicPitch,
+          pitchAcceptableCents: 50,
+        });
+
+        if (res.passed && res.matched_event_id) {
+          waitCompletedIdsRef.current.add(res.matched_event_id);
+          const matchedEv = pending.find((item) => item.id === res.matched_event_id);
+          if (matchedEv) {
+            rendererRef.current?.applyJudgments([
+              {
+                event_id: matchedEv.id,
+                xml_id: matchedEv.xml_id,
+                tied_xml_ids: matchedEv.tied_xml_ids ?? [],
+                measure: matchedEv.measure,
+                unrolled_measure: matchedEv.unrolled_measure,
+                expected_onset_ms: matchedEv.onset_ms,
+                expected_release_ms: matchedEv.release_ms,
+                expected_duration_ms: matchedEv.release_ms - matchedEv.onset_ms,
+                actual_onset_ms: ev.timestamp_ms,
+                actual_release_ms: null,
+                actual_duration_ms: null,
+                timing_offset_ms: 0,
+                timing_rating: 'perfect',
+                gate_ratio: null,
+                expected_gate_range: null,
+                articulations: matchedEv.articulations,
+                articulation_passed: true,
+                expected_dynamic_level: matchedEv.expected_dynamic.level,
+                expected_dynamic_norm: matchedEv.expected_dynamic.norm,
+                expected_ramp: matchedEv.expected_dynamic.ramp,
+                actual_velocity_norm: ev.velocity_norm,
+                dynamics_passed: true,
+                visual_status: 'green',
+                errors: [],
+              },
+            ]);
+          }
+
+          const allDone = currentGroup.events.every((item) =>
+            waitCompletedIdsRef.current.has(item.id)
+          );
+          if (allDone) {
+            waitGroupIdxRef.current = groupIdx + 1;
+            waitPausedAtIdxRef.current = -1;
+            engine.setWaitModePaused(false);
+            setWaitStatus({ message: '¡Correcto! Avanzando…', isError: false });
+            setLiveBadge({ text: 'OK', status: 'green', detail: 'PASO' });
+            const nextGroup = groups[groupIdx + 1];
+            rendererRef.current?.setActiveEventIds(
+              nextGroup ? nextGroup.events.map((item) => item.id) : []
+            );
+            if (!nextGroup) {
+              setWaitStatus({ message: 'Obra completada paso a paso.', isError: false });
+              void handleStop(false);
+            }
+          } else {
+            const rem = currentGroup.events.filter(
+              (item) => !waitCompletedIdsRef.current.has(item.id)
+            );
+            setWaitStatus({
+              message: `Falta voz ${rem.map((r) => r.voice).join(', ')}`,
+              isError: false,
+            });
+          }
+        } else {
+          const reasonLabel =
+            res.reason === 'wrong_voice'
+              ? 'Voz equivocada (F Izq · J Der)'
+              : res.reason === 'wrong_pitch'
+                ? 'Altura incorrecta'
+                : 'Reintenta la nota resaltada';
+          setWaitStatus({ message: reasonLabel, isError: true });
+          setLiveBadge({ text: 'ERROR', status: 'red', detail: res.reason.toUpperCase() });
+        }
+        return;
+      }
+
+      // Standard A Tempo live judge
+      if (!judgeRef.current) return;
       const update = judgeRef.current.pushInput(ev);
       if (update.judgments.length > 0) {
         rendererRef.current?.applyJudgments(update.judgments);
@@ -216,6 +533,7 @@ export default function App() {
     });
 
     const unsubBeat = engine.onBeat((beat) => {
+      setActiveBeatInfo({ index: beat.beatIndex, accent: beat.accent });
       if (beat.isCountIn) {
         const snap = engine.getClockSnapshot();
         setCountInDisplay(snap.countInRemainingBeats);
@@ -224,73 +542,100 @@ export default function App() {
       }
     });
 
+    const unsubPitch = engine.onPitchSample((sample) => {
+      setLivePitch(sample);
+    });
+
+    const unsubRefEnd = engine.onReferenceEnded(() => {
+      if (isReferenceRef.current) {
+        isReferenceRef.current = false;
+        isPlayingRef.current = false;
+        setIsReferencePlaying(false);
+        setIsPlaying(false);
+        setCountInDisplay(0);
+        setLiveBadge({ text: '— ms', status: 'neutral', detail: 'EJEMPLO FIN' });
+      }
+    });
+
     return () => {
       unsubInput();
       unsubBeat();
+      unsubPitch();
+      unsubRefEnd();
     };
-  }, [engine, profile]);
-
-  const handleStop = useCallback(
-    async (openReport = false) => {
-      if (!isPlayingRef.current) return;
-      await engine.stopSession();
-      isPlayingRef.current = false;
-      setIsPlaying(false);
-      setCountInDisplay(0);
-
-      if (judgeRef.current) {
-        const finalReport = judgeRef.current.finalize();
-        if (finalReport.events.length > 0) {
-          rendererRef.current?.applyJudgments(finalReport.events);
-        }
-        if (openReport) {
-          setReport(finalReport);
-        }
-      }
-    },
-    [engine]
-  );
+  }, [engine, profile, practiceMode, twoHandMode, melodicMode, hasMelodicPitch, handleStop]);
 
   const handleStart = useCallback(async () => {
     if (!scoreIr) return;
     setReport(null);
     setMicError(null);
+    setWaitStatus(null);
     rendererRef.current?.clearJudgments();
-    setLiveBadge({ text: '— ms', status: 'neutral', detail: 'CONTEO' });
+    isReferenceRef.current = false;
+    setIsReferencePlaying(false);
+    setLiveBadge({
+      text: practiceMode === 'wait_mode' ? 'ESPERA' : '— ms',
+      status: 'neutral',
+      detail: practiceMode === 'wait_mode' ? 'PASO A PASO' : 'CONTEO',
+    });
 
     const loop: LoopRange = {
-      enabled: loopEnabled,
+      enabled: practiceMode === 'a_tempo' && loopEnabled,
       startMeasure: Math.min(loopStartMeasure, loopEndMeasure),
       endMeasure: Math.max(loopStartMeasure, loopEndMeasure),
     };
 
-    // Scale event timestamps by 1 / speedFactor so physical ms windows stay exact
     const scaledScore = projectScoreForSpeed(scoreIr, speedFactor, loop);
 
-    const judge = createLiveJudge(scaledScore, {
-      profile,
-      evaluateDynamics,
-      loopStartMeasure: loop.enabled ? loop.startMeasure : undefined,
-      loopEndMeasure: loop.enabled ? loop.endMeasure : undefined,
-    });
-    judgeRef.current = judge;
-    activeLoopIterRef.current = 0;
+    if (practiceMode === 'wait_mode') {
+      const groups = buildWaitStepGroups(scoreIr);
+      waitGroupsRef.current = groups;
+      waitGroupIdxRef.current = 0;
+      waitCompletedIdsRef.current.clear();
+      waitPausedAtIdxRef.current = -1;
+      judgeRef.current = null;
+      if (groups.length > 0) {
+        rendererRef.current?.setActiveEventIds(groups[0].events.map((e) => e.id));
+        setWaitStatus({
+          message: `Toca el primer paso (${groups[0].events.map((e) => (e.pitch ? midiToNoteLabel(e.pitch.midi) : `Voz ${e.voice}`)).join(' + ')})`,
+          isError: false,
+        });
+      }
+    } else {
+      const judge = createLiveJudge(scaledScore, {
+        profile,
+        evaluateDynamics,
+        twoHandMode,
+        evaluatePitch: melodicMode && hasMelodicPitch,
+        loopStartMeasure: loop.enabled ? loop.startMeasure : undefined,
+        loopEndMeasure: loop.enabled ? loop.endMeasure : undefined,
+      });
+      judgeRef.current = judge;
+    }
 
-    const countInBeats = scoreIr.meter_map[0]?.denominator === 8
-      ? Math.max(2, scoreIr.meter_map[0].grouping.length)
-      : scoreIr.metadata.initial_meter.numerator || 4;
+    activeLoopIterRef.current = 0;
+    const countInBeats =
+      practiceMode === 'wait_mode'
+        ? 0
+        : scoreIr.meter_map[0]?.denominator === 8
+          ? Math.max(2, scoreIr.meter_map[0].grouping.length)
+          : scoreIr.metadata.initial_meter.numerator || 4;
 
     const bounds = await engine.startSession({
       score: scoreIr,
       speedFactor,
       countInBeats,
       loop,
-      metronomeMuted,
+      metronomeMuted: practiceMode === 'wait_mode' ? true : metronomeMuted,
+      subdivisionMode,
+      muteBars: buildMuteBarsConfig(mutePreset),
+      twoHandMode,
+      melodicPitchEnabled: melodicMode && hasMelodicPitch,
     });
 
     sessionEndRealMsRef.current = loop.enabled
       ? bounds.loopSpanRealMs
-      : (scoreIr.total_duration_ms / speedFactor) + 450;
+      : scoreIr.total_duration_ms / speedFactor + 450;
 
     setCountInDisplay(countInBeats);
     isPlayingRef.current = true;
@@ -303,8 +648,65 @@ export default function App() {
     speedFactor,
     profile,
     evaluateDynamics,
+    twoHandMode,
+    melodicMode,
+    hasMelodicPitch,
+    practiceMode,
+    subdivisionMode,
+    mutePreset,
     engine,
     metronomeMuted,
+  ]);
+
+  const handleListenExample = useCallback(async () => {
+    if (!scoreIr) return;
+    if (isPlayingRef.current) {
+      await handleStop(false);
+      return;
+    }
+    setReport(null);
+    rendererRef.current?.clearJudgments();
+    judgeRef.current = null;
+    setLiveBadge({ text: 'EJEMPLO', status: 'neutral', detail: 'SIN EVALUAR' });
+
+    const loop: LoopRange = {
+      enabled: loopEnabled,
+      startMeasure: Math.min(loopStartMeasure, loopEndMeasure),
+      endMeasure: Math.max(loopStartMeasure, loopEndMeasure),
+    };
+
+    const bounds = await engine.startReferencePlayback({
+      score: scoreIr,
+      speedFactor,
+      countInBeats: 0,
+      loop,
+      metronomeMuted,
+      subdivisionMode,
+      muteBars: buildMuteBarsConfig('off'),
+      twoHandMode,
+      melodicPitchEnabled: hasMelodicPitch,
+    });
+
+    sessionEndRealMsRef.current = loop.enabled
+      ? bounds.loopSpanRealMs
+      : scoreIr.total_duration_ms / speedFactor + 350;
+
+    isReferenceRef.current = true;
+    setIsReferencePlaying(true);
+    isPlayingRef.current = true;
+    setIsPlaying(true);
+  }, [
+    scoreIr,
+    handleStop,
+    loopEnabled,
+    loopStartMeasure,
+    loopEndMeasure,
+    speedFactor,
+    metronomeMuted,
+    subdivisionMode,
+    twoHandMode,
+    hasMelodicPitch,
+    engine,
   ]);
 
   const handleReset = useCallback(async () => {
@@ -314,21 +716,44 @@ export default function App() {
     judgeRef.current?.reset();
     rendererRef.current?.clearJudgments();
     setLiveBadge({ text: '— ms', status: 'neutral', detail: 'LISTO' });
+    setWaitStatus(null);
     setReport(null);
   }, [handleStop]);
 
   // Called once per rAF inside VerovioRenderer (reads hardware audio clock)
   const handleFrameTick = useCallback(
-    (_scoreTimeMs: number) => {
+    (scoreTimeMs: number) => {
       if (!isPlayingRef.current) return;
       const snap = engine.getClockSnapshot();
 
-      if (snap.inCountIn) {
+      if (snap.inCountIn) return;
+      if (countInDisplay !== 0) setCountInDisplay(0);
+
+      // Reference playback auto-stop (without opening report)
+      if (isReferenceRef.current) {
+        if (!loopEnabled && snap.sessionRealTimeMs > sessionEndRealMsRef.current) {
+          void handleStop(false);
+        }
         return;
       }
 
-      if (countInDisplay !== 0) {
-        setCountInDisplay(0);
+      // Wait Mode clock freeze at next expected event group
+      if (practiceMode === 'wait_mode') {
+        const groups = waitGroupsRef.current;
+        const idx = waitGroupIdxRef.current;
+        if (idx < groups.length) {
+          const target = groups[idx];
+          if (scoreTimeMs >= target.onsetMs - 4 && waitPausedAtIdxRef.current !== idx) {
+            waitPausedAtIdxRef.current = idx;
+            engine.setWaitModePaused(true, target.onsetMs);
+            rendererRef.current?.setActiveEventIds(target.events.map((e) => e.id));
+            setWaitStatus({
+              message: `Esperando: ${target.events.map((e) => (e.pitch ? midiToNoteLabel(e.pitch.midi) : `Voz ${e.voice}`)).join(' + ')}`,
+              isError: false,
+            });
+          }
+        }
+        return;
       }
 
       // Reset live judge cleanly on A-B loop wraparound
@@ -339,7 +764,6 @@ export default function App() {
         setLiveBadge({ text: 'BUCLE', status: 'neutral', detail: `V.${snap.loopIteration + 1}` });
       }
 
-      // Advance live judge clock to detect missed notes in real time
       if (judgeRef.current) {
         const update = judgeRef.current.advanceClock(snap.sessionRealTimeMs);
         if (update.judgments.length > 0) {
@@ -350,18 +774,17 @@ export default function App() {
         }
       }
 
-      // Auto-finish and present report when not looping
       if (!loopEnabled && snap.sessionRealTimeMs > sessionEndRealMsRef.current) {
         void handleStop(true);
       }
     },
-    [engine, loopEnabled, profile, handleStop, countInDisplay]
+    [engine, loopEnabled, profile, practiceMode, handleStop, countInDisplay]
   );
 
   // Global keyboard shortcuts (R reset, Esc stop/close)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (calibrationOpen) return;
+      if (calibrationOpen || packModalOpen) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -373,14 +796,15 @@ export default function App() {
       }
       if (e.code === 'Escape') {
         if (report) setReport(null);
-        else if (isPlayingRef.current) void handleStop(true);
+        else if (isPlayingRef.current) void handleStop(!isReferenceRef.current);
+        else if (classroomMode) setClassroomMode(false);
       } else if (e.code === 'KeyR' && !e.metaKey && !e.ctrlKey) {
         void handleReset();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [calibrationOpen, report, handleStop, handleReset]);
+  }, [calibrationOpen, packModalOpen, report, classroomMode, handleStop, handleReset]);
 
   const handleFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -388,6 +812,13 @@ export default function App() {
     if (isPlayingRef.current) await handleStop(false);
 
     try {
+      if (/\.rhythmpack$/i.test(file.name)) {
+        const text = await file.text();
+        const parsed = parseRhythmPack(text);
+        setActivePack(parsed);
+        setPackModalOpen(true);
+        return;
+      }
       let compiled: ScoreIR;
       let fallbackXml = '';
       if (/\.mxl$/i.test(file.name)) {
@@ -399,11 +830,12 @@ export default function App() {
         fallbackXml = text;
         compiled = compileMusicXML(text);
       }
-      setSelectedFixtureId('');
+      setSelectedScoreId('');
+      setActivePackItemId(null);
       loadCompiledScore(compiled, fallbackXml);
     } catch (err) {
       setScoreError(
-        err instanceof Error ? err.message : 'No se pudo leer el archivo MusicXML/MXL.'
+        err instanceof Error ? err.message : 'No se pudo leer el archivo seleccionado.'
       );
     } finally {
       e.target.value = '';
@@ -413,7 +845,6 @@ export default function App() {
   const handleInputSourceChange = async (source: InputSource) => {
     setMicError(null);
     setInputSource(source);
-    // Default rule: disable dynamics evaluation for PC keyboard, enable for MIDI / Mic
     setEvaluateDynamics(source !== 'keyboard');
     await engine.setInputSource(source);
 
@@ -447,6 +878,50 @@ export default function App() {
     setLatencyOffsetMs(offsetMs);
   };
 
+  const handleStartPackItem = (pack: RhythmPackV1, item: RhythmPackItem) => {
+    setActivePack(pack);
+    setActivePackItemId(item.id);
+    setProfile(pack.locked_profile);
+    setSpeedFactor(Math.max(0.4, Math.min(1.2, pack.locked_tempo_pct / 100)));
+    if (pack.evaluate_dynamics !== undefined) setEvaluateDynamics(pack.evaluate_dynamics);
+    if (pack.two_hand_mode !== undefined) setTwoHandMode(pack.two_hand_mode);
+
+    try {
+      const compiled = compileMusicXML(item.musicxml_path_or_inline);
+      setSelectedScoreId('');
+      loadCompiledScore(compiled, item.musicxml_path_or_inline);
+      if (pack.evaluate_pitch !== undefined && compiled.has_melodic_pitch) {
+        setMelodicMode(pack.evaluate_pitch);
+      }
+    } catch (err) {
+      setScoreError(
+        err instanceof Error ? err.message : 'El ítem del paquete no contiene MusicXML inline válido.'
+      );
+    }
+  };
+
+  const handleRehearsalMarkClick = (mark: RehearsalMark) => {
+    if (isPlaying) return;
+    setLoopEnabled(true);
+    setLoopStartMeasure(mark.unrolled_measure);
+    if (availableMeasures.length > 0) {
+      setLoopEndMeasure(availableMeasures[availableMeasures.length - 1]);
+    }
+  };
+
+  const handleToggleClassroomMode = () => {
+    const next = !classroomMode;
+    setClassroomMode(next);
+    setControlsCollapsed(next);
+    if (typeof document !== 'undefined') {
+      if (next && document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => undefined);
+      } else if (!next && document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => undefined);
+      }
+    }
+  };
+
   const getScoreTimeMs = useCallback(() => engine.getScoreTimeMs(), [engine]);
 
   const playableCount = useMemo(
@@ -454,11 +929,13 @@ export default function App() {
     [scoreIr]
   );
 
+  const beatsPerBar = scoreIr?.metadata.initial_meter.numerator || 4;
   const engineLabel =
     engine.backend === 'tauri-native-dsp' ? 'Tauri Native DSP' : 'Web AudioWorklet';
+  const showMicHeadphonesWarning = inputSource === 'microphone' && !metronomeMuted;
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${classroomMode ? 'classroom-mode' : ''}`}>
       {/* Top editorial header */}
       <header className="top-bar">
         <div className="brand-group">
@@ -471,15 +948,59 @@ export default function App() {
           >
             {engineLabel}
           </span>
+          {activePack && (
+            <span className="score-feature-pill">
+              Pack: {activePack.title}
+            </span>
+          )}
         </div>
 
-        {/* Live timing precision readout */}
-        <div className={`live-indicator status-${liveBadge.status}`} aria-live="polite">
-          <span className="live-indicator-value tabular">{liveBadge.text}</span>
-          <span className="live-indicator-label">{liveBadge.detail}</span>
+        <div className="live-telemetry-group">
+          <div className={`live-indicator status-${liveBadge.status}`} aria-live="polite">
+            <span className="live-indicator-value tabular">{liveBadge.text}</span>
+            <span className="live-indicator-label">{liveBadge.detail}</span>
+          </div>
+
+          {melodicMode && hasMelodicPitch && livePitch && (
+            <div
+              className={`live-pitch-badge tabular ${
+                Math.abs(livePitch.centsOff) <= 20 ? 'in-tune' : 'sharp-flat'
+              }`}
+              title="Afinación en vivo (YIN)"
+            >
+              <strong>{midiToNoteLabel(livePitch.midiNote)}</strong>
+              <span>
+                {livePitch.centsOff > 0 ? '+' : ''}
+                {livePitch.centsOff.toFixed(0)}¢
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="top-actions">
+          {classroomMode && (
+            <button
+              type="button"
+              className="btn-hairline"
+              onClick={() => setControlsCollapsed((prev) => !prev)}
+            >
+              {controlsCollapsed ? 'Mostrar controles' : 'Ocultar controles'}
+            </button>
+          )}
+          <button
+            type="button"
+            className={`btn-hairline ${classroomMode ? 'active-toggle' : ''}`}
+            onClick={handleToggleClassroomMode}
+          >
+            {classroomMode ? 'Salir Proyector' : 'Proyector Aula'}
+          </button>
+          <button
+            type="button"
+            className="btn-hairline"
+            onClick={() => setPackModalOpen(true)}
+          >
+            Aula / Pack
+          </button>
           <button
             type="button"
             className="btn-hairline"
@@ -497,7 +1018,8 @@ export default function App() {
             disabled={!judgeRef.current && !report}
             onClick={() => {
               if (judgeRef.current) {
-                setReport(judgeRef.current.finalize());
+                const rep = judgeRef.current.finalize();
+                setReport(rep);
               }
             }}
           >
@@ -506,251 +1028,411 @@ export default function App() {
         </div>
       </header>
 
-      {/* Score selector & pedagogical controls */}
-      <section className="control-strip" aria-label="Controles de práctica">
-        <div className="control-row">
-          {/* Golden Scores + Upload */}
-          <div className="control-group">
-            <label htmlFor="fixture-select" className="field-label">
-              Partitura
-            </label>
-            <select
-              id="fixture-select"
-              className="select-editorial"
-              value={selectedFixtureId}
-              disabled={isPlaying}
-              onChange={(e) => setSelectedFixtureId(e.target.value)}
-            >
-              {GOLDEN_FIXTURES.length === 0 ? (
-                <option value="">Sin partituras de referencia</option>
-              ) : (
-                GOLDEN_FIXTURES.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.label}
-                  </option>
-                ))
-              )}
-              {selectedFixtureId === '' && scoreIr && (
-                <option value="">{scoreIr.metadata.title || 'Archivo local'}</option>
-              )}
-            </select>
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".musicxml,.xml,.mxl"
-              className="sr-only"
-              onChange={(e) => void handleFileUpload(e)}
-            />
-            <button
-              type="button"
-              className="btn-hairline"
-              disabled={isPlaying}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              Cargar .musicxml / .mxl
-            </button>
-          </div>
-
-          {/* Transport */}
-          <div className="control-group transport-group">
-            {!isPlaying ? (
-              <button
-                type="button"
-                className="btn-primary btn-transport"
-                disabled={!scoreIr}
-                onClick={() => void handleStart()}
-              >
-                ▶ Reproducir
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn-stop btn-transport"
-                onClick={() => void handleStop(true)}
-              >
-                ■ Detener
-              </button>
-            )}
-            <button
-              type="button"
-              className="btn-hairline"
-              onClick={() => void handleReset()}
-              title="Reiniciar (R)"
-            >
-              Reiniciar
-            </button>
-            <button
-              type="button"
-              className={`btn-hairline ${metronomeMuted ? 'muted' : ''}`}
-              onClick={handleMetronomeToggle}
-              aria-pressed={!metronomeMuted}
-            >
-              {metronomeMuted ? 'Metrónomo: Off' : 'Metrónomo: On'}
-            </button>
-          </div>
-        </div>
-
-        <div className="control-row control-row-secondary">
-          {/* Difficulty profile */}
-          <div className="control-group">
-            <span className="field-label">Perfil</span>
-            <div className="segmented">
-              {PROFILES.map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  disabled={isPlaying}
-                  className={`seg-btn ${profile === p ? 'active' : ''}`}
-                  onClick={() => setProfile(p)}
-                >
-                  {p}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Practice Speed 40% - 120% */}
-          <div className="control-group">
-            <label htmlFor="speed-range" className="field-label">
-              Velocidad{' '}
-              <strong className="tabular">{Math.round(speedFactor * 100)}%</strong>
-            </label>
-            <input
-              id="speed-range"
-              type="range"
-              min={0.4}
-              max={1.2}
-              step={0.05}
-              value={speedFactor}
-              disabled={isPlaying}
-              onChange={(e) => setSpeedFactor(Number(e.target.value))}
-              className="slider-editorial"
-            />
-            <div className="speed-presets">
-              {SPEED_PRESETS.map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  disabled={isPlaying}
-                  className={`chip-btn tabular ${
-                    Math.abs(speedFactor - s) < 0.01 ? 'active' : ''
-                  }`}
-                  onClick={() => setSpeedFactor(s)}
-                >
-                  {Math.round(s * 100)}%
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* A-B Loop */}
-          <div className="control-group">
-            <label className="checkbox-editorial">
-              <input
-                type="checkbox"
-                checked={loopEnabled}
-                disabled={isPlaying || availableMeasures.length < 1}
-                onChange={(e) => setLoopEnabled(e.target.checked)}
-              />
-              <span>Bucle A-B</span>
-            </label>
-            <select
-              aria-label="Compás inicial del bucle"
-              className="select-editorial select-compact tabular"
-              value={loopStartMeasure}
-              disabled={isPlaying || !loopEnabled}
-              onChange={(e) => setLoopStartMeasure(Number(e.target.value))}
-            >
-              {availableMeasures.map((m) => (
-                <option key={`start-${m}`} value={m}>
-                  C.{m}
-                </option>
-              ))}
-            </select>
-            <span className="range-sep">–</span>
-            <select
-              aria-label="Compás final del bucle"
-              className="select-editorial select-compact tabular"
-              value={loopEndMeasure}
-              disabled={isPlaying || !loopEnabled}
-              onChange={(e) => setLoopEndMeasure(Number(e.target.value))}
-            >
-              {availableMeasures.map((m) => (
-                <option key={`end-${m}`} value={m}>
-                  C.{m}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Input Source & Dynamics toggle */}
-          <div className="control-group">
-            <span className="field-label">Entrada</span>
-            <div className="segmented">
-              <button
-                type="button"
-                className={`seg-btn ${inputSource === 'keyboard' ? 'active' : ''}`}
-                onClick={() => void handleInputSourceChange('keyboard')}
-              >
-                Teclado PC
-              </button>
-              <button
-                type="button"
-                className={`seg-btn ${inputSource === 'midi' ? 'active' : ''}`}
-                onClick={() => void handleInputSourceChange('midi')}
-              >
-                MIDI
-              </button>
-              <button
-                type="button"
-                className={`seg-btn ${inputSource === 'microphone' ? 'active' : ''}`}
-                onClick={() => void handleInputSourceChange('microphone')}
-              >
-                Micrófono
-              </button>
-            </div>
-
-            {inputSource === 'midi' && (
+      {/* Controls strip (collapsible in Classroom Mode) */}
+      {!controlsCollapsed && (
+        <section className="control-strip" aria-label="Controles de práctica">
+          <div className="control-row">
+            {/* Grouped score selector: Curriculum + Golden Scores + Upload */}
+            <div className="control-group">
+              <label htmlFor="fixture-select" className="field-label">
+                Partitura
+              </label>
               <select
-                aria-label="Puerto MIDI"
-                className="select-editorial select-compact"
-                value={selectedMidiPortId}
-                onChange={(e) => void handleMidiPortChange(e.target.value)}
+                id="fixture-select"
+                className="select-editorial"
+                value={selectedScoreId}
+                disabled={isPlaying || packLocked}
+                onChange={(e) => {
+                  setActivePackItemId(null);
+                  setSelectedScoreId(e.target.value);
+                }}
               >
-                {midiPorts.length === 0 ? (
-                  <option value="">Sin puertos MIDI</option>
-                ) : (
-                  midiPorts.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
+                <optgroup label="Currículo progresivo (6 obras)">
+                  {CURRICULUM_SCORES.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.label}
                     </option>
-                  ))
+                  ))}
+                </optgroup>
+                <optgroup label="Partituras de referencia (5 Golden Scores)">
+                  {GOLDEN_FIXTURES.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.label}
+                    </option>
+                  ))}
+                </optgroup>
+                {selectedScoreId === '' && scoreIr && (
+                  <option value="">{scoreIr.metadata.title || 'Archivo local'}</option>
                 )}
               </select>
-            )}
 
-            <label
-              className="checkbox-editorial"
-              title="Se desactiva por defecto en Teclado PC porque no mide velocidad real"
-            >
               <input
-                type="checkbox"
-                checked={evaluateDynamics}
-                disabled={isPlaying}
-                onChange={(e) => setEvaluateDynamics(e.target.checked)}
+                ref={fileInputRef}
+                type="file"
+                accept=".musicxml,.xml,.mxl,.rhythmpack"
+                className="sr-only"
+                onChange={(e) => void handleFileUpload(e)}
               />
-              <span>Evaluar dinámicas</span>
-            </label>
-          </div>
-        </div>
-      </section>
+              <button
+                type="button"
+                className="btn-hairline"
+                disabled={isPlaying}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                Cargar archivo
+              </button>
+            </div>
 
+            {/* Transport */}
+            <div className="control-group transport-group">
+              {!isPlaying ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn-primary btn-transport"
+                    disabled={!scoreIr}
+                    onClick={() => void handleStart()}
+                  >
+                    {practiceMode === 'wait_mode' ? '▶ Iniciar Paso a Paso' : '▶ Reproducir'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-hairline"
+                    disabled={!scoreIr}
+                    onClick={() => void handleListenExample()}
+                    title="Reproduce la síntesis de referencia con cursor en vivo, sin evaluar"
+                  >
+                    Escuchar ejemplo
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="btn-stop btn-transport"
+                  onClick={() => void handleStop(!isReferencePlaying)}
+                >
+                  {isReferencePlaying ? '■ Detener ejemplo' : '■ Detener'}
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-hairline"
+                onClick={() => void handleReset()}
+                title="Reiniciar (R)"
+              >
+                Reiniciar
+              </button>
+              <button
+                type="button"
+                className={`btn-hairline ${metronomeMuted ? 'muted' : ''}`}
+                onClick={handleMetronomeToggle}
+                aria-pressed={!metronomeMuted}
+              >
+                {metronomeMuted ? 'Metrónomo: Off' : 'Metrónomo: On'}
+              </button>
+            </div>
+          </div>
+
+          <div className="control-row control-row-secondary">
+            {/* Practice Mode */}
+            <div className="control-group">
+              <span className="field-label">Modo</span>
+              <div className="segmented">
+                <button
+                  type="button"
+                  disabled={isPlaying}
+                  className={`seg-btn ${practiceMode === 'a_tempo' ? 'active' : ''}`}
+                  onClick={() => setPracticeMode('a_tempo')}
+                >
+                  A Tempo
+                </button>
+                <button
+                  type="button"
+                  disabled={isPlaying || packLocked}
+                  className={`seg-btn ${practiceMode === 'wait_mode' ? 'active' : ''}`}
+                  onClick={() => setPracticeMode('wait_mode')}
+                >
+                  Paso a paso (Wait)
+                </button>
+              </div>
+            </div>
+
+            {/* Difficulty profile */}
+            <div className="control-group">
+              <span className="field-label">Perfil</span>
+              <div className="segmented">
+                {PROFILES.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    disabled={isPlaying || packLocked}
+                    className={`seg-btn ${profile === p ? 'active' : ''}`}
+                    onClick={() => setProfile(p)}
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Practice Speed 40% - 120% */}
+            <div className="control-group">
+              <label htmlFor="speed-range" className="field-label">
+                Velocidad{' '}
+                <strong className="tabular">{Math.round(speedFactor * 100)}%</strong>
+              </label>
+              <input
+                id="speed-range"
+                type="range"
+                min={0.4}
+                max={1.2}
+                step={0.05}
+                value={speedFactor}
+                disabled={isPlaying || packLocked}
+                onChange={(e) => setSpeedFactor(Number(e.target.value))}
+                className="slider-editorial"
+              />
+              <div className="speed-presets">
+                {SPEED_PRESETS.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    disabled={isPlaying || packLocked}
+                    className={`chip-btn tabular ${
+                      Math.abs(speedFactor - s) < 0.01 ? 'active' : ''
+                    }`}
+                    onClick={() => setSpeedFactor(s)}
+                  >
+                    {Math.round(s * 100)}%
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Advanced Metronome: Subdivision + Mute Bars */}
+            <div className="control-group">
+              <label htmlFor="subdiv-select" className="field-label">
+                Subdivisión
+              </label>
+              <select
+                id="subdiv-select"
+                className="select-editorial select-compact"
+                value={subdivisionMode}
+                disabled={isPlaying}
+                onChange={(e) => setSubdivisionMode(e.target.value as SubdivisionMode)}
+              >
+                <option value="off">Pulso</option>
+                <option value="eighth">Corcheas</option>
+                <option value="sixteenth">Semicorcheas</option>
+                <option value="triplet">Tresillos</option>
+              </select>
+
+              <label htmlFor="mute-bars-select" className="field-label">
+                Mute Bars
+              </label>
+              <select
+                id="mute-bars-select"
+                className="select-editorial select-compact"
+                value={mutePreset}
+                disabled={isPlaying}
+                onChange={(e) => setMutePreset(e.target.value as MutePresetKey)}
+              >
+                <option value="off">Off</option>
+                <option value="2_2">2+2</option>
+                <option value="4_2">4+2</option>
+                <option value="random">Aleatorio</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="control-row control-row-secondary">
+            {/* A-B Loop */}
+            <div className="control-group">
+              <label className="checkbox-editorial">
+                <input
+                  type="checkbox"
+                  checked={loopEnabled}
+                  disabled={isPlaying || availableMeasures.length < 1 || practiceMode === 'wait_mode'}
+                  onChange={(e) => setLoopEnabled(e.target.checked)}
+                />
+                <span>Bucle A-B</span>
+              </label>
+              <select
+                aria-label="Compás inicial del bucle"
+                className="select-editorial select-compact tabular"
+                value={loopStartMeasure}
+                disabled={isPlaying || !loopEnabled}
+                onChange={(e) => setLoopStartMeasure(Number(e.target.value))}
+              >
+                {availableMeasures.map((m) => (
+                  <option key={`start-${m}`} value={m}>
+                    C.{m}
+                  </option>
+                ))}
+              </select>
+              <span className="range-sep">–</span>
+              <select
+                aria-label="Compás final del bucle"
+                className="select-editorial select-compact tabular"
+                value={loopEndMeasure}
+                disabled={isPlaying || !loopEnabled}
+                onChange={(e) => setLoopEndMeasure(Number(e.target.value))}
+              >
+                {availableMeasures.map((m) => (
+                  <option key={`end-${m}`} value={m}>
+                    C.{m}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* 1 Voice / 2 Hands & Rhythmic / Melodic */}
+            <div className="control-group">
+              <div className="segmented">
+                <button
+                  type="button"
+                  disabled={isPlaying}
+                  className={`seg-btn ${!twoHandMode ? 'active' : ''}`}
+                  onClick={() => setTwoHandMode(false)}
+                >
+                  1 Voz
+                </button>
+                <button
+                  type="button"
+                  disabled={isPlaying}
+                  className={`seg-btn ${twoHandMode ? 'active' : ''}`}
+                  onClick={() => setTwoHandMode(true)}
+                  title="Tecla F = Mano Izquierda (Voz 2) · Tecla J = Mano Derecha (Voz 1)"
+                >
+                  2 Manos (F Izq · J Der)
+                </button>
+              </div>
+
+              <div className="segmented">
+                <button
+                  type="button"
+                  disabled={isPlaying}
+                  className={`seg-btn ${!melodicMode ? 'active' : ''}`}
+                  onClick={() => setMelodicMode(false)}
+                >
+                  Rítmico
+                </button>
+                <button
+                  type="button"
+                  disabled={isPlaying || !hasMelodicPitch}
+                  className={`seg-btn ${melodicMode && hasMelodicPitch ? 'active' : ''}`}
+                  onClick={() => setMelodicMode(true)}
+                  title={
+                    hasMelodicPitch
+                      ? 'Evalúa afinación (YIN en micrófono o nota MIDI)'
+                      : 'Esta partitura no contiene alturas melódicas'
+                  }
+                >
+                  Melódico
+                </button>
+              </div>
+            </div>
+
+            {/* Input Source & Dynamics */}
+            <div className="control-group">
+              <span className="field-label">Entrada</span>
+              <div className="segmented">
+                <button
+                  type="button"
+                  className={`seg-btn ${inputSource === 'keyboard' ? 'active' : ''}`}
+                  onClick={() => void handleInputSourceChange('keyboard')}
+                >
+                  Teclado PC
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn ${inputSource === 'midi' ? 'active' : ''}`}
+                  onClick={() => void handleInputSourceChange('midi')}
+                >
+                  MIDI
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn ${inputSource === 'microphone' ? 'active' : ''}`}
+                  onClick={() => void handleInputSourceChange('microphone')}
+                >
+                  Micrófono
+                </button>
+              </div>
+
+              {inputSource === 'midi' && (
+                <select
+                  aria-label="Puerto MIDI"
+                  className="select-editorial select-compact"
+                  value={selectedMidiPortId}
+                  onChange={(e) => void handleMidiPortChange(e.target.value)}
+                >
+                  {midiPorts.length === 0 ? (
+                    <option value="">Sin puertos MIDI</option>
+                  ) : (
+                    midiPorts.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))
+                  )}
+                </select>
+              )}
+
+              <label
+                className="checkbox-editorial"
+                title="Se desactiva por defecto en Teclado PC porque no mide velocidad real"
+              >
+                <input
+                  type="checkbox"
+                  checked={evaluateDynamics}
+                  disabled={isPlaying}
+                  onChange={(e) => setEvaluateDynamics(e.target.checked)}
+                />
+                <span>Dinámicas</span>
+              </label>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {showMicHeadphonesWarning && (
+        <div className="inline-alert warning">
+          <strong>Aviso de audífonos:</strong> Estás usando <strong>Micrófono</strong> con{' '}
+          <strong>Metrónomo audible</strong>. Usa audífonos para evitar que el eco del clic active
+          falsos ataques.
+        </div>
+      )}
       {scoreError && <div className="inline-alert error">{scoreError}</div>}
       {micError && <div className="inline-alert error">{micError}</div>}
 
       {/* Main editorial score canvas */}
       <main className="workspace-main">
+        {classroomMode && (
+          <div className="classroom-pulse-strip" aria-label="Indicador de pulso de aula">
+            <div className="classroom-pulse-dots">
+              {Array.from({ length: Math.min(8, Math.max(2, beatsPerBar)) }).map((_, idx) => {
+                const isActive = isPlaying && activeBeatInfo.index % beatsPerBar === idx;
+                return (
+                  <span
+                    key={idx}
+                    className={`classroom-pulse-dot ${idx === 0 ? 'strong' : ''} ${
+                      isActive ? 'active' : ''
+                    }`}
+                  />
+                );
+              })}
+            </div>
+            <div className="score-meta-specs tabular" style={{ fontSize: 16, color: '#111111' }}>
+              <strong>
+                ♩ = {Math.round((scoreIr?.metadata.initial_bpm ?? 100) * speedFactor)}
+              </strong>
+              <span>{Math.round(speedFactor * 100)}%</span>
+              <span>{profile}</span>
+            </div>
+          </div>
+        )}
+
         {scoreIr && (
           <div className="score-meta-bar">
             <div className="score-meta-title">
@@ -776,9 +1458,18 @@ export default function App() {
 
         <div className="score-card">
           {isPlaying && countInDisplay > 0 && (
-            <div className="countin-overlay" aria-live="assertive">
+            <div
+              className={`countin-overlay ${classroomMode ? 'giant' : ''}`}
+              aria-live="assertive"
+            >
               <span className="countin-label">Conteo</span>
               <span className="countin-number tabular">{countInDisplay}</span>
+            </div>
+          )}
+
+          {isPlaying && practiceMode === 'wait_mode' && waitStatus && (
+            <div className={`wait-hint-banner ${waitStatus.isError ? 'wrong' : ''}`}>
+              {waitStatus.message}
             </div>
           )}
 
@@ -792,18 +1483,29 @@ export default function App() {
             loopEnabled={loopEnabled}
             loopStartMeasure={loopStartMeasure}
             loopEndMeasure={loopEndMeasure}
+            classroomMode={classroomMode}
+            onRehearsalMarkClick={handleRehearsalMarkClick}
           />
         </div>
       </main>
 
       <footer className="status-footer">
         <span>
-          <kbd>Espacio</kbd> / <kbd>J</kbd> / <kbd>F</kbd> ejecutar ritmo · <kbd>R</kbd>{' '}
-          reiniciar · <kbd>Esc</kbd> detener
+          {twoHandMode ? (
+            <>
+              <kbd>F</kbd> Mano Izq (Voz 2) · <kbd>J</kbd> Mano Der (Voz 1) · <kbd>R</kbd> reiniciar ·{' '}
+              <kbd>Esc</kbd> detener
+            </>
+          ) : (
+            <>
+              <kbd>Espacio</kbd> / <kbd>J</kbd> / <kbd>F</kbd> ejecutar ritmo · <kbd>R</kbd>{' '}
+              reiniciar · <kbd>Esc</kbd> detener
+            </>
+          )}
         </span>
         <span className="legend-inline">
           <i className="dot" style={{ background: '#15803D' }} /> Exacta
-          <i className="dot" style={{ background: '#B45309' }} /> Revisar (tiempo / art. / din.)
+          <i className="dot" style={{ background: '#B45309' }} /> Revisar (tiempo / art. / din. / altura)
           <i className="dot" style={{ background: '#B91C1C' }} /> Omitida
         </span>
       </footer>
@@ -815,11 +1517,35 @@ export default function App() {
         onSaved={handleCalibrationSaved}
       />
 
+      <RhythmPackModal
+        open={packModalOpen}
+        libraryScores={LIBRARY_OPTIONS}
+        studentProfile={studentProfile}
+        onProfileChange={setStudentProfile}
+        activePack={activePack}
+        activePackItemId={activePackItemId}
+        attemptsByItemId={attemptsByItemId}
+        history={history}
+        onClearHistory={() => {
+          clearPracticeHistory();
+          setHistory([]);
+        }}
+        onLoadPack={(pack) => setActivePack(pack)}
+        onClearPack={() => {
+          setActivePack(null);
+          setActivePackItemId(null);
+        }}
+        onStartPackItem={handleStartPackItem}
+        onClose={() => setPackModalOpen(false)}
+      />
+
       {report && (
         <ReportView
           report={report}
           scoreTitle={scoreIr?.metadata.title || 'Sesión de práctica'}
           speedFactor={speedFactor}
+          studentName={studentProfile.studentName}
+          studentCourse={studentProfile.studentCourse}
           onClose={() => setReport(null)}
           onPracticeAgain={() => {
             setReport(null);

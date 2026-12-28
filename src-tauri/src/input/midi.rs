@@ -2,6 +2,7 @@ use crate::audio::clock::MasterAudioClock;
 use crate::input::{InputEventType, InputSource, RawInputEvent};
 use midir::{Ignore, MidiInput, MidiInputConnection};
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 /// Descriptor for an available system MIDI input port.
@@ -37,10 +38,11 @@ pub fn parse_midi_message(message: &[u8]) -> Option<(InputEventType, f32, u8)> {
     }
 }
 
-/// Manages enumerating and connecting to a native MIDI input device via `midir`.
+/// Manages enumerating and connecting to a native polyphonic MIDI input device via `midir`.
 pub struct MidiInputManager {
     connection: Option<MidiInputConnection<()>>,
     connected_port: Option<MidiPortInfo>,
+    melodic_pitch_enabled: Arc<AtomicBool>,
 }
 
 impl Default for MidiInputManager {
@@ -54,7 +56,13 @@ impl MidiInputManager {
         Self {
             connection: None,
             connected_port: None,
+            melodic_pitch_enabled: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// Enables or disables attaching exact equal-temperament `pitch_hz` to MIDI Note On events.
+    pub fn set_melodic_pitch_enabled(&self, enabled: bool) {
+        self.melodic_pitch_enabled.store(enabled, Ordering::Release);
     }
 
     /// Lists all currently available MIDI input ports.
@@ -102,6 +110,7 @@ impl MidiInputManager {
             name,
         };
 
+        let melodic_flag = Arc::clone(&self.melodic_pitch_enabled);
         let connection = midi_in
             .connect(
                 port,
@@ -111,13 +120,20 @@ impl MidiInputManager {
                         parse_midi_message(message)
                     {
                         let timestamp_us = clock.now_us();
-                        let event = RawInputEvent::new(
+                        let mut event = RawInputEvent::new(
                             timestamp_us,
                             event_type,
                             velocity_norm,
                             Some(midi_note),
                             InputSource::Midi,
                         );
+                        if event_type == InputEventType::Onset
+                            && melodic_flag.load(Ordering::Acquire)
+                        {
+                            let freq_hz =
+                                440.0 * 2.0_f32.powf((midi_note as f32 - 69.0) / 12.0);
+                            event = event.with_pitch(freq_hz, midi_note, 0.0);
+                        }
                         on_event(event);
                     }
                 },

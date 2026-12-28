@@ -6,6 +6,7 @@ use crate::audio::clock::MasterAudioClock;
 use crate::audio::metronome::{MetronomeConfig, MetronomeEngine};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -28,6 +29,8 @@ pub struct AudioOutputHost {
     stop_tx: Option<Sender<()>>,
     join_handle: Option<JoinHandle<()>>,
     last_session: Option<AudioSessionInfo>,
+    last_click_sample: Arc<AtomicU64>,
+    wait_paused: Arc<AtomicBool>,
 }
 
 impl Default for AudioOutputHost {
@@ -42,7 +45,24 @@ impl AudioOutputHost {
             stop_tx: None,
             join_handle: None,
             last_session: None,
+            last_click_sample: Arc::new(AtomicU64::new(u64::MAX)),
+            wait_paused: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// Lock-free atomic sample index of the most recently synthesized audible click.
+    pub fn last_click_sample_handle(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.last_click_sample)
+    }
+
+    /// Pauses or resumes output scheduling for Wait Mode.
+    pub fn set_wait_paused(&self, paused: bool) {
+        self.wait_paused.store(paused, Ordering::Release);
+    }
+
+    /// Returns whether Wait Mode currently pauses the audio transport.
+    pub fn is_wait_paused(&self) -> bool {
+        self.wait_paused.load(Ordering::Acquire)
     }
 
     /// Selects WASAPI on Windows with safe fallback to `cpal::default_host()`.
@@ -63,7 +83,12 @@ impl AudioOutputHost {
         metronome_config: MetronomeConfig,
     ) -> Result<AudioSessionInfo, String> {
         self.stop(clock.as_ref());
+        self.last_click_sample.store(u64::MAX, Ordering::Release);
+        self.wait_paused.store(false, Ordering::Release);
 
+        let last_click_sample = Arc::clone(&self.last_click_sample);
+        let wait_paused = Arc::clone(&self.wait_paused);
+        let wait_paused_stream = Arc::clone(&wait_paused);
         let (ready_tx, ready_rx) = mpsc::channel::<Result<AudioSessionInfo, String>>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
 
@@ -96,7 +121,8 @@ impl AudioOutputHost {
 
                 clock.reset(sample_rate);
 
-                let engine = MetronomeEngine::new(sample_rate, metronome_config);
+                let engine = MetronomeEngine::new(sample_rate, metronome_config)
+                    .with_shared_controls(last_click_sample, wait_paused);
                 let stream_result = match sample_format {
                     cpal::SampleFormat::F32 => {
                         build_typed_output_stream::<f32, _>(
@@ -104,6 +130,7 @@ impl AudioOutputHost {
                             &stream_config,
                             Arc::clone(&clock),
                             engine,
+                            Arc::clone(&wait_paused_stream),
                             |s| s.clamp(-1.0, 1.0),
                         )
                     }
@@ -113,6 +140,7 @@ impl AudioOutputHost {
                             &stream_config,
                             Arc::clone(&clock),
                             engine,
+                            Arc::clone(&wait_paused_stream),
                             |s| (s.clamp(-1.0, 1.0) * (i16::MAX as f32)) as i16,
                         )
                     }
@@ -122,6 +150,7 @@ impl AudioOutputHost {
                             &stream_config,
                             Arc::clone(&clock),
                             engine,
+                            Arc::clone(&wait_paused_stream),
                             |s| ((s.clamp(-1.0, 1.0) * 0.5 + 0.5) * (u16::MAX as f32)) as u16,
                         )
                     }
@@ -209,6 +238,7 @@ fn build_typed_output_stream<T, F>(
     config: &cpal::StreamConfig,
     clock: Arc<MasterAudioClock>,
     mut metronome: MetronomeEngine,
+    wait_paused: Arc<AtomicBool>,
     convert: F,
 ) -> Result<cpal::Stream, String>
 where
@@ -228,8 +258,11 @@ where
                         *sample = converted;
                     }
                 }
-                // MasterAudioClock advances exclusively inside the cpal output callback.
-                clock.advance_samples(frames);
+                // MasterAudioClock advances exclusively inside the cpal output callback
+                // unless Wait Mode explicitly pauses transport.
+                if !wait_paused.load(Ordering::Acquire) {
+                    clock.advance_samples(frames);
+                }
             },
             |err| {
                 eprintln!("[RhythmAcademy] cpal output stream error: {err}");

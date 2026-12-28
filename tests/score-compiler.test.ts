@@ -45,7 +45,7 @@ describe('score-compiler — Golden Scores', () => {
       const xml = loadFixture(file);
       const ir: ScoreIR = compileMusicXML(xml);
 
-      expect(ir.schema_version, file).toBe('1.0');
+      expect(['1.0', '1.1'], file).toContain(ir.schema_version);
       expect(ir.events.length, file).toBeGreaterThan(0);
       expect(ir.tempo_map.length, file).toBeGreaterThan(0);
       expect(ir.meter_map.length, file).toBeGreaterThan(0);
@@ -74,7 +74,7 @@ describe('score-compiler — Golden Scores', () => {
       const mxlBytes = packMxl(xml, 'nested/partitura.musicxml');
 
       const actual = compileMXL(mxlBytes);
-      expect(actual.schema_version).toBe('1.0');
+      expect(['1.0', '1.1']).toContain(actual.schema_version);
       expect(actual.metadata).toEqual(expected.metadata);
       expect(actual.total_beats_rational).toEqual(expected.total_beats_rational);
       expect(actual.total_duration_ms).toBeCloseTo(expected.total_duration_ms, 6);

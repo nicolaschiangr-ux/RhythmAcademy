@@ -7,6 +7,9 @@ import type {
 import {
   ACCENT_MULTIPLIER,
   ARTICULATION_SPECS,
+  DIAGNOSTIC_CONSTANT_BIAS_MS,
+  DIAGNOSTIC_HIGH_SD_MS,
+  DIAGNOSTIC_STABLE_SD_MS,
   DYNAMIC_BASE_TOLERANCE,
   DYNAMIC_JUMP_MARGIN,
   FERMATA_EXPRESSIVE_MAX_GATE,
@@ -17,11 +20,21 @@ import {
   GATE_ARTICULATION_PRIORITY,
   GHOST_NOTE_PENALTY,
   MARCATO_DYNAMIC_MULTIPLIER,
+  OMITTED_FIGURE_MIN_RUN,
+  PITCH_ACCEPTABLE_CENTS_DEFAULT,
+  PITCH_PENALTY,
+  PITCH_PERFECT_CENTS_DEFAULT,
+  PITCH_SEMITONE_YELLOW_MAX_CENTS,
+  PITCH_YELLOW_MAX_CENTS,
   PROFILE_WINDOWS,
   RAMP_MIN_DELTA,
   SFZ_FP_MIN_VELOCITY,
+  STRUCTURAL_COMPRESS_RATIO,
+  STRUCTURAL_MIN_DELTA_MULTIPLIER,
+  STRUCTURAL_STRETCH_RATIO,
   TENDENCY_THRESHOLD_MS,
   TREMOLO_MIN_ATTACKS,
+  VOICE_LABELS,
 } from './constants';
 import type {
   ErrorCategory,
@@ -32,10 +45,16 @@ import type {
   LiveJudgeUpdate,
   MeasureAccuracy,
   PedagogicalReport,
+  PitchSummary,
+  StructuralError,
+  StructuralErrorType,
   TimingRating,
   TimingWindow,
   UserInputEvent,
   VisualFeedbackStatus,
+  VoiceBreakdown,
+  WaitStepOptions,
+  WaitStepResult,
 } from './types';
 
 interface IndexedInput {
@@ -46,6 +65,22 @@ interface IndexedInput {
 interface InternalEvaluation {
   report: PedagogicalReport;
   onsetToEventId: Map<number, string>;
+}
+
+interface PitchEvaluation {
+  pitchPassed: boolean;
+  pitchStatus: VisualFeedbackStatus;
+  actualMidi: number | null;
+  centsOff: number | null;
+  note?: string;
+}
+
+interface VoiceTrackResult {
+  judgments: EventJudgment[];
+  ghostNotes: GhostNoteEvent[];
+  onsetToEventId: Map<number, string>;
+  restEvents: ScoreEvent[];
+  pitchStatusByEventId: Map<string, VisualFeedbackStatus>;
 }
 
 function round2(value: number): number {
@@ -60,6 +95,14 @@ function rationalToFloat(r: Rational): number {
   return r[0] / r[1];
 }
 
+function normalizeVoice(voice: string | undefined): string {
+  return voice && voice.length > 0 ? voice : '1';
+}
+
+function getVoiceLabel(voice: string): string {
+  return VOICE_LABELS[voice] ?? `Voz ${voice}`;
+}
+
 function pushUniqueError(errors: ErrorCategory[], category: ErrorCategory): void {
   if (!errors.includes(category)) {
     errors.push(category);
@@ -68,6 +111,115 @@ function pushUniqueError(errors: ErrorCategory[], category: ErrorCategory): void
 
 function appendNote(existing: string | undefined, message: string): string {
   return existing ? `${existing}; ${message}` : message;
+}
+
+function computeMeanAndStdDev(values: number[]): { mean: number; stdDev: number } {
+  if (values.length === 0) {
+    return { mean: 0, stdDev: 0 };
+  }
+  const mean = round2(values.reduce((acc, v) => acc + v, 0) / values.length);
+  let varianceSum = 0;
+  for (const v of values) {
+    const d = v - mean;
+    varianceSum += d * d;
+  }
+  const stdDev = round2(Math.sqrt(varianceSum / values.length));
+  return { mean, stdDev };
+}
+
+function extractPitchMeasurement(
+  input: UserInputEvent,
+  expectedMidi: number,
+): { actualMidi: number | null; centsOff: number | null } {
+  if (input.pitch_hz !== undefined && Number.isFinite(input.pitch_hz) && input.pitch_hz > 0) {
+    const floatMidi = 69 + 12 * Math.log2(input.pitch_hz / 440);
+    return {
+      actualMidi: Math.round(floatMidi),
+      centsOff: round2((floatMidi - expectedMidi) * 100),
+    };
+  }
+
+  if (input.midi_note !== undefined && Number.isFinite(input.midi_note)) {
+    const actualMidi = Math.round(input.midi_note);
+    const extraCents =
+      input.pitch_cents_off !== undefined && Number.isFinite(input.pitch_cents_off)
+        ? input.pitch_cents_off
+        : 0;
+    return {
+      actualMidi,
+      centsOff: round2((actualMidi - expectedMidi) * 100 + extraCents),
+    };
+  }
+
+  return { actualMidi: null, centsOff: null };
+}
+
+function evaluateEventPitch(
+  expectedMidi: number,
+  input: UserInputEvent,
+  config: JudgeConfig,
+): PitchEvaluation {
+  const perfectCents = config.pitchPerfectCents ?? PITCH_PERFECT_CENTS_DEFAULT;
+  const acceptableCents = config.pitchAcceptableCents ?? PITCH_ACCEPTABLE_CENTS_DEFAULT;
+  const { actualMidi, centsOff } = extractPitchMeasurement(input, expectedMidi);
+
+  if (actualMidi === null || centsOff === null) {
+    return {
+      pitchPassed: false,
+      pitchStatus: 'red',
+      actualMidi: null,
+      centsOff: null,
+      note: `Altura no detectada (esperado MIDI ${expectedMidi})`,
+    };
+  }
+
+  const absCents = Math.abs(centsOff);
+  const absSemitones = Math.abs(actualMidi - expectedMidi);
+
+  if (actualMidi === expectedMidi && absCents <= perfectCents) {
+    return {
+      pitchPassed: true,
+      pitchStatus: 'green',
+      actualMidi,
+      centsOff,
+    };
+  }
+
+  if (absCents <= acceptableCents) {
+    return {
+      pitchPassed: true,
+      pitchStatus: absCents <= perfectCents ? 'green' : 'yellow',
+      actualMidi,
+      centsOff,
+    };
+  }
+
+  // Pitch failed beyond acceptable tolerance
+  const isDiscreteWrongNote =
+    input.pitch_hz === undefined &&
+    input.midi_note !== undefined &&
+    actualMidi !== expectedMidi;
+
+  let pitchStatus: VisualFeedbackStatus;
+  if (isDiscreteWrongNote) {
+    pitchStatus = 'red';
+  } else if (
+    (absSemitones === 0 && absCents <= PITCH_YELLOW_MAX_CENTS) ||
+    (absSemitones <= 1 && absCents <= PITCH_SEMITONE_YELLOW_MAX_CENTS)
+  ) {
+    pitchStatus = 'yellow';
+  } else {
+    pitchStatus = 'red';
+  }
+
+  const sign = centsOff > 0 ? '+' : '';
+  return {
+    pitchPassed: false,
+    pitchStatus,
+    actualMidi,
+    centsOff,
+    note: `Altura incorrecta (esperado MIDI ${expectedMidi}, recibido MIDI ${actualMidi}, ${sign}${centsOff} cents)`,
+  };
 }
 
 function filterScoreEventsByLoop(
@@ -247,9 +399,10 @@ function findMatchingRelease(
   excludeBeforeTs?: number,
 ): IndexedInput | null {
   const onsetMidi = onset.event.midi_note;
-  const minTs = excludeBeforeTs !== undefined
-    ? Math.max(onset.event.timestamp_ms, excludeBeforeTs)
-    : onset.event.timestamp_ms;
+  const minTs =
+    excludeBeforeTs !== undefined
+      ? Math.max(onset.event.timestamp_ms, excludeBeforeTs)
+      : onset.event.timestamp_ms;
 
   // Prefer exact MIDI note match when available (handles polyphonic/overlapping legato).
   if (onsetMidi !== undefined) {
@@ -334,18 +487,26 @@ function computeVisualStatus(
   timingRating: TimingRating,
   articulationPassed: boolean,
   dynamicsPassed: boolean,
+  pitchStatus: VisualFeedbackStatus = 'green',
 ): VisualFeedbackStatus {
-  if (timingRating === 'miss') return 'red';
-  if (timingRating === 'perfect' && articulationPassed && dynamicsPassed) {
+  if (timingRating === 'miss' || pitchStatus === 'red') return 'red';
+  if (
+    timingRating === 'perfect' &&
+    articulationPassed &&
+    dynamicsPassed &&
+    pitchStatus === 'green'
+  ) {
     return 'green';
   }
   return 'yellow';
 }
 
-function computeTotalScore(
+function computeScoreFromJudgments(
   judgments: EventJudgment[],
   ghostCount: number,
   evaluateDynamics: boolean,
+  evaluatePitch: boolean,
+  ratingSelector: (j: EventJudgment) => TimingRating,
 ): number {
   if (judgments.length === 0) {
     return round2(Math.max(0, 100 - ghostCount * GHOST_NOTE_PENALTY));
@@ -353,15 +514,17 @@ function computeTotalScore(
 
   let creditSum = 0;
   for (const j of judgments) {
+    const rating = ratingSelector(j);
     let credit = 0;
-    if (j.timing_rating === 'perfect') credit = 1.0;
-    else if (j.timing_rating === 'good') credit = 0.85;
-    else if (j.timing_rating === 'acceptable') credit = 0.65;
+    if (rating === 'perfect') credit = 1.0;
+    else if (rating === 'good') credit = 0.85;
+    else if (rating === 'acceptable') credit = 0.65;
     else credit = 0;
 
     if (j.timing_rating !== 'miss') {
       if (!j.articulation_passed) credit -= 0.2;
       if (evaluateDynamics && !j.dynamics_passed) credit -= 0.15;
+      if (evaluatePitch && j.pitch_passed === false) credit -= PITCH_PENALTY;
     }
 
     creditSum += Math.max(0, credit);
@@ -371,23 +534,19 @@ function computeTotalScore(
   return round2(Math.max(0, Math.min(100, rawScore)));
 }
 
-function evaluateInternal(
+function evaluateVoiceTrack(
   score: ScoreIR,
-  inputs: UserInputEvent[],
+  gradableEvents: ScoreEvent[],
+  restEvents: ScoreEvent[],
+  indexedInputs: IndexedInput[],
   config: JudgeConfig,
   liveCutoffMs?: number,
-): InternalEvaluation {
+): VoiceTrackResult {
   const window = PROFILE_WINDOWS[config.profile];
-  const filteredEvents = filterScoreEventsByLoop(score.events, config);
-  const { gradableEvents, restEvents } = separateEvents(filteredEvents);
+  const evaluatePitch = Boolean(config.evaluatePitch);
 
-  // Deterministic sort by timestamp_ms, preserving original order on ties.
-  const indexed: IndexedInput[] = inputs
-    .map((event, index) => ({ index, event }))
-    .sort((a, b) => a.event.timestamp_ms - b.event.timestamp_ms || a.index - b.index);
-
-  const onsets = indexed.filter((item) => item.event.type === 'onset');
-  const releases = indexed.filter((item) => item.event.type === 'release');
+  const onsets = indexedInputs.filter((item) => item.event.type === 'onset');
+  const releases = indexedInputs.filter((item) => item.event.type === 'release');
 
   // Step 1: Match onsets to gradable events by smallest absolute timing offset.
   // Closest-offset matching prevents a flam grace pre-hit (15..85 ms early) from
@@ -590,13 +749,15 @@ function evaluateInternal(
     }
   }
 
-  // Step 4: Build per-event judgments (timing, articulation/gate, individual dynamics).
+  // Step 4: Build per-event judgments (timing, articulation/gate, dynamics, pitch).
   const judgments: EventJudgment[] = [];
   const judgmentIndexByEventIdx = new Map<number, number>();
+  const pitchStatusByEventId = new Map<string, VisualFeedbackStatus>();
 
   for (let eventIdx = 0; eventIdx < gradableEvents.length; eventIdx++) {
     const ev = gradableEvents[eventIdx];
     const matchedOnset = matchedOnsetByEvent.get(eventIdx) ?? null;
+    const voice = normalizeVoice(ev.voice);
 
     // In live mode, skip events that are neither matched nor past their acceptable window.
     if (
@@ -612,8 +773,10 @@ function evaluateInternal(
     const tiedXmlIds =
       ev.tied_xml_ids && ev.tied_xml_ids.length > 0 ? [...ev.tied_xml_ids] : [ev.xml_id];
     const articulations: ArticulationType[] = [...ev.articulations];
+    const expectedMidi = ev.pitch ? ev.pitch.midi : null;
 
     if (!matchedOnset) {
+      const missedPitchPassed = evaluatePitch ? ev.pitch === null : true;
       const judgment: EventJudgment = {
         event_id: ev.id,
         xml_id: ev.xml_id,
@@ -627,6 +790,7 @@ function evaluateInternal(
         actual_release_ms: null,
         actual_duration_ms: null,
         timing_offset_ms: null,
+        centered_offset_ms: null,
         timing_rating: 'miss',
         gate_ratio: null,
         expected_gate_range: expectedGateRange,
@@ -640,7 +804,13 @@ function evaluateInternal(
         visual_status: 'red',
         errors: ['timing'],
         note: 'Nota omitida',
+        voice,
+        pitch_passed: missedPitchPassed,
+        expected_midi: expectedMidi,
+        actual_midi: null,
+        pitch_offset_cents: null,
       };
+      pitchStatusByEventId.set(ev.id, 'red');
       judgmentIndexByEventIdx.set(eventIdx, judgments.length);
       judgments.push(judgment);
       continue;
@@ -774,6 +944,28 @@ function evaluateInternal(
       // Contiguous cresc/dim ramp segments are validated in Step 5 below.
     }
 
+    // Melodic pitch evaluation
+    let pitchPassed = true;
+    let pitchStatus: VisualFeedbackStatus = 'green';
+    let actualMidi: number | null = null;
+    let pitchOffsetCents: number | null = null;
+
+    if (evaluatePitch && expectedMidi !== null) {
+      const pitchEval = evaluateEventPitch(expectedMidi, matchedOnset.event, config);
+      pitchPassed = pitchEval.pitchPassed;
+      pitchStatus = pitchEval.pitchStatus;
+      actualMidi = pitchEval.actualMidi;
+      pitchOffsetCents = pitchEval.centsOff;
+      if (!pitchPassed) {
+        pushUniqueError(errors, 'pitch');
+        if (pitchEval.note) {
+          note = appendNote(note, pitchEval.note);
+        }
+      }
+    }
+
+    pitchStatusByEventId.set(ev.id, pitchStatus);
+
     const judgment: EventJudgment = {
       event_id: ev.id,
       xml_id: ev.xml_id,
@@ -787,6 +979,7 @@ function evaluateInternal(
       actual_release_ms: actualReleaseMs,
       actual_duration_ms: actualDurationMs,
       timing_offset_ms: timingOffsetMs,
+      centered_offset_ms: null,
       timing_rating: timingRating,
       gate_ratio: gateRatio,
       expected_gate_range: expectedGateRange,
@@ -797,9 +990,19 @@ function evaluateInternal(
       expected_ramp: ev.expected_dynamic.ramp,
       actual_velocity_norm: actualVelocityNorm,
       dynamics_passed: dynamicsPassed,
-      visual_status: computeVisualStatus(timingRating, articulationPassed, dynamicsPassed),
+      visual_status: computeVisualStatus(
+        timingRating,
+        articulationPassed,
+        dynamicsPassed,
+        pitchStatus,
+      ),
       errors,
       ...(note ? { note } : {}),
+      voice,
+      pitch_passed: pitchPassed,
+      expected_midi: expectedMidi,
+      actual_midi: actualMidi,
+      pitch_offset_cents: pitchOffsetCents,
     };
 
     judgmentIndexByEventIdx.set(eventIdx, judgments.length);
@@ -854,6 +1057,7 @@ function evaluateInternal(
               j.timing_rating,
               j.articulation_passed,
               j.dynamics_passed,
+              pitchStatusByEventId.get(j.event_id) ?? 'green',
             );
           }
         }
@@ -877,12 +1081,414 @@ function evaluateInternal(
             j.timing_rating,
             j.articulation_passed,
             j.dynamics_passed,
+            pitchStatusByEventId.get(j.event_id) ?? 'green',
           );
         }
       }
 
       segStart = segEnd;
     }
+  }
+
+  return { judgments, ghostNotes, onsetToEventId, restEvents, pitchStatusByEventId };
+}
+
+function hasRestBetween(
+  prev: EventJudgment,
+  curr: EventJudgment,
+  rests: ScoreEvent[],
+): boolean {
+  for (const rest of rests) {
+    if (rest.onset_ms >= prev.expected_release_ms - 1 && rest.release_ms <= curr.expected_onset_ms + 1) {
+      return true;
+    }
+    if (rest.onset_ms < curr.expected_onset_ms - 1 && rest.release_ms > prev.expected_release_ms + 1) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function detectStructuralErrors(
+  judgments: EventJudgment[],
+  restEvents: ScoreEvent[],
+  window: TimingWindow,
+  twoHandMode: boolean,
+): StructuralError[] {
+  const errors: StructuralError[] = [];
+  const minDeltaMs = window.good_ms * STRUCTURAL_MIN_DELTA_MULTIPLIER;
+
+  // Group judgments and rests by voice when in two-hand mode (or all together in '1').
+  const byVoice = new Map<string, EventJudgment[]>();
+  const restsByVoice = new Map<string, ScoreEvent[]>();
+
+  for (const j of judgments) {
+    const v = twoHandMode ? normalizeVoice(j.voice) : '1';
+    const list = byVoice.get(v);
+    if (list) list.push(j);
+    else byVoice.set(v, [j]);
+  }
+
+  for (const r of restEvents) {
+    const v = twoHandMode ? normalizeVoice(r.voice) : '1';
+    const list = restsByVoice.get(v);
+    if (list) list.push(r);
+    else restsByVoice.set(v, [r]);
+  }
+
+  for (const [voice, voiceJudgments] of byVoice.entries()) {
+    const sorted = [...voiceJudgments].sort(
+      (a, b) => a.expected_onset_ms - b.expected_onset_ms,
+    );
+    const voiceRests = restsByVoice.get(voice) ?? [];
+
+    // 1. Consecutive matched IOI ratios (stretch / compression / rushed rest)
+    for (let i = 1; i < sorted.length; i++) {
+      const prev = sorted[i - 1];
+      const curr = sorted[i];
+      if (prev.timing_rating === 'miss' || curr.timing_rating === 'miss') continue;
+      if (prev.actual_onset_ms === null || curr.actual_onset_ms === null) continue;
+
+      const expectedIoi = curr.expected_onset_ms - prev.expected_onset_ms;
+      if (expectedIoi <= 0) continue;
+
+      const actualIoi = curr.actual_onset_ms - prev.actual_onset_ms;
+      const ratio = actualIoi / expectedIoi;
+      const deltaMs = Math.abs(actualIoi - expectedIoi);
+
+      if (deltaMs <= minDeltaMs) continue;
+
+      if (ratio >= STRUCTURAL_STRETCH_RATIO) {
+        errors.push({
+          type: 'subdivision_stretched',
+          measure: curr.measure,
+          unrolled_measure: curr.unrolled_measure,
+          event_id: curr.event_id,
+          expected_ioi_ms: round2(expectedIoi),
+          actual_ioi_ms: round2(actualIoi),
+          ratio: round2(ratio),
+          description: `Subdivisión alargada en compás ${curr.measure} (esperado ${round2(expectedIoi)} ms, tocado ${round2(actualIoi)} ms, razón ${round2(ratio)}x).`,
+        });
+      } else if (ratio <= STRUCTURAL_COMPRESS_RATIO) {
+        const rushedRest = hasRestBetween(prev, curr, voiceRests);
+        const type: StructuralErrorType = rushedRest ? 'rushed_rest' : 'subdivision_compressed';
+        errors.push({
+          type,
+          measure: curr.measure,
+          unrolled_measure: curr.unrolled_measure,
+          event_id: curr.event_id,
+          expected_ioi_ms: round2(expectedIoi),
+          actual_ioi_ms: round2(actualIoi),
+          ratio: round2(ratio),
+          description: rushedRest
+            ? `Silencio precipitado antes del compás ${curr.measure} (esperado ${round2(expectedIoi)} ms, tocado ${round2(actualIoi)} ms, razón ${round2(ratio)}x).`
+            : `Subdivisión comprimida en compás ${curr.measure} (esperado ${round2(expectedIoi)} ms, tocado ${round2(actualIoi)} ms, razón ${round2(ratio)}x).`,
+        });
+      }
+    }
+
+    // 2. Consecutive omitted figures (>= 2 consecutive missed notes)
+    let runStart = 0;
+    while (runStart < sorted.length) {
+      if (sorted[runStart].timing_rating !== 'miss') {
+        runStart++;
+        continue;
+      }
+
+      let runEnd = runStart + 1;
+      while (runEnd < sorted.length && sorted[runEnd].timing_rating === 'miss') {
+        runEnd++;
+      }
+
+      const runLen = runEnd - runStart;
+      if (runLen >= OMITTED_FIGURE_MIN_RUN) {
+        const first = sorted[runStart];
+        const last = sorted[runEnd - 1];
+        const expectedSpan = round2(Math.max(0, last.expected_release_ms - first.expected_onset_ms));
+        errors.push({
+          type: 'omitted_figure',
+          measure: first.measure,
+          unrolled_measure: first.unrolled_measure,
+          event_id: first.event_id,
+          expected_ioi_ms: expectedSpan,
+          actual_ioi_ms: 0,
+          ratio: 0,
+          description: `Figura omitida: ${runLen} notas consecutivas sin ejecutar desde el compás ${first.measure}.`,
+        });
+      }
+
+      runStart = runEnd;
+    }
+  }
+
+  errors.sort((a, b) => a.unrolled_measure - b.unrolled_measure || a.measure - b.measure);
+  return errors;
+}
+
+const STRUCTURAL_TYPE_LABELS: Record<StructuralErrorType, string> = {
+  subdivision_stretched: 'subdivisión alargada',
+  subdivision_compressed: 'subdivisión comprimida',
+  rushed_rest: 'silencio precipitado',
+  omitted_figure: 'figura omitida',
+};
+
+function buildDiagnosticSummary(
+  totalEvents: number,
+  hitEvents: number,
+  meanOffsetMs: number,
+  stdDevMs: number,
+  structuralErrors: StructuralError[],
+  pitchSummary: PitchSummary | null,
+): string {
+  if (totalEvents === 0) {
+    return 'No hay eventos evaluables en el fragmento seleccionado.';
+  }
+
+  if (hitEvents === 0) {
+    return 'No se registraron ataques coincidentes. Revisa la conexión de entrada, la calibración o reduce el tempo antes de reintentar.';
+  }
+
+  const parts: string[] = [];
+
+  if (structuralErrors.length > 0) {
+    const details = Array.from(
+      new Set(
+        structuralErrors.map(
+          (e) => `${STRUCTURAL_TYPE_LABELS[e.type]} en compás ${e.measure}`,
+        ),
+      ),
+    );
+    parts.push(
+      `Se detectaron errores estructurales de lectura: ${details.join(', ')}. Practica esas figuras contando la subdivisión lentamente con metrónomo.`,
+    );
+    if (stdDevMs > DIAGNOSTIC_HIGH_SD_MS) {
+      parts.push(
+        `Además, la dispersión es alta (DE ${stdDevMs.toFixed(1)} ms); activa la subdivisión audible y baja la velocidad.`,
+      );
+    }
+  } else if (
+    stdDevMs <= DIAGNOSTIC_STABLE_SD_MS &&
+    Math.abs(meanOffsetMs) >= DIAGNOSTIC_CONSTANT_BIAS_MS
+  ) {
+    const sign = meanOffsetMs > 0 ? '+' : '';
+    const biasDesc = meanOffsetMs < 0 ? 'anticipación' : 'retraso';
+    const advice =
+      meanOffsetMs < 0
+        ? 'retrasar ligeramente la lectura'
+        : 'anticipar ligeramente la lectura';
+    parts.push(
+      `Pulso interno estable (DE ${stdDevMs.toFixed(1)} ms) con sesgo constante de ${biasDesc} (${sign}${meanOffsetMs.toFixed(1)} ms) y sin errores estructurales. Revisa la calibración de latencia o intenta ${advice}.`,
+    );
+  } else if (stdDevMs > DIAGNOSTIC_HIGH_SD_MS) {
+    parts.push(
+      `Dispersión alta en el pulso (DE ${stdDevMs.toFixed(1)} ms). Sugerimos activar la subdivisión audible y bajar la velocidad para afianzar el tempo interno.`,
+    );
+  } else {
+    const sign = meanOffsetMs > 0 ? '+' : '';
+    parts.push(
+      `Ejecución equilibrada y sólida (media ${sign}${meanOffsetMs.toFixed(1)} ms, DE ${stdDevMs.toFixed(1)} ms).`,
+    );
+  }
+
+  if (
+    pitchSummary !== null &&
+    pitchSummary.evaluated_events > 0 &&
+    pitchSummary.pitch_accuracy_pct < 100
+  ) {
+    parts.push(
+      `Precisión melódica: ${pitchSummary.pitch_accuracy_pct.toFixed(1)}% (error absoluto medio ${pitchSummary.abs_cents_error.toFixed(0)} cents).`,
+    );
+  }
+
+  return parts.join(' ');
+}
+
+function buildPitchSummary(
+  judgments: EventJudgment[],
+  evaluatePitch: boolean,
+): PitchSummary | null {
+  if (!evaluatePitch) {
+    return null;
+  }
+
+  const evaluated = judgments.filter(
+    (j) => j.timing_rating !== 'miss' && j.expected_midi !== null && j.expected_midi !== undefined,
+  );
+  const evaluatedCount = evaluated.length;
+  const hitCount = evaluated.filter((j) => j.pitch_passed === true).length;
+  const centsValues = evaluated
+    .map((j) => j.pitch_offset_cents)
+    .filter((c): c is number => c !== null && c !== undefined);
+
+  const meanCentsError =
+    centsValues.length > 0
+      ? round2(centsValues.reduce((acc, v) => acc + v, 0) / centsValues.length)
+      : 0;
+  const absCentsError =
+    centsValues.length > 0
+      ? round2(centsValues.reduce((acc, v) => acc + Math.abs(v), 0) / centsValues.length)
+      : 0;
+
+  return {
+    evaluated_events: evaluatedCount,
+    pitch_hit_events: hitCount,
+    pitch_accuracy_pct:
+      evaluatedCount > 0 ? round2((hitCount / evaluatedCount) * 100) : 0,
+    mean_cents_error: meanCentsError,
+    abs_cents_error: absCentsError,
+  };
+}
+
+function buildVoiceBreakdown(
+  voiceKeys: string[],
+  judgmentsByVoice: Map<string, EventJudgment[]>,
+  ghostCountByVoice: Map<string, number>,
+  evaluateDynamics: boolean,
+  evaluatePitch: boolean,
+): Record<string, VoiceBreakdown> {
+  const breakdown: Record<string, VoiceBreakdown> = {};
+
+  for (const voice of voiceKeys) {
+    const voiceJudgments = judgmentsByVoice.get(voice) ?? [];
+    const voiceGhosts = ghostCountByVoice.get(voice) ?? 0;
+    const hitEvents = voiceJudgments.filter((j) => j.timing_rating !== 'miss').length;
+    const perfectEvents = voiceJudgments.filter((j) => j.timing_rating === 'perfect').length;
+    const offsets = voiceJudgments
+      .filter((j) => j.timing_rating !== 'miss' && j.timing_offset_ms !== null)
+      .map((j) => j.timing_offset_ms as number);
+    const { mean, stdDev } = computeMeanAndStdDev(offsets);
+
+    breakdown[voice] = {
+      voice,
+      label: getVoiceLabel(voice),
+      total_events: voiceJudgments.length,
+      hit_events: hitEvents,
+      perfect_events: perfectEvents,
+      accuracy_pct:
+        voiceJudgments.length > 0
+          ? round2((perfectEvents / voiceJudgments.length) * 100)
+          : 0,
+      mean_offset_ms: mean,
+      std_dev_ms: stdDev,
+      score: computeScoreFromJudgments(
+        voiceJudgments,
+        voiceGhosts,
+        evaluateDynamics,
+        evaluatePitch,
+        (j) => j.timing_rating,
+      ),
+    };
+  }
+
+  return breakdown;
+}
+
+function evaluateInternal(
+  score: ScoreIR,
+  inputs: UserInputEvent[],
+  config: JudgeConfig,
+  liveCutoffMs?: number,
+): InternalEvaluation {
+  const window = PROFILE_WINDOWS[config.profile];
+  const evaluatePitch = Boolean(config.evaluatePitch);
+  const twoHandMode = Boolean(config.twoHandMode);
+  const filteredEvents = filterScoreEventsByLoop(score.events, config);
+
+  // Deterministic sort by timestamp_ms, preserving original order on ties.
+  const indexed: IndexedInput[] = inputs
+    .map((event, index) => ({ index, event }))
+    .sort((a, b) => a.event.timestamp_ms - b.event.timestamp_ms || a.index - b.index);
+
+  let judgments: EventJudgment[] = [];
+  let ghostNotes: GhostNoteEvent[] = [];
+  let restEvents: ScoreEvent[] = [];
+  const onsetToEventId = new Map<number, string>();
+  const judgmentsByVoice = new Map<string, EventJudgment[]>();
+  const ghostCountByVoice = new Map<string, number>();
+  let voiceKeys: string[];
+
+  if (twoHandMode) {
+    const voiceSet = new Set<string>();
+    for (const ev of filteredEvents) {
+      if (!ev.is_rest) {
+        voiceSet.add(normalizeVoice(ev.voice));
+      }
+    }
+    if (voiceSet.size === 0) {
+      voiceSet.add('1');
+    }
+    voiceKeys = Array.from(voiceSet).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+    // Also evaluate ghost notes belonging to voices not present in filteredEvents.
+    const extraInputVoices = new Set<string>();
+    for (const item of indexed) {
+      const v = normalizeVoice(item.event.voice);
+      if (!voiceSet.has(v)) {
+        extraInputVoices.add(v);
+      }
+    }
+
+    const allRestEvents = filteredEvents.filter((ev) => ev.is_rest);
+    restEvents = allRestEvents;
+
+    for (const voice of voiceKeys) {
+      const voiceScoreEvents = filteredEvents.filter((ev) => normalizeVoice(ev.voice) === voice);
+      const separated = separateEvents(voiceScoreEvents);
+      const voiceInputs = indexed.filter((item) => normalizeVoice(item.event.voice) === voice);
+      const result = evaluateVoiceTrack(
+        score,
+        separated.gradableEvents,
+        separated.restEvents,
+        voiceInputs,
+        config,
+        liveCutoffMs,
+      );
+
+      judgments.push(...result.judgments);
+      ghostNotes.push(...result.ghostNotes);
+      judgmentsByVoice.set(voice, result.judgments);
+      ghostCountByVoice.set(voice, result.ghostNotes.length);
+      for (const [k, v] of result.onsetToEventId.entries()) {
+        onsetToEventId.set(k, v);
+      }
+    }
+
+    for (const voice of extraInputVoices) {
+      const voiceInputs = indexed.filter((item) => normalizeVoice(item.event.voice) === voice);
+      const result = evaluateVoiceTrack(score, [], allRestEvents, voiceInputs, config, liveCutoffMs);
+      ghostNotes.push(...result.ghostNotes);
+      ghostCountByVoice.set(voice, result.ghostNotes.length);
+    }
+
+    // Merge judgments in chronological order across voices.
+    judgments.sort(
+      (a, b) =>
+        a.expected_onset_ms - b.expected_onset_ms ||
+        normalizeVoice(a.voice).localeCompare(normalizeVoice(b.voice), undefined, {
+          numeric: true,
+        }) ||
+        a.event_id.localeCompare(b.event_id),
+    );
+    ghostNotes.sort((a, b) => a.timestamp_ms - b.timestamp_ms);
+  } else {
+    const separated = separateEvents(filteredEvents);
+    restEvents = separated.restEvents;
+    const result = evaluateVoiceTrack(
+      score,
+      separated.gradableEvents,
+      separated.restEvents,
+      indexed,
+      config,
+      liveCutoffMs,
+    );
+    judgments = result.judgments;
+    ghostNotes = result.ghostNotes;
+    for (const [k, v] of result.onsetToEventId.entries()) {
+      onsetToEventId.set(k, v);
+    }
+    voiceKeys = ['1'];
+    judgmentsByVoice.set('1', judgments);
+    ghostCountByVoice.set('1', ghostNotes.length);
   }
 
   // Step 6: Aggregate pedagogical statistics and per-measure breakdown.
@@ -898,6 +1504,7 @@ function evaluateInternal(
     articulation_duration: 0,
     dynamics: 0,
     ghost_note: ghostNotes.length,
+    pitch: 0,
   };
 
   for (const j of judgments) {
@@ -918,17 +1525,37 @@ function evaluateInternal(
     }
   }
 
-  const meanOffsetMs =
-    offsets.length > 0
-      ? round2(offsets.reduce((acc, v) => acc + v, 0) / offsets.length)
-      : 0;
+  const { mean: meanOffsetMs, stdDev: stdDevMs } = computeMeanAndStdDev(offsets);
 
-  let varianceSum = 0;
-  for (const offset of offsets) {
-    const d = offset - meanOffsetMs;
-    varianceSum += d * d;
+  // Populate centered_offset_ms on every matched judgment
+  for (const j of judgments) {
+    if (j.timing_rating !== 'miss' && j.timing_offset_ms !== null) {
+      j.centered_offset_ms = round2(j.timing_offset_ms - meanOffsetMs);
+    } else {
+      j.centered_offset_ms = null;
+    }
   }
-  const stdDevMs = offsets.length > 0 ? round2(Math.sqrt(varianceSum / offsets.length)) : 0;
+
+  const totalScore = computeScoreFromJudgments(
+    judgments,
+    ghostNotes.length,
+    config.evaluateDynamics,
+    evaluatePitch,
+    (j) => j.timing_rating,
+  );
+
+  const centeredScore = computeScoreFromJudgments(
+    judgments,
+    ghostNotes.length,
+    config.evaluateDynamics,
+    evaluatePitch,
+    (j) => {
+      if (j.timing_rating === 'miss' || j.centered_offset_ms == null) {
+        return 'miss';
+      }
+      return rateTiming(Math.abs(j.centered_offset_ms), window);
+    },
+  );
 
   const tendency: PedagogicalReport['tendency'] =
     meanOffsetMs < -TENDENCY_THRESHOLD_MS
@@ -1009,6 +1636,29 @@ function evaluateInternal(
       ghost_notes: m.ghost_notes,
     }));
 
+  const structuralErrors = detectStructuralErrors(
+    judgments,
+    restEvents,
+    window,
+    twoHandMode,
+  );
+  const pitchSummary = buildPitchSummary(judgments, evaluatePitch);
+  const voiceBreakdown = buildVoiceBreakdown(
+    voiceKeys,
+    judgmentsByVoice,
+    ghostCountByVoice,
+    config.evaluateDynamics,
+    evaluatePitch,
+  );
+  const diagnosticSummary = buildDiagnosticSummary(
+    judgments.length,
+    hitEvents,
+    meanOffsetMs,
+    stdDevMs,
+    structuralErrors,
+    pitchSummary,
+  );
+
   const report: PedagogicalReport = {
     profile: config.profile,
     evaluate_dynamics: config.evaluateDynamics,
@@ -1018,7 +1668,7 @@ function evaluateInternal(
     perfect_events: perfectEvents,
     good_events: goodEvents,
     acceptable_events: acceptableEvents,
-    total_score: computeTotalScore(judgments, ghostNotes.length, config.evaluateDynamics),
+    total_score: totalScore,
     mean_offset_ms: meanOffsetMs,
     std_dev_ms: stdDevMs,
     tendency,
@@ -1026,6 +1676,12 @@ function evaluateInternal(
     error_counts: errorCounts,
     events: judgments,
     ghost_notes: ghostNotes,
+    centered_score: centeredScore,
+    pure_consistency_sd_ms: stdDevMs,
+    diagnostic_summary: diagnosticSummary,
+    structural_errors: structuralErrors,
+    voice_breakdown: voiceBreakdown,
+    pitch_summary: pitchSummary,
   };
 
   return { report, onsetToEventId };
@@ -1037,6 +1693,99 @@ export function evaluatePerformance(
   config: JudgeConfig,
 ): PedagogicalReport {
   return evaluateInternal(score, inputs, config).report;
+}
+
+export function evaluateWaitStep(
+  expectedEvents: ScoreEvent | ScoreEvent[],
+  input: UserInputEvent,
+  options?: WaitStepOptions,
+): WaitStepResult {
+  const events = (Array.isArray(expectedEvents) ? expectedEvents : [expectedEvents]).filter(
+    (ev) => !ev.is_rest,
+  );
+
+  if (events.length === 0) {
+    return {
+      passed: false,
+      matched_event_id: null,
+      reason: 'no_expected_event',
+      pitch_offset_cents: null,
+    };
+  }
+
+  if (input.type !== 'onset') {
+    return {
+      passed: false,
+      matched_event_id: null,
+      reason: 'not_onset',
+      pitch_offset_cents: null,
+    };
+  }
+
+  let candidates = events;
+  if (options?.twoHandMode) {
+    const inputVoice = normalizeVoice(input.voice);
+    candidates = events.filter((ev) => normalizeVoice(ev.voice) === inputVoice);
+    if (candidates.length === 0) {
+      return {
+        passed: false,
+        matched_event_id: null,
+        reason: 'wrong_voice',
+        pitch_offset_cents: null,
+      };
+    }
+  }
+
+  if (options?.evaluatePitch) {
+    const acceptableCents = options.pitchAcceptableCents ?? PITCH_ACCEPTABLE_CENTS_DEFAULT;
+    let closestCents: number | null = null;
+    let bestAbsCents = Number.POSITIVE_INFINITY;
+
+    for (const ev of candidates) {
+      if (ev.pitch === null) {
+        return {
+          passed: true,
+          matched_event_id: ev.id,
+          reason: 'ok',
+          pitch_offset_cents: null,
+        };
+      }
+
+      const { actualMidi, centsOff } = extractPitchMeasurement(input, ev.pitch.midi);
+      if (actualMidi === null || centsOff === null) {
+        continue;
+      }
+
+      const absCents = Math.abs(centsOff);
+      if (absCents < bestAbsCents) {
+        bestAbsCents = absCents;
+        closestCents = centsOff;
+      }
+
+      if (absCents <= acceptableCents) {
+        return {
+          passed: true,
+          matched_event_id: ev.id,
+          reason: 'ok',
+          pitch_offset_cents: centsOff,
+        };
+      }
+    }
+
+    return {
+      passed: false,
+      matched_event_id: null,
+      reason: 'wrong_pitch',
+      pitch_offset_cents: closestCents,
+    };
+  }
+
+  return {
+    passed: true,
+    matched_event_id: candidates[0].id,
+    reason: 'ok',
+    pitch_offset_cents: null,
+  };
 }
 
 export function createLiveJudge(score: ScoreIR, config: JudgeConfig): LiveJudge {

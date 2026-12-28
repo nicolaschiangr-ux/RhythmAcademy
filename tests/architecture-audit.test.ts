@@ -50,6 +50,10 @@ const ALLOWED_TOP_KEYS = new Set([
   'total_duration_ms',
   'total_beats_rational',
   'normalized_musicxml',
+  'rehearsal_marks',
+  'navigation_map',
+  'voices',
+  'has_melodic_pitch',
 ]);
 const ALLOWED_EVENT_KEYS = new Set([
   'id',
@@ -68,6 +72,20 @@ const ALLOWED_EVENT_KEYS = new Set([
   'expected_dynamic',
   'articulations',
   'pitch',
+  'lyrics',
+  'fingering',
+]);
+const VALID_NAV_TYPES = new Set([
+  'segno',
+  'coda',
+  'to_coda',
+  'fine',
+  'dc',
+  'dc_al_fine',
+  'dc_al_coda',
+  'ds',
+  'ds_al_fine',
+  'ds_al_coda',
 ]);
 
 function walkFiles(dir: string): string[] {
@@ -103,7 +121,14 @@ function assertReducedRational(r: Rational, label: string): void {
   expect(gcd(Math.abs(num), den), `${label} reduced (${num}/${den})`).toBe(1);
 }
 
-describe('architecture-audit — RhythmAcademy Rules & Schema v1.0', () => {
+describe('architecture-audit — RhythmAcademy Rules & Schema v1.0/v1.1', () => {
+  it('ensures VerovioRenderer.tsx does NOT contain seenXmlIds (repeat cursor fix)', () => {
+    const rendererPath = resolve(ROOT_DIR, 'src/verovio/VerovioRenderer.tsx');
+    expect(existsSync(rendererPath)).toBe(true);
+    const code = stripComments(readFileSync(rendererPath, 'utf8'));
+    expect(code).not.toContain('seenXmlIds');
+  });
+
   it('forbids setInterval( in packages/, src/, and public/ runtime code', () => {
     const files = [
       ...walkFiles(resolve(ROOT_DIR, 'packages')),
@@ -187,11 +212,39 @@ describe('architecture-audit — RhythmAcademy Rules & Schema v1.0', () => {
       const xml = readFileSync(resolve(FIXTURES_DIR, name), 'utf8');
       const ir: ScoreIR = compileMusicXML(xml);
 
-      expect(ir.schema_version, name).toBe('1.0');
+      expect(['1.0', '1.1'], name).toContain(ir.schema_version);
       for (const key of Object.keys(ir)) {
         expect(ALLOWED_TOP_KEYS.has(key), `${name}: unexpected key ${key}`).toBe(
           true
         );
+      }
+
+      // optional v1.1 top-level fields
+      if (ir.rehearsal_marks !== undefined) {
+        expect(Array.isArray(ir.rehearsal_marks), `${name}.rehearsal_marks`).toBe(true);
+        for (let i = 0; i < ir.rehearsal_marks.length; i++) {
+          const rm = ir.rehearsal_marks[i];
+          expect(rm.measure).toBeGreaterThanOrEqual(0);
+          expect(rm.unrolled_measure).toBeGreaterThanOrEqual(0);
+          assertReducedRational(rm.q_position, `${name}.rehearsal_marks[${i}].q_position`);
+          expect(rm.time_ms).toBeGreaterThanOrEqual(0);
+          expect(rm.label.length).toBeGreaterThan(0);
+        }
+      }
+      if (ir.navigation_map !== undefined) {
+        expect(Array.isArray(ir.navigation_map), `${name}.navigation_map`).toBe(true);
+        for (const nav of ir.navigation_map) {
+          expect(VALID_NAV_TYPES.has(nav.type), `${name}.nav=${nav.type}`).toBe(true);
+          expect(nav.measure).toBeGreaterThanOrEqual(0);
+          expect(typeof nav.label).toBe('string');
+        }
+      }
+      if (ir.voices !== undefined) {
+        expect(Array.isArray(ir.voices), `${name}.voices`).toBe(true);
+        expect(ir.voices.every((v) => typeof v === 'string' && v.length > 0)).toBe(true);
+      }
+      if (ir.has_melodic_pitch !== undefined) {
+        expect(typeof ir.has_melodic_pitch, `${name}.has_melodic_pitch`).toBe('boolean');
       }
 
       // metadata
@@ -311,6 +364,15 @@ describe('architecture-audit — RhythmAcademy Rules & Schema v1.0', () => {
               ev.pitch.midi <= 127,
             label
           ).toBe(true);
+        }
+
+        // optional v1.1 event fields
+        if (ev.lyrics !== undefined) {
+          expect(Array.isArray(ev.lyrics), `${label}.lyrics`).toBe(true);
+          expect(ev.lyrics.every((l) => typeof l === 'string')).toBe(true);
+        }
+        if (ev.fingering !== undefined && ev.fingering !== null) {
+          expect(typeof ev.fingering, `${label}.fingering`).toBe('string');
         }
       }
     }

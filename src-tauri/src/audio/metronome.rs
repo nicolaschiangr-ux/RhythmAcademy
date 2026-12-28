@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 
 /// Musical accent weight for a synthesized metronome pulse.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -61,11 +63,143 @@ impl AccentLevel {
     }
 }
 
+/// Audible subdivision mode for metronome clicks.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum SubdivisionMode {
+    #[default]
+    Off,
+    Eighth,
+    Sixteenth,
+    Triplet,
+}
+
+impl SubdivisionMode {
+    #[inline]
+    pub const fn subdivisions_per_beat(self) -> u8 {
+        match self {
+            SubdivisionMode::Off => 1,
+            SubdivisionMode::Eighth => 2,
+            SubdivisionMode::Triplet => 3,
+            SubdivisionMode::Sixteenth => 4,
+        }
+    }
+}
+
+/// Mute Bars mode to train internal pulse without silencing count-in or measure 1.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum MuteBarsMode {
+    #[default]
+    Off,
+    Periodic,
+    Random,
+}
+
+/// Configuration for Mute Bars.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MuteBarsConfig {
+    #[serde(default)]
+    pub mode: MuteBarsMode,
+    #[serde(default = "default_play_bars")]
+    pub play_bars: u32,
+    #[serde(default = "default_mute_bars")]
+    pub mute_bars: u32,
+    #[serde(default)]
+    pub random_probability: Option<f64>,
+    #[serde(default)]
+    pub seed: Option<u64>,
+}
+
+fn default_play_bars() -> u32 {
+    2
+}
+
+fn default_mute_bars() -> u32 {
+    1
+}
+
+impl Default for MuteBarsConfig {
+    fn default() -> Self {
+        Self {
+            mode: MuteBarsMode::Off,
+            play_bars: 2,
+            mute_bars: 1,
+            random_probability: None,
+            seed: None,
+        }
+    }
+}
+
+/// Determines whether a 0-based measure index should be muted.
+/// Rule: NEVER mute count-in or measure 1 (`measure_index == 0`).
+pub fn is_measure_muted(measure_index: usize, config: Option<&MuteBarsConfig>) -> bool {
+    let Some(cfg) = config else {
+        return false;
+    };
+    if cfg.mode == MuteBarsMode::Off || measure_index == 0 {
+        return false;
+    }
+
+    match cfg.mode {
+        MuteBarsMode::Off => false,
+        MuteBarsMode::Periodic => {
+            let play = cfg.play_bars.max(1) as usize;
+            let mute = cfg.mute_bars as usize;
+            if mute == 0 {
+                false
+            } else {
+                (measure_index % (play + mute)) >= play
+            }
+        }
+        MuteBarsMode::Random => {
+            let prob = cfg.random_probability.unwrap_or(0.35).clamp(0.0, 0.95);
+            // Deterministic hash per (seed, measure_index)
+            let mut x = cfg.seed.unwrap_or(1337).wrapping_add((measure_index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            x ^= x >> 31;
+            let unit = (x as f64) / (u64::MAX as f64);
+            unit < prob
+        }
+    }
+}
+
 /// Explicitly scheduled click event (in unscaled or already-scaled session ms).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ScheduledBeat {
     pub time_ms: f64,
     pub accent: AccentLevel,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub measure_index: Option<u32>,
+}
+
+/// Synthesized reference playback event ("Escuchar ejemplo").
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ReferenceEvent {
+    pub time_ms: f64,
+    pub duration_ms: f64,
+    #[serde(default = "default_voice_one")]
+    pub voice: String,
+    #[serde(default)]
+    pub midi: Option<u8>,
+    #[serde(default = "default_velocity")]
+    pub velocity_norm: f32,
+    #[serde(default)]
+    pub is_melodic: bool,
+    #[serde(default)]
+    pub accent: bool,
+}
+
+fn default_voice_one() -> String {
+    "1".to_string()
+}
+
+fn default_velocity() -> f32 {
+    0.72
 }
 
 /// Configuration used to initialize a `MetronomeEngine` inside the audio thread.
@@ -82,9 +216,17 @@ pub struct MetronomeConfig {
     #[serde(default = "default_subdivisions")]
     pub subdivisions_per_beat: u8,
     #[serde(default)]
+    pub subdivision_mode: SubdivisionMode,
+    #[serde(default)]
+    pub mute_bars: Option<MuteBarsConfig>,
+    #[serde(default)]
     pub count_in_beats: u32,
     #[serde(default)]
     pub beat_schedule: Option<Vec<ScheduledBeat>>,
+    #[serde(default)]
+    pub reference_schedule: Option<Vec<ReferenceEvent>>,
+    #[serde(default)]
+    pub count_in_duration_ms_override: Option<f64>,
 }
 
 fn default_enabled() -> bool {
@@ -120,8 +262,12 @@ impl Default for MetronomeConfig {
             speed_factor: 1.0,
             accent_pattern: default_accent_pattern(),
             subdivisions_per_beat: 1,
+            subdivision_mode: SubdivisionMode::Off,
+            mute_bars: None,
             count_in_beats: 0,
             beat_schedule: None,
+            reference_schedule: None,
+            count_in_duration_ms_override: None,
         }
     }
 }
@@ -218,13 +364,169 @@ impl ClickVoice {
     }
 }
 
-const MAX_VOICES: usize = 4;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RefVoiceKind {
+    Clave,
+    Tom,
+    Melodic,
+}
 
-/// Allocation-free (during callback rendering) synthesized metronome engine.
-///
-/// Supports periodic beats with irregular accent patterns (e.g. `7/8 = 2+2+3`),
-/// optional subdivisions, configurable count-in, and explicit pre-scheduled beat
-/// lists for variable-tempo scores.
+#[derive(Debug, Clone, Copy)]
+struct ReferenceSynthVoice {
+    active: bool,
+    kind: RefVoiceKind,
+    sample_pos: u32,
+    total_samples: u32,
+    attack_samples: u32,
+    hold_samples: u32,
+    release_samples: u32,
+    phase: f32,
+    phase_inc: f32,
+    phase2: f32,
+    phase_inc2: f32,
+    env: f32,
+    decay: f32,
+    gain: f32,
+    sample_rate: f32,
+    noise_seed: u32,
+}
+
+impl ReferenceSynthVoice {
+    const fn inactive() -> Self {
+        Self {
+            active: false,
+            kind: RefVoiceKind::Clave,
+            sample_pos: 0,
+            total_samples: 0,
+            attack_samples: 16,
+            hold_samples: 1000,
+            release_samples: 500,
+            phase: 0.0,
+            phase_inc: 0.0,
+            phase2: 0.0,
+            phase_inc2: 0.0,
+            env: 0.0,
+            decay: 0.999,
+            gain: 0.0,
+            sample_rate: 48_000.0,
+            noise_seed: 0x1234_5678,
+        }
+    }
+
+    fn trigger(&mut self, ev: &ReferenceEvent, sample_rate: u32) {
+        let sr = sample_rate.max(1) as f32;
+        let vel = ev.velocity_norm.clamp(0.08, 1.0);
+        let accent_boost = if ev.accent { 1.18 } else { 1.0 };
+        let dur_sec = (ev.duration_ms as f32 * 0.001).clamp(0.035, 8.0);
+
+        self.active = true;
+        self.sample_pos = 0;
+        self.phase = 0.0;
+        self.phase2 = 0.0;
+        self.sample_rate = sr;
+
+        if ev.is_melodic {
+            if let Some(midi) = ev.midi {
+                let freq = 440.0 * 2.0_f32.powf((midi as f32 - 69.0) / 12.0);
+                let attack_sec = if ev.accent { 0.005 } else { 0.008 };
+                let release_sec = (dur_sec * 0.22).clamp(0.025, 0.12);
+                let hold_sec = (dur_sec - release_sec).max(0.015);
+                self.kind = RefVoiceKind::Melodic;
+                self.phase_inc = TAU * freq / sr;
+                self.phase_inc2 = TAU * (freq * 2.0) / sr;
+                self.attack_samples = (attack_sec * sr).max(8.0) as u32;
+                self.hold_samples = (hold_sec * sr).max(16.0) as u32;
+                self.release_samples = (release_sec * sr).max(32.0) as u32;
+                self.total_samples = self.attack_samples + self.hold_samples + self.release_samples;
+                self.gain = 0.34 * vel * accent_boost;
+                return;
+            }
+        }
+
+        if ev.voice == "2" {
+            // Voice 2: low tom/snare body (230 Hz + short noise burst)
+            let decay_sec = (dur_sec * 0.65).clamp(0.055, 0.22);
+            self.kind = RefVoiceKind::Tom;
+            self.phase_inc = TAU * 230.0 / sr;
+            self.env = 1.0;
+            self.decay = (-1.0 / (decay_sec * sr)).exp();
+            self.total_samples = (decay_sec * 5.0 * sr) as u32;
+            self.gain = 0.46 * vel * accent_boost;
+        } else {
+            // Voice 1: high clave/woodblock (1080 Hz + 2450 Hz)
+            let decay_sec = (dur_sec * 0.45).clamp(0.032, 0.14);
+            self.kind = RefVoiceKind::Clave;
+            self.phase_inc = TAU * 1080.0 / sr;
+            self.phase_inc2 = TAU * 2450.0 / sr;
+            self.env = 1.0;
+            self.decay = (-1.0 / (decay_sec * sr)).exp();
+            self.total_samples = (decay_sec * 5.0 * sr) as u32;
+            self.gain = 0.42 * vel * accent_boost;
+        }
+    }
+
+    #[inline]
+    fn next_sample(&mut self) -> f32 {
+        if !self.active {
+            return 0.0;
+        }
+        if self.sample_pos >= self.total_samples {
+            self.active = false;
+            return 0.0;
+        }
+
+        let out = match self.kind {
+            RefVoiceKind::Clave => {
+                let s = (self.phase.sin() * 0.72 + self.phase2.sin() * 0.28) * self.env * self.gain;
+                self.phase += self.phase_inc;
+                self.phase2 += self.phase_inc2;
+                self.env *= self.decay;
+                s
+            }
+            RefVoiceKind::Tom => {
+                let norm = (self.sample_pos as f32 / (self.total_samples as f32 * 0.4).max(1.0))
+                    .clamp(0.0, 1.0);
+                let freq = 265.0 + (175.0 - 265.0) * norm;
+                self.phase += TAU * freq / self.sample_rate;
+                let noise = if self.sample_pos < (self.sample_rate * 0.014) as u32 {
+                    self.noise_seed = self.noise_seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    (((self.noise_seed as f32) / (u32::MAX as f32)) * 2.0 - 1.0) * 0.22
+                } else {
+                    0.0
+                };
+                let s = (self.phase.sin() * 0.85 + noise) * self.env * self.gain;
+                self.env *= self.decay;
+                s
+            }
+            RefVoiceKind::Melodic => {
+                let pos = self.sample_pos;
+                let amp = if pos < self.attack_samples {
+                    pos as f32 / self.attack_samples.max(1) as f32
+                } else if pos >= self.attack_samples + self.hold_samples {
+                    let rel = pos - (self.attack_samples + self.hold_samples);
+                    (1.0 - rel as f32 / self.release_samples.max(1) as f32).max(0.0)
+                } else {
+                    1.0
+                };
+                let p_norm = (self.phase / TAU).rem_euclid(1.0);
+                let tri = 4.0 * (p_norm - 0.5).abs() - 1.0;
+                let sine = self.phase.sin();
+                let harm = self.phase2.sin() * 0.12;
+                self.phase += self.phase_inc;
+                self.phase2 += self.phase_inc2;
+                (tri * 0.45 + sine * 0.43 + harm) * amp * self.gain
+            }
+        };
+
+        self.sample_pos += 1;
+        out
+    }
+}
+
+const MAX_VOICES: usize = 4;
+const MAX_REF_VOICES: usize = 12;
+
+/// Allocation-free (during callback rendering) synthesized metronome & reference engine.
 pub struct MetronomeEngine {
     sample_rate: u32,
     enabled: bool,
@@ -232,18 +534,26 @@ pub struct MetronomeEngine {
     speed_factor: f64,
     accent_pattern: Vec<AccentLevel>,
     subdivisions_per_beat: u8,
+    mute_bars: Option<MuteBarsConfig>,
     count_in_beats: u32,
+    count_in_duration_ms_override: Option<f64>,
     current_sample: u64,
     subdivision_step_samples: f64,
     next_trigger_sample: f64,
     subdivision_index: u64,
     beat_schedule: Option<Vec<ScheduledBeat>>,
     next_schedule_idx: usize,
+    reference_schedule: Option<Vec<ReferenceEvent>>,
+    next_ref_idx: usize,
     voices: [ClickVoice; MAX_VOICES],
+    ref_voices: [ReferenceSynthVoice; MAX_REF_VOICES],
     next_voice_slot: usize,
+    next_ref_slot: usize,
     total_triggers: u64,
     last_trigger_accent: Option<AccentLevel>,
     last_trigger_sample: Option<u64>,
+    shared_last_click_sample: Option<Arc<AtomicU64>>,
+    shared_wait_paused: Option<Arc<AtomicBool>>,
 }
 
 impl MetronomeEngine {
@@ -252,7 +562,11 @@ impl MetronomeEngine {
         let sr = sample_rate.max(1);
         let bpm = config.bpm.clamp(20.0, 360.0);
         let speed_factor = config.speed_factor.clamp(0.40, 1.20);
-        let subdivisions_per_beat = config.subdivisions_per_beat.clamp(1, 8);
+        let subdivisions_per_beat = if config.subdivision_mode != SubdivisionMode::Off {
+            config.subdivision_mode.subdivisions_per_beat()
+        } else {
+            config.subdivisions_per_beat.clamp(1, 8)
+        };
         let accent_pattern = if config.accent_pattern.is_empty() {
             default_accent_pattern()
         } else {
@@ -272,6 +586,15 @@ impl MetronomeEngine {
             schedule
         });
 
+        let reference_schedule = config.reference_schedule.map(|mut schedule| {
+            schedule.sort_by(|a, b| {
+                a.time_ms
+                    .partial_cmp(&b.time_ms)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            schedule
+        });
+
         Self {
             sample_rate: sr,
             enabled: config.enabled,
@@ -279,19 +602,38 @@ impl MetronomeEngine {
             speed_factor,
             accent_pattern,
             subdivisions_per_beat,
+            mute_bars: config.mute_bars,
             count_in_beats: config.count_in_beats,
+            count_in_duration_ms_override: config.count_in_duration_ms_override,
             current_sample: 0,
             subdivision_step_samples,
             next_trigger_sample: 0.0,
             subdivision_index: 0,
             beat_schedule,
             next_schedule_idx: 0,
+            reference_schedule,
+            next_ref_idx: 0,
             voices: [ClickVoice::inactive(); MAX_VOICES],
+            ref_voices: [ReferenceSynthVoice::inactive(); MAX_REF_VOICES],
             next_voice_slot: 0,
+            next_ref_slot: 0,
             total_triggers: 0,
             last_trigger_accent: None,
             last_trigger_sample: None,
+            shared_last_click_sample: None,
+            shared_wait_paused: None,
         }
+    }
+
+    /// Attaches lock-free atomics for echo gate notification and Wait Mode pausing.
+    pub fn with_shared_controls(
+        mut self,
+        last_click_sample: Arc<AtomicU64>,
+        wait_paused: Arc<AtomicBool>,
+    ) -> Self {
+        self.shared_last_click_sample = Some(last_click_sample);
+        self.shared_wait_paused = Some(wait_paused);
+        self
     }
 
     /// Returns the total count of triggered click events (for telemetry/tests).
@@ -316,7 +658,18 @@ impl MetronomeEngine {
 
     /// Returns total configured count-in duration in milliseconds.
     pub fn count_in_duration_ms(&self) -> f64 {
+        if let Some(ms) = self.count_in_duration_ms_override {
+            return ms.max(0.0);
+        }
         (self.count_in_beats as f64) * 60_000.0 / (self.bpm * self.speed_factor)
+    }
+
+    #[inline]
+    fn is_wait_paused(&self) -> bool {
+        self.shared_wait_paused
+            .as_ref()
+            .map(|flag| flag.load(Ordering::Acquire))
+            .unwrap_or(false)
     }
 
     #[inline]
@@ -327,10 +680,46 @@ impl MetronomeEngine {
         self.total_triggers += 1;
         self.last_trigger_accent = Some(accent);
         self.last_trigger_sample = Some(self.current_sample);
+        if let Some(ref shared) = self.shared_last_click_sample {
+            shared.store(self.current_sample, Ordering::Release);
+        }
+    }
+
+    #[inline]
+    fn trigger_ref_voice(&mut self, ev: &ReferenceEvent) {
+        let slot = self.next_ref_slot % MAX_REF_VOICES;
+        self.ref_voices[slot].trigger(ev, self.sample_rate);
+        self.next_ref_slot = self.next_ref_slot.wrapping_add(1);
     }
 
     #[inline]
     fn check_triggers(&mut self) {
+        if self.is_wait_paused() {
+            return;
+        }
+
+        let now_ms = (self.current_sample as f64 * 1000.0) / (self.sample_rate as f64);
+        let half_sample_ms = 500.0 / (self.sample_rate as f64);
+
+        // Reference playback events ("Escuchar ejemplo")
+        if let Some(ref ref_sched) = self.reference_schedule {
+            let count_in_ms = self.count_in_duration_ms();
+            let mut to_trigger: Vec<usize> = Vec::new();
+            while self.next_ref_idx < ref_sched.len() {
+                let target_ms = count_in_ms + ref_sched[self.next_ref_idx].time_ms;
+                if now_ms + half_sample_ms >= target_ms {
+                    to_trigger.push(self.next_ref_idx);
+                    self.next_ref_idx += 1;
+                } else {
+                    break;
+                }
+            }
+            for idx in to_trigger {
+                let ev = self.reference_schedule.as_ref().unwrap()[idx].clone();
+                self.trigger_ref_voice(&ev);
+            }
+        }
+
         if !self.enabled {
             return;
         }
@@ -359,13 +748,17 @@ impl MetronomeEngine {
             }
 
             let count_in_ms = self.count_in_duration_ms();
-            let now_ms = (self.current_sample as f64 * 1000.0) / (self.sample_rate as f64);
             while self.next_schedule_idx < schedule.len() {
-                let target_ms = count_in_ms + (schedule[self.next_schedule_idx].time_ms / self.speed_factor);
-                if now_ms + (500.0 / self.sample_rate as f64) >= target_ms {
-                    let accent = schedule[self.next_schedule_idx].accent;
+                let ev = &schedule[self.next_schedule_idx];
+                let target_ms = count_in_ms + (ev.time_ms / self.speed_factor);
+                if now_ms + half_sample_ms >= target_ms {
+                    let accent = ev.accent;
+                    let m_idx = ev.measure_index.map(|m| m.saturating_sub(1) as usize).unwrap_or(0);
+                    let muted = ev.muted || is_measure_muted(m_idx, self.mute_bars.as_ref());
                     self.next_schedule_idx += 1;
-                    self.trigger_voice(accent);
+                    if !muted {
+                        self.trigger_voice(accent);
+                    }
                 } else {
                     break;
                 }
@@ -378,16 +771,21 @@ impl MetronomeEngine {
             let sub = self.subdivisions_per_beat as u64;
             let sub_pos = self.subdivision_index % sub;
             let beat_idx = (self.subdivision_index / sub) as usize;
+            let in_count_in = self.count_in_beats > 0 && beat_idx < (self.count_in_beats as usize);
+            let pattern_len = self.accent_pattern.len().max(1);
+            let pattern_beat = beat_idx.saturating_sub(self.count_in_beats as usize);
+            let measure_idx = pattern_beat / pattern_len;
+            let muted = !in_count_in && is_measure_muted(measure_idx, self.mute_bars.as_ref());
+
             let accent = if sub_pos == 0 {
-                if self.count_in_beats > 0 && beat_idx < (self.count_in_beats as usize) {
+                if in_count_in {
                     if beat_idx == 0 {
                         AccentLevel::Strong
                     } else {
                         AccentLevel::Weak
                     }
                 } else {
-                    let pattern_beat = beat_idx.saturating_sub(self.count_in_beats as usize);
-                    self.accent_pattern[pattern_beat % self.accent_pattern.len()]
+                    self.accent_pattern[pattern_beat % pattern_len]
                 }
             } else {
                 AccentLevel::Subdivision
@@ -395,11 +793,13 @@ impl MetronomeEngine {
 
             self.subdivision_index += 1;
             self.next_trigger_sample += self.subdivision_step_samples;
-            self.trigger_voice(accent);
+            if !muted {
+                self.trigger_voice(accent);
+            }
         }
     }
 
-    /// Renders a single mono sample and advances the internal sample counter by 1.
+    /// Renders a single mono sample and advances the internal sample counter by 1 (unless Wait Mode paused).
     #[inline]
     pub fn render_sample(&mut self) -> f32 {
         self.check_triggers();
@@ -407,7 +807,12 @@ impl MetronomeEngine {
         for voice in &mut self.voices {
             sum += voice.next_sample();
         }
-        self.current_sample += 1;
+        for ref_voice in &mut self.ref_voices {
+            sum += ref_voice.next_sample();
+        }
+        if !self.is_wait_paused() {
+            self.current_sample += 1;
+        }
         sum.clamp(-1.0, 1.0)
     }
 
@@ -456,16 +861,14 @@ mod tests {
         let sr = 48_000;
         let config = MetronomeConfig {
             enabled: true,
-            bpm: 120.0, // 0.5 s = 24_000 samples per beat
+            bpm: 120.0,
             speed_factor: 1.0,
             accent_pattern: accent_pattern_from_grouping(&[2, 2, 3]),
-            subdivisions_per_beat: 2, // 12_000 samples per subdivision
-            count_in_beats: 0,
-            beat_schedule: None,
+            subdivisions_per_beat: 2,
+            ..Default::default()
         };
         let mut engine = MetronomeEngine::new(sr, config);
 
-        // First sample triggers Strong downbeat with audible signal.
         let mut saw_nonzero = false;
         for _ in 0..100 {
             if engine.render_sample().abs() > 0.05 {
@@ -476,21 +879,18 @@ mod tests {
         assert_eq!(engine.last_trigger_accent(), Some(AccentLevel::Strong));
         assert_eq!(engine.total_triggers(), 1);
 
-        // Advance past first subdivision (12_000 total samples).
         for _ in 100..12_100 {
             engine.render_sample();
         }
         assert_eq!(engine.last_trigger_accent(), Some(AccentLevel::Subdivision));
         assert_eq!(engine.total_triggers(), 2);
 
-        // Advance past second beat (24_000 total samples) -> Weak.
         for _ in 12_100..24_100 {
             engine.render_sample();
         }
         assert_eq!(engine.last_trigger_accent(), Some(AccentLevel::Weak));
         assert_eq!(engine.total_triggers(), 3);
 
-        // Advance past third beat (48_000 total samples) -> Medium (start of 2nd group in 2+2+3).
         for _ in 24_100..48_100 {
             engine.render_sample();
         }
@@ -504,7 +904,7 @@ mod tests {
         let config = MetronomeConfig {
             enabled: true,
             bpm: 120.0,
-            speed_factor: 0.5, // 1000 ms per beat -> count-in of 2 beats = 2000 ms
+            speed_factor: 0.5,
             accent_pattern: vec![AccentLevel::Strong],
             subdivisions_per_beat: 1,
             count_in_beats: 2,
@@ -512,40 +912,65 @@ mod tests {
                 ScheduledBeat {
                     time_ms: 0.0,
                     accent: AccentLevel::Strong,
+                    muted: false,
+                    measure_index: Some(1),
                 },
                 ScheduledBeat {
-                    time_ms: 500.0, // at speed 0.5 -> +1000 ms -> 3000 ms total
+                    time_ms: 500.0,
                     accent: AccentLevel::Medium,
+                    muted: false,
+                    measure_index: Some(1),
                 },
             ]),
+            ..Default::default()
         };
         let mut engine = MetronomeEngine::new(sr, config);
 
-        // t=0: count-in beat 1 (Strong)
         engine.render_sample();
         assert_eq!(engine.total_triggers(), 1);
         assert_eq!(engine.last_trigger_accent(), Some(AccentLevel::Strong));
 
-        // t=1000ms (48_000 samples): count-in beat 2 (Weak)
         for _ in 1..48_100 {
             engine.render_sample();
         }
         assert_eq!(engine.total_triggers(), 2);
         assert_eq!(engine.last_trigger_accent(), Some(AccentLevel::Weak));
 
-        // t=2000ms (96_000 samples): scheduled beat 1 (Strong)
         for _ in 48_100..96_100 {
             engine.render_sample();
         }
         assert_eq!(engine.total_triggers(), 3);
         assert_eq!(engine.last_trigger_accent(), Some(AccentLevel::Strong));
 
-        // t=3000ms (144_000 samples): scheduled beat 2 (Medium)
         for _ in 96_100..144_100 {
             engine.render_sample();
         }
         assert_eq!(engine.total_triggers(), 4);
         assert_eq!(engine.last_trigger_accent(), Some(AccentLevel::Medium));
+    }
+
+    #[test]
+    fn mute_bars_never_mutes_measure_one() {
+        let periodic = MuteBarsConfig {
+            mode: MuteBarsMode::Periodic,
+            play_bars: 2,
+            mute_bars: 1,
+            random_probability: None,
+            seed: None,
+        };
+        assert!(!is_measure_muted(0, Some(&periodic)));
+        assert!(!is_measure_muted(1, Some(&periodic)));
+        assert!(is_measure_muted(2, Some(&periodic)));
+        assert!(!is_measure_muted(3, Some(&periodic)));
+
+        let random = MuteBarsConfig {
+            mode: MuteBarsMode::Random,
+            play_bars: 1,
+            mute_bars: 1,
+            random_probability: Some(0.95),
+            seed: Some(42),
+        };
+        assert!(!is_measure_muted(0, Some(&random)));
     }
 
     #[test]
@@ -560,12 +985,37 @@ mod tests {
                 subdivisions_per_beat: 1,
                 count_in_beats: 0,
                 beat_schedule: None,
+                ..Default::default()
             },
         );
-        // After 60 ms (2880 samples), a Strong click (48 ms duration) must be silent.
         for _ in 0..2_880 {
             engine.render_sample();
         }
         assert_eq!(engine.render_sample(), 0.0);
+    }
+
+    #[test]
+    fn reference_synth_produces_audible_melodic_tone() {
+        let mut engine = MetronomeEngine::new(
+            48_000,
+            MetronomeConfig {
+                enabled: false,
+                reference_schedule: Some(vec![ReferenceEvent {
+                    time_ms: 0.0,
+                    duration_ms: 250.0,
+                    voice: "1".to_string(),
+                    midi: Some(69),
+                    velocity_norm: 0.85,
+                    is_melodic: true,
+                    accent: true,
+                }]),
+                ..Default::default()
+            },
+        );
+        let mut peak = 0.0f32;
+        for _ in 0..2_400 {
+            peak = peak.max(engine.render_sample().abs());
+        }
+        assert!(peak > 0.1, "expected audible melodic tone, peak={peak}");
     }
 }
