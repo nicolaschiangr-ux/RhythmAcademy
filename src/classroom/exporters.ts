@@ -3,6 +3,10 @@ import {
   type PedagogicalReport,
 } from '@rhythm-academy/judge-core';
 import type { StudentSubmissionJSON } from '../contracts/v2Types';
+import type {
+  SubmissionReceipt,
+  SubmissionRecord,
+} from '../contracts/classroomTypes';
 
 export interface ReportExportMeta {
   scoreTitle: string;
@@ -445,4 +449,243 @@ export function printEditorialReport(
   popup.focus();
   popup.print();
   return true;
+}
+
+function formatEmailStatusLabel(status: SubmissionReceipt['email_status']): string {
+  switch (status) {
+    case 'sent':
+      return 'Correo verificador enviado';
+    case 'failed':
+      return 'No se pudo enviar el correo';
+    case 'skipped':
+    default:
+      return 'Correo omitido (modo local / sin cuota)';
+  }
+}
+
+/**
+ * Generates a standalone printable editorial certification receipt HTML document.
+ */
+export function buildCertificationReceiptHTML(receipt: SubmissionReceipt): string {
+  const serverDate = new Date(receipt.server_timestamp_iso);
+  const serverDateLabel = Number.isNaN(serverDate.getTime())
+    ? receipt.server_timestamp_iso
+    : serverDate.toLocaleString('es-CL');
+  const emailLabel = formatEmailStatusLabel(receipt.email_status);
+  const emailColor =
+    receipt.email_status === 'sent'
+      ? '#15803D'
+      : receipt.email_status === 'failed'
+        ? '#B91C1C'
+        : '#B45309';
+  const weakRows = (receipt.weakest_measures ?? [])
+    .map(
+      (m) =>
+        `<tr><td>C. ${m.unrolled_measure}</td><td>${m.hit_events}/${m.total_events}</td><td>${m.accuracy_pct.toFixed(0)}%</td><td>${m.mean_offset_ms > 0 ? '+' : ''}${m.mean_offset_ms.toFixed(1)} ms</td></tr>`
+    )
+    .join('');
+  const signaturePreview = receipt.hmac_signature
+    ? `${receipt.hmac_signature.slice(0, 16)}…${receipt.hmac_signature.slice(-16)}`
+    : '—';
+
+  return `<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<title>Comprobante RhythmAcademy — ${escapeHtml(receipt.receipt_code)}</title>
+<style>
+  @page { margin: 16mm; }
+  body { font-family: Georgia, serif; color: #111111; background: #FFFFFF; margin: 0; padding: 24px; line-height: 1.45; }
+  .sans { font-family: Inter, -apple-system, 'Segoe UI', Arial, sans-serif; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #111111; padding-bottom: 12px; margin-bottom: 18px; }
+  .code-box { border: 2px solid #111111; background: #FAFAFA; padding: 14px 16px; border-radius: 4px; margin-bottom: 18px; display: flex; justify-content: space-between; align-items: center; }
+  .code-val { font-size: 24px; font-weight: 700; letter-spacing: 0.08em; }
+  .badge { font-size: 11px; font-weight: 600; padding: 4px 10px; border-radius: 999px; border: 1px solid ${emailColor}; color: ${emailColor}; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 18px; }
+  .kpi { border: 1px solid #E5E5E5; padding: 10px 12px; border-radius: 4px; }
+  .kpi-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: #5C5C5C; }
+  .kpi-val { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .box { border: 1px solid #E5E5E5; padding: 12px 14px; border-radius: 4px; margin-bottom: 14px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
+  th, td { border-bottom: 1px solid #E5E5E5; padding: 6px 8px; text-align: left; }
+  th { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: #5C5C5C; background: #FAFAFA; }
+  .footer { margin-top: 20px; padding-top: 10px; border-top: 1px solid #E5E5E5; font-size: 11px; color: #5C5C5C; }
+  @media print { body { padding: 0; } }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <div class="sans" style="font-size:11px;text-transform:uppercase;letter-spacing:0.08em;color:#5C5C5C;">RhythmAcademy · Comprobante Certificado</div>
+      <h1 style="margin:4px 0 4px;">${escapeHtml(receipt.assignment_title)}</h1>
+      <div class="sans" style="font-size:12px;color:#444444;">Curso: <strong>${escapeHtml(receipt.course_name)}</strong> · Estudiante: <strong>${escapeHtml(receipt.student_name)}</strong> (${escapeHtml(receipt.student_email)})</div>
+    </div>
+    <div class="sans" style="font-size:12px;color:#444444;text-align:right;">
+      <div>Intento: <strong>${receipt.attempt_number}/${receipt.max_attempts}</strong></div>
+      <div>Servidor: ${escapeHtml(serverDateLabel)}</div>
+    </div>
+  </div>
+
+  <div class="code-box">
+    <div>
+      <div class="sans" style="font-size:10px;text-transform:uppercase;letter-spacing:0.08em;color:#5C5C5C;">Código de verificación HMAC-SHA256</div>
+      <div class="mono code-val">${escapeHtml(receipt.receipt_code)}</div>
+    </div>
+    <div class="sans badge">${escapeHtml(emailLabel)}</div>
+  </div>
+
+  <div class="kpis sans">
+    <div class="kpi">
+      <div class="kpi-label">Puntaje Absoluto</div>
+      <div class="kpi-val">${receipt.total_score.toFixed(1)}<span style="font-size:12px;color:#5C5C5C">/100</span></div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Precisión Centrada</div>
+      <div class="kpi-val" style="color:#15803D">${receipt.centered_score.toFixed(1)}<span style="font-size:12px;color:#5C5C5C">/100</span></div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Desvío Medio</div>
+      <div class="kpi-val">${receipt.mean_offset_ms > 0 ? '+' : ''}${receipt.mean_offset_ms.toFixed(1)} ms</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Consistencia (SD)</div>
+      <div class="kpi-val">${receipt.std_dev_ms.toFixed(1)} ms</div>
+    </div>
+  </div>
+
+  <div class="box sans" style="font-size:12px;">
+    <strong>Tendencia:</strong> ${escapeHtml(receipt.tendency)} ·
+    <strong>Errores estructurales:</strong> ${receipt.structural_error_count}${
+      receipt.pitch_accuracy_pct !== null
+        ? ` · <strong>Precisión tonal:</strong> ${receipt.pitch_accuracy_pct.toFixed(1)}%`
+        : ''
+    }${
+      receipt.idempotent_replay
+        ? ' · <em>Entrega idempotente recuperada (sin duplicar intento)</em>'
+        : ''
+    }
+  </div>
+
+  ${
+    weakRows
+      ? `<div class="box sans">
+    <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;font-weight:700;">Compases más débiles</div>
+    <table>
+      <thead><tr><th>Compás</th><th>Aciertos</th><th>Precisión</th><th>Desvío medio</th></tr></thead>
+      <tbody>${weakRows}</tbody>
+    </table>
+  </div>`
+      : ''
+  }
+
+  <div class="footer sans">
+    <div>ID de entrega: <span class="mono">${escapeHtml(receipt.submission_id)}</span> · Sello temporal ISO: <span class="mono">${escapeHtml(receipt.server_timestamp_iso)}</span></div>
+    <div>Firma HMAC-SHA256: <span class="mono">${escapeHtml(signaturePreview)}</span></div>
+  </div>
+</body>
+</html>`;
+}
+
+/**
+ * Opens an isolated print view containing the editorial certification receipt.
+ */
+export function printCertificationReceipt(receipt: SubmissionReceipt): boolean {
+  if (typeof window === 'undefined') return false;
+  const html = buildCertificationReceiptHTML(receipt);
+  const popup = window.open('', '_blank', 'width=860,height=700');
+  if (!popup) return false;
+  popup.document.open();
+  popup.document.write(html);
+  popup.document.close();
+  popup.focus();
+  popup.print();
+  return true;
+}
+
+/**
+ * Serializes classroom gradebook submissions to RFC-4180 CSV.
+ * Supports 'standard' (full analytics) and 'google_classroom' compact export formats.
+ */
+export function gradebookToCSV(
+  submissions: SubmissionRecord[],
+  format: 'standard' | 'google_classroom' = 'standard'
+): string {
+  if (format === 'google_classroom') {
+    const headers = [
+      'student_email',
+      'student_name',
+      'assignment_id',
+      'total_score',
+      'centered_score',
+      'receipt_code',
+      'server_timestamp_iso',
+    ];
+    const rows: string[] = [headers.join(',')];
+    for (const sub of submissions) {
+      rows.push(
+        [
+          sub.student_email,
+          sub.student_name,
+          sub.assignment_id,
+          sub.total_score.toFixed(2),
+          sub.centered_score.toFixed(2),
+          sub.receipt_code,
+          sub.server_timestamp_iso,
+        ]
+          .map(csvCell)
+          .join(',')
+      );
+    }
+    return rows.join('\n');
+  }
+
+  const headers = [
+    'submission_id',
+    'receipt_code',
+    'course_id',
+    'unit_id',
+    'assignment_id',
+    'student_email',
+    'student_name',
+    'attempt_number',
+    'total_score',
+    'centered_score',
+    'mean_offset_ms',
+    'std_dev_ms',
+    'tendency',
+    'structural_error_count',
+    'pitch_accuracy_pct',
+    'client_app_version',
+    'server_timestamp_iso',
+    'email_status',
+  ];
+  const rows: string[] = [headers.join(',')];
+  for (const sub of submissions) {
+    rows.push(
+      [
+        sub.submission_id,
+        sub.receipt_code,
+        sub.course_id,
+        sub.unit_id,
+        sub.assignment_id,
+        sub.student_email,
+        sub.student_name,
+        sub.attempt_number,
+        sub.total_score.toFixed(2),
+        sub.centered_score.toFixed(2),
+        sub.mean_offset_ms.toFixed(2),
+        sub.std_dev_ms.toFixed(2),
+        sub.tendency,
+        sub.structural_error_count,
+        sub.pitch_accuracy_pct !== null ? sub.pitch_accuracy_pct.toFixed(2) : '',
+        sub.client_app_version,
+        sub.server_timestamp_iso,
+        sub.email_status,
+      ]
+        .map(csvCell)
+        .join(',')
+    );
+  }
+  return rows.join('\n');
 }

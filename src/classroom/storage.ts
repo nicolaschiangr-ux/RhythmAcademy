@@ -14,6 +14,18 @@ export interface TeacherLockState {
   pin: string | null;
 }
 
+export interface CloudSettings {
+  apiUrl: string;
+  teacherApiKey: string;
+  useLocalMock: boolean;
+}
+
+export interface StudentCloudSession {
+  joinCode: string;
+  studentEmail: string;
+  studentName: string;
+}
+
 export interface StorageLike {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -25,6 +37,9 @@ export const STORAGE_KEYS = {
   PROFILE: 'rhythm_academy_student_profile_v2',
   TEACHER_LOCK: 'rhythm_academy_teacher_lock_v2',
   TEACHER_PRESETS: 'rhythm_academy_teacher_presets_v2',
+  CLOUD_SETTINGS: 'rhythm_academy_cloud_settings_v3',
+  STUDENT_CLOUD_SESSION: 'rhythm_academy_student_session_v3',
+  OFFLINE_SYNC_QUEUE: 'rhythm_academy_offline_sync_queue_v3',
 } as const;
 
 const MAX_HISTORY_ENTRIES = 200;
@@ -235,4 +250,87 @@ export function deleteTeacherPreset(
 
 export function resetMemoryStorageFallback(): void {
   memoryFallback.clear();
+}
+
+export function loadCloudSettings(storage?: StorageLike): CloudSettings {
+  const store = getSafeStorage(storage);
+  const parsed = safeJsonParse<Partial<CloudSettings>>(
+    store.getItem(STORAGE_KEYS.CLOUD_SETTINGS),
+    {}
+  );
+  const apiUrl = typeof parsed.apiUrl === 'string' ? parsed.apiUrl.trim() : '';
+  const teacherApiKey =
+    typeof parsed.teacherApiKey === 'string' ? parsed.teacherApiKey.trim() : '';
+  const useLocalMock =
+    typeof parsed.useLocalMock === 'boolean' ? parsed.useLocalMock : apiUrl.length === 0;
+  return {
+    apiUrl,
+    teacherApiKey,
+    useLocalMock,
+  };
+}
+
+export function saveCloudSettings(
+  settings: CloudSettings,
+  storage?: StorageLike
+): CloudSettings {
+  const normalized: CloudSettings = {
+    apiUrl: settings.apiUrl.trim(),
+    teacherApiKey: settings.teacherApiKey.trim(),
+    useLocalMock: Boolean(settings.useLocalMock),
+  };
+  const store = getSafeStorage(storage);
+  try {
+    store.setItem(STORAGE_KEYS.CLOUD_SETTINGS, JSON.stringify(normalized));
+  } catch {
+    // ignore quota errors
+  }
+  return normalized;
+}
+
+export function loadStudentCloudSession(
+  storage?: StorageLike
+): StudentCloudSession {
+  const store = getSafeStorage(storage);
+  const parsed = safeJsonParse<Partial<StudentCloudSession>>(
+    store.getItem(STORAGE_KEYS.STUDENT_CLOUD_SESSION),
+    {}
+  );
+  return {
+    joinCode:
+      typeof parsed.joinCode === 'string' ? parsed.joinCode.trim().toUpperCase() : '',
+    studentEmail:
+      typeof parsed.studentEmail === 'string'
+        ? parsed.studentEmail.trim().toLowerCase()
+        : '',
+    studentName:
+      typeof parsed.studentName === 'string' ? parsed.studentName.trim() : '',
+  };
+}
+
+export function saveStudentCloudSession(
+  session: StudentCloudSession,
+  storage?: StorageLike
+): StudentCloudSession {
+  const normalized: StudentCloudSession = {
+    joinCode: session.joinCode.trim().toUpperCase(),
+    studentEmail: session.studentEmail.trim().toLowerCase(),
+    studentName: session.studentName.trim(),
+  };
+  const store = getSafeStorage(storage);
+  try {
+    store.setItem(STORAGE_KEYS.STUDENT_CLOUD_SESSION, JSON.stringify(normalized));
+  } catch {
+    // ignore quota errors
+  }
+  return normalized;
+}
+
+export function clearStudentCloudSession(storage?: StorageLike): void {
+  const store = getSafeStorage(storage);
+  try {
+    store.removeItem(STORAGE_KEYS.STUDENT_CLOUD_SESSION);
+  } catch {
+    // ignore
+  }
 }
