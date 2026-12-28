@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://rhythm-academy.local/schemas/score_ir_v1.0.json",
-  "title": "ScoreIR v1.0",
-  "description": "Intermediate Representation congelada para RhythmAcademy. Todas las posiciones y duraciones musicales usan aritmética racional exacta [num, den] en negras (quarter notes) antes de proyectarse a milisegundos con el integrador analítico beat_to_ms(q) / ms_to_beat(t) del TempoMap.",
+  "$id": "https://rhythm-academy.local/schemas/score_ir_v1.1.json",
+  "title": "ScoreIR v1.1",
+  "description": "Intermediate Representation congelada y retrocompatible (v1.0 y v1.1) para RhythmAcademy. Todas las posiciones y duraciones musicales usan aritmética racional exacta [num, den] en negras (quarter notes) antes de proyectarse a milisegundos con el integrador analítico beat_to_ms(q) / ms_to_beat(t) del TempoMap.",
   "type": "object",
   "required": [
     "schema_version",
@@ -16,7 +16,8 @@
   "additionalProperties": false,
   "properties": {
     "schema_version": {
-      "const": "1.0"
+      "type": "string",
+      "enum": ["1.0", "1.1"]
     },
     "metadata": {
       "type": "object",
@@ -86,9 +87,62 @@
         }
       }
     },
+    "rehearsal_marks": {
+      "type": "array",
+      "description": "Marcas de ensayo (<rehearsal>) ubicadas en tiempo desenrollado.",
+      "items": {
+        "type": "object",
+        "required": ["measure", "unrolled_measure", "q_position", "time_ms", "label"],
+        "additionalProperties": false,
+        "properties": {
+          "measure": { "type": "integer", "minimum": 0 },
+          "unrolled_measure": { "type": "integer", "minimum": 0 },
+          "q_position": { "$ref": "#/$defs/rational" },
+          "time_ms": { "type": "number", "minimum": 0 },
+          "label": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "navigation_map": {
+      "type": "array",
+      "description": "Marcadores estructurales de navegación (Segno, Coda, To Coda, Fine, D.C., D.S.).",
+      "items": {
+        "type": "object",
+        "required": ["type", "measure", "label"],
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "segno",
+              "coda",
+              "to_coda",
+              "fine",
+              "dc",
+              "dc_al_fine",
+              "dc_al_coda",
+              "ds",
+              "ds_al_fine",
+              "ds_al_coda"
+            ]
+          },
+          "measure": { "type": "integer", "minimum": 0 },
+          "label": { "type": "string" }
+        }
+      }
+    },
+    "voices": {
+      "type": "array",
+      "description": "Voces activas detectadas en la partitura (ej. ['1'], ['1', '2']).",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "has_melodic_pitch": {
+      "type": "boolean",
+      "description": "True cuando al menos un evento no silencio posee altura real (<pitch> distinto de <unpitched>)."
+    },
     "events": {
       "type": "array",
-      "description": "Lista cronológica desenrollada tras resolver repeticiones y voltas, con ligaduras de prolongación fusionadas.",
+      "description": "Lista cronológica desenrollada tras resolver repeticiones, voltas y D.C./D.S. al Fine/Coda, con ligaduras de prolongación fusionadas.",
       "items": {
         "type": "object",
         "required": [
@@ -179,6 +233,13 @@
                 }
               }
             ]
+          },
+          "lyrics": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "fingering": {
+            "type": ["string", "null"]
           }
         }
       }

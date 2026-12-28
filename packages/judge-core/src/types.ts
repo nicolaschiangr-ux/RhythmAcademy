@@ -16,7 +16,8 @@ export type ErrorCategory =
   | 'timing'
   | 'articulation_duration'
   | 'dynamics'
-  | 'ghost_note';
+  | 'ghost_note'
+  | 'pitch';
 
 export interface TimingWindow {
   perfect_ms: number;
@@ -30,6 +31,9 @@ export interface UserInputEvent {
   velocity_norm: number;
   midi_note?: number;
   source?: 'keyboard' | 'midi' | 'microphone';
+  voice?: string;
+  pitch_hz?: number;
+  pitch_cents_off?: number;
 }
 
 export interface JudgeConfig {
@@ -39,6 +43,10 @@ export interface JudgeConfig {
   fermataMultiplier?: number;
   loopStartMeasure?: number;
   loopEndMeasure?: number;
+  twoHandMode?: boolean;
+  evaluatePitch?: boolean;
+  pitchPerfectCents?: number;
+  pitchAcceptableCents?: number;
 }
 
 export interface EventJudgment {
@@ -67,6 +75,12 @@ export interface EventJudgment {
   visual_status: VisualFeedbackStatus;
   errors: ErrorCategory[];
   note?: string;
+  voice?: string;
+  centered_offset_ms?: number | null;
+  pitch_passed?: boolean;
+  expected_midi?: number | null;
+  actual_midi?: number | null;
+  pitch_offset_cents?: number | null;
 }
 
 export interface GhostNoteEvent {
@@ -88,6 +102,56 @@ export interface MeasureAccuracy {
   ghost_notes: number;
 }
 
+export type StructuralErrorType =
+  | 'subdivision_stretched'
+  | 'subdivision_compressed'
+  | 'rushed_rest'
+  | 'omitted_figure';
+
+export interface StructuralError {
+  type: StructuralErrorType;
+  measure: number;
+  unrolled_measure: number;
+  event_id: string;
+  expected_ioi_ms: number;
+  actual_ioi_ms: number;
+  ratio: number;
+  description: string;
+}
+
+export interface VoiceBreakdown {
+  voice: string;
+  label: string;
+  total_events: number;
+  hit_events: number;
+  perfect_events: number;
+  accuracy_pct: number;
+  mean_offset_ms: number;
+  std_dev_ms: number;
+  score: number;
+}
+
+export interface PitchSummary {
+  evaluated_events: number;
+  pitch_hit_events: number;
+  pitch_accuracy_pct: number;
+  mean_cents_error: number;
+  abs_cents_error: number;
+}
+
+export interface WaitStepOptions {
+  twoHandMode?: boolean;
+  evaluatePitch?: boolean;
+  pitchAcceptableCents?: number;
+}
+
+export interface WaitStepResult {
+  passed: boolean;
+  matched_event_id: string | null;
+  reason: 'ok' | 'wrong_voice' | 'wrong_pitch' | 'not_onset' | 'no_expected_event';
+  pitch_offset_cents: number | null;
+}
+
 export interface PedagogicalReport {
   profile: DifficultyProfile;
   evaluate_dynamics: boolean;
@@ -105,6 +169,12 @@ export interface PedagogicalReport {
   error_counts: Record<ErrorCategory, number>;
   events: EventJudgment[];
   ghost_notes: GhostNoteEvent[];
+  centered_score: number;
+  pure_consistency_sd_ms: number;
+  diagnostic_summary: string;
+  structural_errors: StructuralError[];
+  voice_breakdown: Record<string, VoiceBreakdown>;
+  pitch_summary: PitchSummary | null;
 }
 
 export interface LiveJudgeUpdate {

@@ -1,7 +1,8 @@
 /**
- * Frozen ScoreIR v1.0 contract matching docs/score_ir_schema.json.
- * All musical positions and durations use exact reduced rationals [num, den]
- * expressed in quarter notes before analytical projection via TempoMap.
+ * Frozen ScoreIR v1.1 contract matching docs/score_ir_schema.json.
+ * Backward-compatible with v1.0. All musical positions and durations use exact
+ * reduced rationals [num, den] expressed in quarter notes before analytical
+ * projection via TempoMap.
  */
 
 export type Rational = readonly [numerator: number, denominator: number];
@@ -34,6 +35,32 @@ export type ArticulationType =
   | 'tremolo';
 
 export type AccentWeight = 'strong' | 'medium' | 'weak';
+
+export type NavigationMarkerType =
+  | 'segno'
+  | 'coda'
+  | 'to_coda'
+  | 'fine'
+  | 'dc'
+  | 'dc_al_fine'
+  | 'dc_al_coda'
+  | 'ds'
+  | 'ds_al_fine'
+  | 'ds_al_coda';
+
+export interface NavigationMarker {
+  type: NavigationMarkerType;
+  measure: number;
+  label: string;
+}
+
+export interface RehearsalMark {
+  measure: number;
+  unrolled_measure: number;
+  q_position: Rational;
+  time_ms: number;
+  label: string;
+}
 
 export interface PitchInfo {
   step: 'C' | 'D' | 'E' | 'F' | 'G' | 'A' | 'B';
@@ -94,10 +121,12 @@ export interface ScoreEvent {
   expected_dynamic: ExpectedDynamic;
   articulations: ArticulationType[];
   pitch: PitchInfo | null;
+  lyrics?: string[];
+  fingering?: string | null;
 }
 
 export interface ScoreIR {
-  schema_version: '1.0';
+  schema_version: '1.0' | '1.1';
   metadata: ScoreMetadata;
   tempo_map: TempoSegment[];
   meter_map: MeterEntry[];
@@ -105,4 +134,8 @@ export interface ScoreIR {
   total_duration_ms: number;
   total_beats_rational: Rational;
   normalized_musicxml?: string;
+  rehearsal_marks?: RehearsalMark[];
+  navigation_map?: NavigationMarker[];
+  voices?: string[];
+  has_melodic_pitch?: boolean;
 }
