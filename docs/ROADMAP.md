@@ -29,5 +29,30 @@
   - [x] Paridad completa en backend Rust Tauri v2 (`src-tauri/`) actualizada con 2 voces, subdivisión/Mute Bars, referencia auditiva, loopback + guardia MAD/SD `18 ms`, pitch YIN/MIDI e `IPC_CONTRACT.md`
 - [x] Verificación final v2: `npm test` (`7/7` archivos, `34/34` tests), `npm run build` limpio, `musescore_batch.py --check` OK y servidor Vite HTTP 200
 
-## Pendiente externo (requiere toolchain en el equipo)
-- [ ] Instalar `Rust` (`Rustlang.Rustup`) y `VS 2022 C++ Build Tools` para ejecutar `cargo test` y compilar el binario nativo `npm run tauri build --debug`
+## v3.0 RhythmAcademy Classroom Cloud (Completado)
+- [x] Esquema relacional congelado v3 (`docs/CLASSROOM_CLOUD_SPEC.md`, `src/contracts/classroomTypes.ts`, 6 hojas normalizadas: `Courses`, `Units`, `Assignments`, `Students`, `Submissions`, `AuditLog`)
+- [x] **Backend gratuito Google Apps Script (`backend/apps-script/`):**
+  - [x] `SchemaSetup.gs` (`setupDatabase()` en 1 clic con encabezados, formatos, validaciones y generación no destructiva de `TEACHER_API_KEY` y `HMAC_SECRET`)
+  - [x] `CryptoReceipt.gs` (firma **HMAC-SHA256** canónica, código verificable `RA-YYYY-XXXX-XXXX`, comparación en tiempo constante y máscara de iniciales para verificación pública)
+  - [x] `EmailTemplates.gs` (correo verificador HTML editorial + texto plano vía `MailApp` con control de cuota)
+  - [x] `Code.gs` (`doGet`/`doPost` sin preflight CORS, `LockService` en escrituras, idempotencia `client_submission_uuid`, control real de `max_attempts` y `due_at_iso`, endpoint público `verify` y `course_analytics`)
+- [x] **Capa cliente desacoplada y cola offline (`src/classroom/`):**
+  - [x] `IClassroomBackend` con `AppsScriptBackend` y `LocalMockBackend` (seed demo `DEMO-2026`)
+  - [x] `receiptCrypto.ts` (paridad byte-a-byte HMAC-SHA256 con Apps Script vía Web Crypto)
+  - [x] `roleConfig.ts` (`VITE_APP_ROLE`: `student` | `teacher` | `hybrid` y filtrado estricto de controles)
+  - [x] `syncQueue.ts` (cola offline resiliente basada en eventos `online`/`visibilitychange`, sello SHA-256, cero `setInterval`)
+  - [x] Exportación PDF de certificado `RA-...` y libro de notas CSV (`standard` / `google_classroom`)
+- [x] **UI dual Estudiante / Docente:**
+  - [x] `StudentPortal.tsx` (ingreso por `join_code`, unidades/tareas, estado de sincronización y verificador `RA-...`)
+  - [x] `CertificationModal.tsx` (envío, comprobante oficial, estado de correo e impresión PDF)
+  - [x] `TeacherDashboard.tsx` (CRUD cursos/unidades/asignaciones, libro de notas filtrable, analítica de compases débiles, verificador `RA-...` y conexión Apps Script / Demo)
+  - [x] Integración dual-role en `src/App.tsx`, `CalibrationModal.tsx` (`hideTeacherControls`) y `ReportView.tsx` (`onCertifySubmission` / `hideRawExports`)
+- [x] **CI/CD gratuito GitHub Pages + Windows Tauri `.exe`:**
+  - [x] `scripts/build-role.mjs`, `vite.config.ts` dinámico, scripts `build:student`/`build:teacher`/`dev:student`/`dev:teacher` y resolución de `rhythm-audio-worklet.js` por `BASE_URL`
+  - [x] `.github/workflows/deploy-pages.yml` (`/` Estudiante y `/docente/` Docente)
+  - [x] `.github/workflows/release-desktop.yml` (`.exe` Windows Tauri v2 `--features tauri/custom-protocol` para ambos roles)
+  - [x] Guía paso a paso en español `docs/DEPLOY_CLASSROOM_GUIDE.md`
+- [x] Verificación final v3: `npm test` (`8/8` archivos, `60/60` tests), `npm run build:student` OK, `npm run build:teacher` OK, `cargo test` (`22/22` tests Rust OK)
+
+## Toolchain Nativo (Verificado)
+- [x] `Rust` (`cargo test --manifest-path src-tauri/Cargo.toml`): **22/22** tests pasando en local
