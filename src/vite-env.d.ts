@@ -1,5 +1,16 @@
 /// <reference types="vite/client" />
 
+interface ImportMetaEnv {
+  readonly VITE_APP_ROLE?: 'teacher' | 'student' | 'hybrid';
+  readonly VITE_CLASSROOM_API_URL?: string;
+  readonly VITE_APP_VERSION?: string;
+  readonly VITE_BASE_PATH?: string;
+}
+
+interface ImportMeta {
+  readonly env: ImportMetaEnv;
+}
+
 declare module 'verovio/wasm' {
   export interface VerovioEmscriptenModule {
     cwrap: (name: string, returnType: string | null, argTypes: string[]) => (...args: unknown[]) => unknown;
