@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const VALID_ROLES = new Set(['student', 'teacher']);
+const VALID_ROLES = new Set(['student', 'teacher', 'showcase']);
 const rawArgs = process.argv.slice(2);
 
 let role = '';
@@ -24,13 +24,13 @@ for (const arg of rawArgs) {
 
 if (unknownArgs.length > 0 || !VALID_ROLES.has(role)) {
   console.error(
-    `[build-role] Uso: node scripts/build-role.mjs <student|teacher> [--dev]`
+    `[build-role] Uso: node scripts/build-role.mjs <student|teacher|showcase> [--dev]`
   );
   if (unknownArgs.length > 0) {
     console.error(`[build-role] Argumentos inválidos: ${unknownArgs.join(', ')}`);
   } else {
     console.error(
-      `[build-role] Rol inválido "${role || '(vacío)'}". Debe ser "student" o "teacher".`
+      `[build-role] Rol inválido "${role || '(vacío)'}". Debe ser "student", "teacher" o "showcase".`
     );
   }
   process.exit(1);
@@ -48,6 +48,7 @@ const env = {
   ...process.env,
   VITE_APP_ROLE: role,
   VITE_APP_VERSION: process.env.VITE_APP_VERSION || String(pkgVersion || '3.0.0'),
+  ...(role === 'showcase' ? { VITE_CLASSROOM_API_URL: '' } : {}),
 };
 
 function resolveBin(name) {

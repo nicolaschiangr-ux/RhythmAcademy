@@ -2864,3 +2864,124 @@ kbd {
     height: 108px;
   }
 }
+
+/* Static Showcase Mode (Portfolio /demo/) */
+.showcase-pill {
+  background: var(--ink);
+  color: #ffffff;
+  border-color: var(--ink);
+}
+
+.showcase-strip {
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  padding: 12px 24px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.showcase-strip-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.showcase-strip-hint {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.showcase-strip-hint strong {
+  color: var(--ink);
+}
+
+.showcase-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.showcase-card {
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 11px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--ink);
+  transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
+}
+
+.showcase-card:hover {
+  border-color: var(--ink);
+  background: var(--surface);
+}
+
+.showcase-card.active {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #ffffff;
+}
+
+.showcase-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.showcase-card-badge {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.showcase-card.active .showcase-card-badge {
+  border-color: rgba(255, 255, 255, 0.32);
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.showcase-card-hint {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+
+.showcase-card.active .showcase-card-hint {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.showcase-card-title {
+  font-family: var(--font-serif);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.showcase-card-sub {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  line-height: 1.35;
+}
+
+.showcase-card.active .showcase-card-sub {
+  color: rgba(255, 255, 255, 0.84);
+}
+
+@media (max-width: 860px) {
+  .showcase-grid {
+    grid-template-columns: 1fr;
+  }
+}

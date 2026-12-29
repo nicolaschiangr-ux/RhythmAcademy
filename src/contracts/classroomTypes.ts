@@ -5,7 +5,7 @@ import type { DifficultyProfile } from '@rhythm-academy/judge-core';
  * Matches docs/CLASSROOM_CLOUD_SPEC.md and backend/apps-script/SchemaSetup.gs verbatim.
  */
 
-export type AppRole = 'teacher' | 'student' | 'hybrid';
+export type AppRole = 'teacher' | 'student' | 'hybrid' | 'showcase';
 
 export type AssignmentRoleMode = 'practice' | 'assessment';
 export type AssignmentScoringRule = 'single' | 'best_of_n';

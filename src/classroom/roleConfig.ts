@@ -5,7 +5,43 @@ import type {
 } from '../contracts/classroomTypes';
 import { loadCloudSettings, type StorageLike } from './storage';
 
-const VALID_ROLES = new Set<AppRole>(['teacher', 'student', 'hybrid']);
+const VALID_ROLES = new Set<AppRole>(['teacher', 'student', 'hybrid', 'showcase']);
+
+export interface ShowcaseCuratedWork {
+  readonly scoreId: string;
+  readonly file: string;
+  readonly badge: string;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly hint: string;
+}
+
+export const SHOWCASE_CURATED_WORKS: readonly ShowcaseCuratedWork[] = [
+  {
+    scoreId: 'curr:L3_01_dinamicas_articulaciones.musicxml',
+    file: 'L3_01_dinamicas_articulaciones.musicxml',
+    badge: 'L3 · Expresión',
+    title: 'Dinámicas y Articulaciones',
+    subtitle: 'Crescendo/diminuendo, staccato, tenuto y marcato',
+    hint: '1 voz · Espacio / J / F',
+  },
+  {
+    scoreId: 'curr:L4_01_polirritmia_dos_manos.musicxml',
+    file: 'L4_01_polirritmia_dos_manos.musicxml',
+    badge: 'L4 · Polirritmia 3:2',
+    title: 'Polirritmia a Dos Manos',
+    subtitle: 'Tresillos contra corcheas en dos voces simultáneas',
+    hint: '2 manos · F (Izq) · J (Der)',
+  },
+  {
+    scoreId: 'curr:L_MEL_01_solfeo_do_mayor.musicxml',
+    file: 'L_MEL_01_solfeo_do_mayor.musicxml',
+    badge: 'L-MEL-01 · Melódico',
+    title: 'Solfeo en Do Mayor',
+    subtitle: 'Lectura tonal con afinador YIN y teclado virtual Do4–Do5',
+    hint: 'Melódico · Teclado / MIDI / Mic',
+  },
+] as const;
 
 function readViteEnv(key: 'VITE_APP_ROLE' | 'VITE_CLASSROOM_API_URL' | 'VITE_APP_VERSION'): string | undefined {
   try {
@@ -33,8 +69,12 @@ export function getAppRole(envRole?: string): AppRole {
 
 /**
  * Resolves the configured Classroom API endpoint URL from saved settings or build env.
+ * Always returns empty string in static showcase mode.
  */
-export function getConfiguredApiUrl(storage?: StorageLike): string {
+export function getConfiguredApiUrl(storage?: StorageLike, envRole?: string): string {
+  if (getAppRole(envRole) === 'showcase') {
+    return '';
+  }
   const saved = loadCloudSettings(storage).apiUrl.trim();
   if (saved.length > 0) {
     return saved;
@@ -102,6 +142,30 @@ export function getRoleCapabilities(
       canUseMuteBars: true,
       canUseSubdivision: true,
       canExportRawFiles: true,
+    };
+  }
+
+  if (role === 'showcase') {
+    return {
+      role,
+      canSwitchRole: false,
+      canOpenTeacherDashboard: false,
+      canUploadFreeScore: false,
+      canUsePackBuilder: false,
+      canUseProjectorMode: false,
+      canEditTeacherPin: false,
+      canEditCalibration: true,
+      canListenExample: true,
+      canUseWaitMode: true,
+      canChangeProfile: true,
+      canChangeSpeed: true,
+      canToggleTwoHand: true,
+      canToggleMelodic: true,
+      canToggleDynamics: true,
+      canUseLoop: true,
+      canUseMuteBars: true,
+      canUseSubdivision: true,
+      canExportRawFiles: false,
     };
   }
 

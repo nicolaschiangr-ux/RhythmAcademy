@@ -26,6 +26,7 @@ interface CalibrationModalProps {
   onClose: () => void;
   onSaved: (offsetMs: number, micCal: MicCalibration) => void;
   hideTeacherControls?: boolean;
+  ignoreTeacherLock?: boolean;
 }
 
 type ModalTab = 'loopback' | 'audio_only' | 'microphone';
@@ -48,6 +49,7 @@ export function CalibrationModal({
   onClose,
   onSaved,
   hideTeacherControls = false,
+  ignoreTeacherLock = false,
 }: CalibrationModalProps) {
   const [tab, setTab] = useState<ModalTab>('loopback');
 
@@ -108,12 +110,20 @@ export function CalibrationModal({
     setPpRms(storedMic.ppRms);
     setFfRms(storedMic.ffRms);
 
-    const lockState = loadTeacherLockState();
-    setLocked(lockState.locked || engine.isTeacherLocked());
-    setHasPin(Boolean(lockState.pinHash));
-    setPinInput('');
-    setLockMessage(null);
-    setPresets(loadTeacherPresets());
+    if (ignoreTeacherLock) {
+      setLocked(false);
+      setHasPin(false);
+      setPinInput('');
+      setLockMessage(null);
+      setPresets([]);
+    } else {
+      const lockState = loadTeacherLockState();
+      setLocked(lockState.locked || engine.isTeacherLocked());
+      setHasPin(Boolean(lockState.pinHash));
+      setPinInput('');
+      setLockMessage(null);
+      setPresets(loadTeacherPresets());
+    }
 
     setStatus({
       totalTaps: 0,
@@ -130,7 +140,7 @@ export function CalibrationModal({
     setLoopbackRunning(false);
     setLoopbackError(null);
     setMicError(null);
-  }, [open, engine]);
+  }, [open, engine, ignoreTeacherLock]);
 
   useEffect(() => {
     if (!open) return;

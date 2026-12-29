@@ -75,6 +75,7 @@ import {
   createClassroomBackend,
 } from './classroom/backendClient';
 import {
+  SHOWCASE_CURATED_WORKS,
   getAppRole,
   getAppVersion,
   getConfiguredApiUrl,
@@ -88,6 +89,7 @@ import {
   loadSyncQueue,
 } from './classroom/syncQueue';
 import type {
+  AppRole,
   AssignmentRecord,
   OfflineQueuedSubmission,
   StudentCourseView,
@@ -158,6 +160,11 @@ const GOLDEN_FIXTURES: FixtureOption[] = Object.entries(FIXTURE_MODULES)
   .sort((a, b) => a.id.localeCompare(b.id));
 
 const ALL_SCORES: FixtureOption[] = [...CURRICULUM_SCORES, ...GOLDEN_FIXTURES];
+
+const SHOWCASE_SCORES = SHOWCASE_CURATED_WORKS.map((work) => {
+  const match = CURRICULUM_SCORES.find((item) => item.id === work.scoreId);
+  return match ? { ...work, xml: match.xml, level: match.level } : null;
+}).filter((item): item is NonNullable<typeof item> => item !== null);
 
 const LIBRARY_OPTIONS: LibraryScoreOption[] = ALL_SCORES.map((s) => ({
   id: s.id,
@@ -279,8 +286,13 @@ export default function App() {
   const activeScoreRef = useRef<ScoreIR | null>(null);
 
   // Score state
-  const [selectedScoreId, setSelectedScoreId] = useState<string>(
-    CURRICULUM_SCORES[0]?.id ?? GOLDEN_FIXTURES[0]?.id ?? ''
+  const buildRole = useMemo(() => getAppRole(), []);
+  const isShowcase = buildRole === 'showcase';
+
+  const [selectedScoreId, setSelectedScoreId] = useState<string>(() =>
+    buildRole === 'showcase'
+      ? (SHOWCASE_SCORES[0]?.scoreId ?? CURRICULUM_SCORES[0]?.id ?? '')
+      : (CURRICULUM_SCORES[0]?.id ?? GOLDEN_FIXTURES[0]?.id ?? '')
   );
   const [scoreIr, setScoreIr] = useState<ScoreIR | null>(null);
   const [rawXml, setRawXml] = useState<string | null>(null);
@@ -336,9 +348,11 @@ export default function App() {
 
   // Classroom / RhythmPack / History
   const [studentProfile, setStudentProfile] = useState<StudentProfile>(() =>
-    loadStudentProfile()
+    isShowcase ? { studentName: '', studentCourse: '' } : loadStudentProfile()
   );
-  const [history, setHistory] = useState<PracticeHistoryEntry[]>(() => loadPracticeHistory());
+  const [history, setHistory] = useState<PracticeHistoryEntry[]>(() =>
+    isShowcase ? [] : loadPracticeHistory()
+  );
   const [packModalOpen, setPackModalOpen] = useState<boolean>(false);
   const [activePack, setActivePack] = useState<RhythmPackV1 | null>(null);
   const [activePackItemId, setActivePackItemId] = useState<string | null>(null);
@@ -349,11 +363,13 @@ export default function App() {
   const [report, setReport] = useState<PedagogicalReport | null>(null);
 
   // Phase 3: Classroom Cloud & Dual-Role state
-  const buildRole = useMemo(() => getAppRole(), []);
   const [activeRoleView, setActiveRoleView] = useState<'teacher' | 'student'>(() =>
     buildRole === 'student' ? 'student' : 'teacher'
   );
   const [cloudSettings, setCloudSettings] = useState<CloudSettings>(() => {
+    if (isShowcase) {
+      return { apiUrl: '', teacherApiKey: '', useLocalMock: true, rememberApiKey: false };
+    }
     const stored = loadCloudSettings();
     const envUrl = getConfiguredApiUrl();
     const apiUrl = stored.apiUrl || envUrl;
@@ -366,8 +382,11 @@ export default function App() {
   const classroomBackend = useMemo(
     () =>
       createClassroomBackend({
-        apiUrl: cloudSettings.apiUrl,
-        useLocalMock: cloudSettings.useLocalMock || cloudSettings.apiUrl.trim().length === 0,
+        apiUrl: isShowcase ? '' : cloudSettings.apiUrl,
+        useLocalMock:
+          isShowcase ||
+          cloudSettings.useLocalMock ||
+          cloudSettings.apiUrl.trim().length === 0,
         libraryScores: LIBRARY_OPTIONS.map((opt) => ({
           id: opt.id,
           title: opt.label,
@@ -375,19 +394,21 @@ export default function App() {
           musicxml_path_or_inline: opt.xml,
         })),
       }),
-    [cloudSettings.apiUrl, cloudSettings.useLocalMock]
+    [isShowcase, cloudSettings.apiUrl, cloudSettings.useLocalMock]
   );
 
   const [teacherDashboardOpen, setTeacherDashboardOpen] = useState<boolean>(false);
   const [studentCloudSession, setStudentCloudSession] = useState<StudentCloudSession>(() =>
-    loadStudentCloudSession()
+    isShowcase
+      ? { joinCode: '', studentEmail: '', studentName: '' }
+      : loadStudentCloudSession()
   );
   const [studentCourseView, setStudentCourseView] = useState<StudentCourseView | null>(null);
   const [activeCloudAssignment, setActiveCloudAssignment] = useState<AssignmentRecord | null>(
     null
   );
   const [syncQueueItems, setSyncQueueItems] = useState<OfflineQueuedSubmission[]>(() =>
-    loadSyncQueue()
+    isShowcase ? [] : loadSyncQueue()
   );
   const [isSyncingQueue, setIsSyncingQueue] = useState<boolean>(false);
 
@@ -402,9 +423,10 @@ export default function App() {
   const [certError, setCertError] = useState<string | null>(null);
   const [isCertSubmitting, setIsCertSubmitting] = useState<boolean>(false);
 
+  const effectiveRole: AppRole = isShowcase ? 'showcase' : activeRoleView;
   const capabilities = useMemo(
-    () => getRoleCapabilities(activeRoleView, activeCloudAssignment),
-    [activeRoleView, activeCloudAssignment]
+    () => getRoleCapabilities(effectiveRole, isShowcase ? null : activeCloudAssignment),
+    [effectiveRole, isShowcase, activeCloudAssignment]
   );
   const pendingQueueCount = useMemo(
     () => syncQueueItems.filter((item) => item.status === 'pending').length,
@@ -429,6 +451,7 @@ export default function App() {
 
   const recordReportToHistory = useCallback(
     (finalReport: PedagogicalReport, title: string) => {
+      if (isShowcase) return;
       const entry: PracticeHistoryEntry = {
         id: `hist_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         timestamp_iso: new Date().toISOString(),
@@ -454,7 +477,7 @@ export default function App() {
         }));
       }
     },
-    [studentProfile, speedFactor, activePack, activePackItemId]
+    [isShowcase, studentProfile, speedFactor, activePack, activePackItemId]
   );
 
   const loadCompiledScore = useCallback((compiled: ScoreIR, xmlFallback: string) => {
@@ -855,6 +878,17 @@ export default function App() {
     setReport(null);
   }, [handleStop]);
 
+  const handleSelectShowcaseWork = useCallback(
+    async (scoreId: string) => {
+      if (isPlayingRef.current) {
+        await handleStop(false);
+      }
+      setActivePackItemId(null);
+      setSelectedScoreId(scoreId);
+    },
+    [handleStop]
+  );
+
   // Called once per rAF inside VerovioRenderer (reads hardware audio clock)
   const handleFrameTick = useCallback(
     (scoreTimeMs: number) => {
@@ -1187,6 +1221,7 @@ export default function App() {
 
   // Event-driven offline sync (NO setInterval!)
   useEffect(() => {
+    if (isShowcase) return;
     if (loadSyncQueue().some((item) => item.status === 'pending')) {
       void handleSyncQueueNow();
     }
@@ -1195,7 +1230,7 @@ export default function App() {
         void handleSyncQueueNow();
       }
     });
-  }, [handleSyncQueueNow]);
+  }, [isShowcase, handleSyncQueueNow]);
 
   const handleJoinedCourse = useCallback(
     (view: StudentCourseView, session: StudentCloudSession) => {
@@ -1381,7 +1416,12 @@ export default function App() {
           >
             {engineLabel}
           </span>
-          {activePack && (
+          {isShowcase && (
+            <span className="score-feature-pill showcase-pill">
+              Demo interactivo
+            </span>
+          )}
+          {!isShowcase && activePack && (
             <span className="score-feature-pill">
               Pack: {activePack.title}
             </span>
@@ -1435,7 +1475,7 @@ export default function App() {
             </div>
           )}
 
-          {activeRoleView === 'student' && activeCloudAssignment && (
+          {!isShowcase && activeRoleView === 'student' && activeCloudAssignment && (
             <button
               type="button"
               className="btn-hairline"
@@ -1495,7 +1535,7 @@ export default function App() {
               </span>
             </button>
           )}
-          {(activeRoleView === 'teacher' || activeCloudAssignment) && (
+          {(isShowcase || activeRoleView === 'teacher' || activeCloudAssignment) && (
             <button
               type="button"
               className="btn-hairline"
@@ -1513,7 +1553,7 @@ export default function App() {
         </div>
       </header>
 
-      {activeRoleView === 'student' && !activeCloudAssignment ? (
+      {!isShowcase && activeRoleView === 'student' && !activeCloudAssignment ? (
         <main className="workspace-main">
           <StudentPortal
             backend={classroomBackend}
@@ -1533,6 +1573,40 @@ export default function App() {
         </main>
       ) : (
         <>
+          {isShowcase && (
+            <section className="showcase-strip" aria-label="Obras demo curadas">
+              <div className="showcase-strip-header">
+                <span className="field-label">3 obras demo curadas</span>
+                <span className="showcase-strip-hint">
+                  Selecciona una obra y pulsa <strong>Escuchar ejemplo</strong> o{' '}
+                  <strong>▶ Reproducir</strong> en 1 clic
+                </span>
+              </div>
+              <div className="showcase-grid" role="tablist" aria-label="Selector de obras demo">
+                {SHOWCASE_SCORES.map((work) => {
+                  const active = selectedScoreId === work.scoreId;
+                  return (
+                    <button
+                      key={work.scoreId}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      className={`showcase-card ${active ? 'active' : ''}`}
+                      onClick={() => void handleSelectShowcaseWork(work.scoreId)}
+                    >
+                      <div className="showcase-card-top">
+                        <span className="showcase-card-badge">{work.badge}</span>
+                        <span className="showcase-card-hint">{work.hint}</span>
+                      </div>
+                      <strong className="showcase-card-title">{work.title}</strong>
+                      <span className="showcase-card-sub">{work.subtitle}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
           {/* Controls strip (collapsible in Classroom Mode) */}
           {!controlsCollapsed && (
             <section className="control-strip" aria-label="Controles de práctica">
@@ -2147,6 +2221,7 @@ export default function App() {
         open={calibrationOpen}
         engine={engine}
         hideTeacherControls={!capabilities.canEditTeacherPin}
+        ignoreTeacherLock={isShowcase}
         onClose={() => setCalibrationOpen(false)}
         onSaved={handleCalibrationSaved}
       />
@@ -2191,11 +2266,22 @@ export default function App() {
           report={report}
           scoreTitle={scoreIr?.metadata.title || 'Sesión de práctica'}
           speedFactor={speedFactor}
-          studentName={studentCloudSession.studentName || studentProfile.studentName}
-          studentCourse={studentCourseView?.course.name || studentProfile.studentCourse}
+          studentName={
+            isShowcase
+              ? undefined
+              : studentCloudSession.studentName || studentProfile.studentName
+          }
+          studentCourse={
+            isShowcase
+              ? undefined
+              : studentCourseView?.course.name || studentProfile.studentCourse
+          }
           hideRawExports={!capabilities.canExportRawFiles}
           onCertifySubmission={
-            activeRoleView === 'student' && activeCloudAssignment && studentCourseView
+            !isShowcase &&
+            activeRoleView === 'student' &&
+            activeCloudAssignment &&
+            studentCourseView
               ? () => {
                   const targetReport = report;
                   setReport(null);
@@ -2212,7 +2298,7 @@ export default function App() {
         />
       )}
 
-      {certificationOpen && certReport && activeCloudAssignment && studentCourseView && (
+      {!isShowcase && certificationOpen && certReport && activeCloudAssignment && studentCourseView && (
         <CertificationModal
           open={certificationOpen}
           report={certReport}

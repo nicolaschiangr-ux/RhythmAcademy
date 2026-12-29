@@ -53,7 +53,13 @@ import {
   loadSyncQueue,
   verifyQueuedSubmissionIntegrity,
 } from '../src/classroom/syncQueue';
-import { getRoleCapabilities } from '../src/classroom/roleConfig';
+import { compileMusicXML } from '@rhythm-academy/score-compiler';
+import {
+  SHOWCASE_CURATED_WORKS,
+  getAppRole,
+  getConfiguredApiUrl,
+  getRoleCapabilities,
+} from '../src/classroom/roleConfig';
 import {
   buildCertificationReceiptHTML,
   gradebookToCSV,
@@ -1053,6 +1059,54 @@ describe('Phase 3 — Role Capabilities (getRoleCapabilities)', () => {
       canExportRawFiles: false,
     });
   });
+
+  it('showcase role disables all teacher/auth/upload/raw-export controls while enabling interactive demo tools', () => {
+    expect(getAppRole('showcase')).toBe('showcase');
+    expect(getRoleCapabilities('showcase')).toEqual({
+      role: 'showcase',
+      canSwitchRole: false,
+      canOpenTeacherDashboard: false,
+      canUploadFreeScore: false,
+      canUsePackBuilder: false,
+      canUseProjectorMode: false,
+      canEditTeacherPin: false,
+      canEditCalibration: true,
+      canListenExample: true,
+      canUseWaitMode: true,
+      canChangeProfile: true,
+      canChangeSpeed: true,
+      canToggleTwoHand: true,
+      canToggleMelodic: true,
+      canToggleDynamics: true,
+      canUseLoop: true,
+      canUseMuteBars: true,
+      canUseSubdivision: true,
+      canExportRawFiles: false,
+    });
+
+    const storage = createMemoryStorage();
+    saveCloudSettings(
+      { apiUrl: 'https://example.workers.dev/api', teacherApiKey: '', useLocalMock: false },
+      storage
+    );
+    expect(getConfiguredApiUrl(storage, 'showcase')).toBe('');
+  });
+
+  it('curates the 3 showcase demo works (L3, L4, L-MEL-01) and compiles each MusicXML cleanly', () => {
+    expect(SHOWCASE_CURATED_WORKS.map((w) => w.file)).toEqual([
+      'L3_01_dinamicas_articulaciones.musicxml',
+      'L4_01_polirritmia_dos_manos.musicxml',
+      'L_MEL_01_solfeo_do_mayor.musicxml',
+    ]);
+
+    for (const work of SHOWCASE_CURATED_WORKS) {
+      const fullPath = path.join(REPO_ROOT, 'assets', 'curriculum', work.file);
+      expect(fs.existsSync(fullPath), `Missing showcase work ${work.file}`).toBe(true);
+      const xml = fs.readFileSync(fullPath, 'utf8');
+      const ir = compileMusicXML(xml);
+      expect(ir.events.filter((e) => !e.is_rest).length).toBeGreaterThan(0);
+    }
+  });
 });
 
 describe('Phase 3 — Apps Script Syntax & Byte-for-Byte Crypto Parity', () => {
@@ -1179,7 +1233,14 @@ describe('Phase 3 — CI/CD Workflows & Build Scripts', () => {
     const pagesWf = fs.readFileSync(pagesWfPath, 'utf8');
     expect(pagesWf).toContain('build:student');
     expect(pagesWf).toContain('build:teacher');
+    expect(pagesWf).toContain('build:showcase');
     expect(pagesWf).toContain('/docente/');
+    expect(pagesWf).toContain('/demo/');
+
+    const pkgJson = JSON.parse(
+      fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')
+    ) as { scripts?: Record<string, string> };
+    expect(pkgJson.scripts?.['build:showcase']).toBe('node scripts/build-role.mjs showcase');
 
     const desktopWf = fs.readFileSync(desktopWfPath, 'utf8');
     expect(desktopWf).toContain('--features tauri/custom-protocol');

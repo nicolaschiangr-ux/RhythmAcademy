@@ -1,4 +1,4 @@
-name: Deploy GitHub Pages (Student + Teacher)
+name: Deploy GitHub Pages (Student + Teacher + Showcase)
 
 on:
   push:
@@ -68,6 +68,77 @@ jobs:
           VITE_CLASSROOM_API_URL: ${{ vars.VITE_CLASSROOM_API_URL || '' }}
         run: npm run build:teacher
 
+      - name: Upload core Pages bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: pages-core
+          path: dist-pages
+          retention-days: 1
+
+  build-showcase:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Compute GitHub Pages base path
+        id: pages-base
+        shell: bash
+        run: |
+          REPO_NAME="${{ github.event.repository.name }}"
+          OWNER="${{ github.repository_owner }}"
+          REPO_LOWER="$(echo "$REPO_NAME" | tr '[:upper:]' '[:lower:]')"
+          OWNER_LOWER="$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          if [ "$REPO_LOWER" = "${OWNER_LOWER}.github.io" ]; then
+            BASE="/"
+          else
+            BASE="/${REPO_NAME}/"
+          fi
+          echo "base=${BASE}" >> "$GITHUB_OUTPUT"
+          echo "Resolved Pages base path: ${BASE}"
+
+      - name: Build Showcase static demo (/demo/)
+        env:
+          VITE_BASE_PATH: ${{ steps.pages-base.outputs.base }}demo/
+          VITE_OUT_DIR: dist-demo
+          VITE_CLASSROOM_API_URL: ''
+        run: npm run build:showcase
+
+      - name: Upload Showcase bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: pages-showcase
+          path: dist-demo
+          retention-days: 1
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: [build, build-showcase]
+    steps:
+      - name: Download core Pages bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: pages-core
+          path: dist-pages
+
+      - name: Download Showcase bundle (/demo/)
+        uses: actions/download-artifact@v4
+        with:
+          name: pages-showcase
+          path: dist-pages/demo
+
       - name: Add .nojekyll
         run: touch dist-pages/.nojekyll
 
@@ -76,13 +147,6 @@ jobs:
         with:
           path: dist-pages
 
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
-    needs: build
-    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
