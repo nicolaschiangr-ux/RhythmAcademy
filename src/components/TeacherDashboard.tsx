@@ -24,7 +24,12 @@ import type {
 import type { CloudSettings } from '../classroom/storage';
 import { ClassroomBackendError } from '../classroom/backendClient';
 import { downloadTextFile, gradebookToCSV } from '../classroom/exporters';
-import { parseRhythmPack, serializeRhythmPack } from '../classroom/rhythmpack';
+import {
+  compressPackJson,
+  decompressPackJson,
+  parseRhythmPack,
+  serializeRhythmPack,
+} from '../classroom/rhythmpack';
 import type { LibraryScoreOption } from './RhythmPackModal';
 
 export interface TeacherDashboardProps {
@@ -132,6 +137,9 @@ export function TeacherDashboard({
   const [draftUseMock, setDraftUseMock] = useState(cloudSettings.useLocalMock);
   const [draftApiUrl, setDraftApiUrl] = useState(cloudSettings.apiUrl);
   const [draftApiKey, setDraftApiKey] = useState(cloudSettings.teacherApiKey);
+  const [draftRememberApiKey, setDraftRememberApiKey] = useState(
+    Boolean(cloudSettings.rememberApiKey)
+  );
   const [showApiKey, setShowApiKey] = useState(false);
   const [connectionStatus, setConnectionStatus] = useState<{
     kind: 'ok' | 'error' | 'info';
@@ -208,6 +216,7 @@ export function TeacherDashboard({
     setDraftUseMock(cloudSettings.useLocalMock);
     setDraftApiUrl(cloudSettings.apiUrl);
     setDraftApiKey(cloudSettings.teacherApiKey);
+    setDraftRememberApiKey(Boolean(cloudSettings.rememberApiKey));
   }, [cloudSettings]);
 
   const refreshCourses = useCallback(
@@ -435,7 +444,11 @@ export function TeacherDashboard({
     setAsgTitle(a.title);
     setAsgInstructions(a.instructions);
     setAsgScoreSource('upload');
-    setAsgUploadedPackJson(a.pack_json);
+    try {
+      setAsgUploadedPackJson(decompressPackJson(a.pack_json));
+    } catch {
+      setAsgUploadedPackJson(a.pack_json);
+    }
     setAsgUploadedLabel('Paquete actual cargado');
     setAsgRoleMode(a.role_mode);
     setAsgProfile(a.locked_profile);
@@ -505,39 +518,43 @@ export function TeacherDashboard({
         throw new Error('Carga un archivo .musicxml, .mxl o .rhythmpack o selecciona una partitura de la biblioteca.');
       }
       const parsed = parseRhythmPack(asgUploadedPackJson);
-      return serializeRhythmPack({
-        ...parsed,
-        title: asgTitle.trim() || parsed.title,
-        role_mode: asgRoleMode,
-        locked_profile: asgProfile,
-        locked_tempo_pct: asgTempoPct,
-        max_attempts: asgMaxAttempts,
-        scoring_rule: asgScoringRule,
-      });
+      return compressPackJson(
+        serializeRhythmPack({
+          ...parsed,
+          title: asgTitle.trim() || parsed.title,
+          role_mode: asgRoleMode,
+          locked_profile: asgProfile,
+          locked_tempo_pct: asgTempoPct,
+          max_attempts: asgMaxAttempts,
+          scoring_rule: asgScoringRule,
+        })
+      );
     }
     const lib = libraryScores.find((s) => s.id === asgSelectedLibraryId);
     if (!lib) {
       throw new Error('Selecciona una partitura de la biblioteca.');
     }
-    return serializeRhythmPack({
-      schema_version: '1.0',
-      pack_id: `asg_pack_${Date.now()}`,
-      title: asgTitle.trim() || lib.label,
-      author: courses.find((c) => c.course_id === selectedCourseId)?.teacher_email || 'Docente',
-      role_mode: asgRoleMode,
-      locked_profile: asgProfile,
-      locked_tempo_pct: asgTempoPct,
-      max_attempts: asgMaxAttempts,
-      scoring_rule: asgScoringRule,
-      items: [
-        {
-          id: lib.id,
-          title: lib.label,
-          level: lib.level,
-          musicxml_path_or_inline: lib.xml,
-        },
-      ],
-    });
+    return compressPackJson(
+      serializeRhythmPack({
+        schema_version: '1.0',
+        pack_id: `asg_pack_${Date.now()}`,
+        title: asgTitle.trim() || lib.label,
+        author: courses.find((c) => c.course_id === selectedCourseId)?.teacher_email || 'Docente',
+        role_mode: asgRoleMode,
+        locked_profile: asgProfile,
+        locked_tempo_pct: asgTempoPct,
+        max_attempts: asgMaxAttempts,
+        scoring_rule: asgScoringRule,
+        items: [
+          {
+            id: lib.id,
+            title: lib.label,
+            level: lib.level,
+            musicxml_path_or_inline: lib.xml,
+          },
+        ],
+      })
+    );
   };
 
   const handleSaveAssignment = async (e: FormEvent) => {
@@ -584,6 +601,7 @@ export function TeacherDashboard({
     try {
       await backend.upsertAssignment(effectiveApiKey, {
         ...asg,
+        pack_json: compressPackJson(asg.pack_json),
         status: nextStatus,
       });
       await refreshCourseChildren(selectedCourseId);
@@ -628,6 +646,7 @@ export function TeacherDashboard({
       useLocalMock: draftUseMock,
       apiUrl: trimmedUrl,
       teacherApiKey: draftApiKey.trim(),
+      rememberApiKey: draftRememberApiKey,
     };
     onCloudSettingsChange(next);
     setConnectSeq((s) => s + 1);
@@ -834,6 +853,17 @@ export function TeacherDashboard({
                     {showApiKey ? 'Ocultar' : 'Mostrar'}
                   </button>
                 </div>
+                <label className="cal-checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={draftRememberApiKey}
+                    onChange={(e) => setDraftRememberApiKey(e.target.checked)}
+                  />
+                  <span>
+                    Recordar clave en este equipo (solo PC personal; por defecto se borra al cerrar
+                    la sesión)
+                  </span>
+                </label>
                 {draftUseMock && (
                   <span className="cal-hint">
                     En Modo Demo Local la clave por defecto es{' '}

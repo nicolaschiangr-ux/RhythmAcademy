@@ -236,13 +236,13 @@ pub fn audio_stop_reference_playback(state: State<'_, AppState>) -> Result<Clock
 pub fn audio_set_wait_paused(
     state: State<'_, AppState>,
     paused: bool,
-    _anchor_score_ms: Option<f64>,
+    anchor_score_ms: Option<f64>,
 ) -> Result<(), String> {
     let host = state
         .output_host
         .lock()
         .map_err(lock_err("output_host"))?;
-    host.set_wait_paused(paused);
+    host.set_wait_paused(paused, anchor_score_ms, state.clock.as_ref());
     Ok(())
 }
 
@@ -450,36 +450,18 @@ pub fn audio_tap_calibration(
     Ok(result)
 }
 
-/// Runs native acoustic loopback calibration (placeholder hook returning structured v2 result
-/// when full-duplex WASAPI loopback capture is unavailable).
+/// Runs native acoustic loopback calibration.
+///
+/// Full-duplex WASAPI loopback capture is not yet implemented natively, so this command
+/// returns an explicit error instead of misleading silent calibration data.
 #[tauri::command]
 pub fn audio_run_loopback_calibration(
-    state: State<'_, AppState>,
+    _state: State<'_, AppState>,
 ) -> Result<CalibrationResultV2, String> {
-    let mut cal = state
-        .calibration
-        .lock()
-        .map_err(lock_err("calibration"))?;
-    let locked = cal.data().locked_by_teacher;
-    let res = CalibrationResultV2 {
-        mode: "loopback".to_string(),
-        offset_ms: cal.data().latency_offset_ms,
-        mad_ms: 0.0,
-        iqr_ms: 0.0,
-        std_dev_ms: 0.0,
-        sample_count: 0,
-        device_type: CalibrationDeviceType::Mic,
-        quality: CalibrationQuality::Unstable,
-        warning: Some(
-            "Usa la calibración loopback en el modo Web Audio o ejecuta la calibración acústica manual."
-                .to_string(),
-        ),
-        locked_by_teacher: locked,
-        snr_db: Some(0.0),
-        confidence: Some(0.0),
-        raw_errors_ms: Some(Vec::new()),
-    };
-    Ok(cal.apply_loopback_result(res))
+    Err(
+        "La calibración acústica loopback WASAPI aún no está disponible en el motor nativo de escritorio. Usa la calibración manual por golpes (Solo Oído) o la versión Web Audio."
+            .to_string(),
+    )
 }
 
 /// Sets the calibration device type used for physical latency range validation.
@@ -571,6 +553,10 @@ pub fn audio_set_calibration(
 }
 
 /// Builds and launches the Tauri v2 application runtime.
+///
+/// Packaging note: `bundle.active` in `src-tauri/tauri.conf.json` is kept `false` for fast
+/// local/dev builds; switch it to `true` (with `targets: ["nsis"]`) when producing a Windows
+/// NSIS installer.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app_state = AppState::default();

@@ -1,3 +1,4 @@
+import { gunzipSync, gzipSync, strFromU8, strToU8 } from 'fflate';
 import type {
   DifficultyProfile,
   PedagogicalReport,
@@ -8,6 +9,93 @@ import type {
   StudentItemResult,
   StudentSubmissionJSON,
 } from '../contracts/v2Types';
+
+/** Safe upper bound per Google Sheets cell (actual Sheets limit is 50,000 chars). */
+export const MAX_SHEETS_PACK_CHARS = 48_000;
+/** Prefix marking gzip+Base64 encoded RhythmPack payloads. */
+export const GZIP_PACK_PREFIX = 'gz:';
+
+const BASE64_CHUNK_SIZE = 32_768;
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+  }
+  const chunks: string[] = [];
+  for (let i = 0; i < bytes.length; i += BASE64_CHUNK_SIZE) {
+    const slice = bytes.subarray(i, Math.min(i + BASE64_CHUNK_SIZE, bytes.length));
+    chunks.push(String.fromCharCode(...slice));
+  }
+  return btoa(chunks.join(''));
+}
+
+function base64ToUint8(base64: string): Uint8Array {
+  if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
+    const buf = Buffer.from(base64, 'base64');
+    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+/**
+ * Compresses a serialized RhythmPack JSON string using gzip (level 9) + Base64
+ * with the `gz:` prefix so it fits comfortably inside Google Sheets' 50,000-char cell limit.
+ *
+ * Throws an explicit error if the resulting string still exceeds `MAX_SHEETS_PACK_CHARS` (48,000).
+ */
+export function compressPackJson(raw: string): string {
+  if (typeof raw !== 'string' || raw.trim().length === 0) {
+    throw new Error('El contenido pack_json está vacío.');
+  }
+  const trimmed = raw.trim();
+  if (trimmed.startsWith(GZIP_PACK_PREFIX)) {
+    if (trimmed.length > MAX_SHEETS_PACK_CHARS) {
+      throw new Error(
+        `El paquete comprimido pesa ${trimmed.length.toLocaleString('es-CL')} caracteres y supera el límite seguro de ${MAX_SHEETS_PACK_CHARS.toLocaleString('es-CL')} caracteres por celda en Google Sheets. Divide la obra o reduce el número de ejercicios.`
+      );
+    }
+    return trimmed;
+  }
+
+  const compressedBytes = gzipSync(strToU8(raw), { level: 9 });
+  const encoded = `${GZIP_PACK_PREFIX}${uint8ToBase64(compressedBytes)}`;
+  if (encoded.length > MAX_SHEETS_PACK_CHARS) {
+    throw new Error(
+      `La partitura/paquete aún comprimido pesa ${encoded.length.toLocaleString('es-CL')} caracteres y supera el límite seguro de ${MAX_SHEETS_PACK_CHARS.toLocaleString('es-CL')} caracteres por celda en Google Sheets. Divide la obra o reduce el número de ejercicios.`
+    );
+  }
+  return encoded;
+}
+
+/**
+ * Decompresses a `gz:`-prefixed RhythmPack payload back to JSON text.
+ * Plain JSON strings pass through unchanged for backward compatibility.
+ */
+export function decompressPackJson(raw: string): string {
+  if (typeof raw !== 'string') {
+    throw new Error('El contenido pack_json debe ser una cadena de texto.');
+  }
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith(GZIP_PACK_PREFIX)) {
+    return raw;
+  }
+  const b64 = trimmed.slice(GZIP_PACK_PREFIX.length);
+  if (!b64) {
+    throw new Error('El paquete pack_json comprimido está vacío o dañado.');
+  }
+  try {
+    const bytes = base64ToUint8(b64);
+    return strFromU8(gunzipSync(bytes));
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'Base64/gzip inválido';
+    throw new Error(`No se pudo descomprimir el paquete .rhythmpack: ${detail}`);
+  }
+}
 
 const VALID_PROFILES = new Set<DifficultyProfile>([
   'Estudiante',
@@ -89,9 +177,11 @@ export function parseRhythmPack(raw: string): RhythmPackV1 {
     throw new Error('El archivo .rhythmpack está vacío.');
   }
 
+  const decompressed = decompressPackJson(raw);
+
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = JSON.parse(decompressed);
   } catch (err) {
     const detail = err instanceof Error ? err.message : 'JSON inválido';
     throw new Error(`No se pudo parsear el archivo .rhythmpack: ${detail}`);

@@ -28,7 +28,7 @@ import {
   verifyReceiptSignature,
   buildCanonicalReceiptPayload,
 } from './receiptCrypto';
-import { serializeRhythmPack } from './rhythmpack';
+import { compressPackJson, serializeRhythmPack } from './rhythmpack';
 import type { StorageLike } from './storage';
 
 export const DEMO_JOIN_CODE = 'DEMO-2026';
@@ -417,10 +417,24 @@ export class AppsScriptBackend implements IClassroomBackend {
     assignment: Partial<AssignmentRecord> &
       Pick<AssignmentRecord, 'course_id' | 'unit_id' | 'title' | 'pack_json'>
   ): Promise<AssignmentRecord> {
+    let packedJson: string;
+    try {
+      packedJson = compressPackJson(assignment.pack_json);
+    } catch (err) {
+      return Promise.reject(
+        new ClassroomBackendError(
+          'INVALID_PAYLOAD',
+          err instanceof Error ? err.message : 'pack_json excede el límite permitido.'
+        )
+      );
+    }
     return this.requestPost<AssignmentRecord>({
       action: 'upsert_assignment',
       api_key: apiKey,
-      assignment,
+      assignment: {
+        ...assignment,
+        pack_json: packedJson,
+      },
     });
   }
 
@@ -431,7 +445,7 @@ export class AppsScriptBackend implements IClassroomBackend {
     return this.requestPost<SubmissionRecord[]>({
       action: 'list_submissions',
       api_key: apiKey,
-      filter: filter ?? {},
+      ...(filter ?? {}),
     });
   }
 
@@ -1202,6 +1216,16 @@ export class LocalMockBackend implements IClassroomBackend {
         )
       : -1;
 
+    let packedJson: string;
+    try {
+      packedJson = compressPackJson(assignment.pack_json);
+    } catch (err) {
+      throw new ClassroomBackendError(
+        'INVALID_PAYLOAD',
+        err instanceof Error ? err.message : 'pack_json excede el límite permitido.'
+      );
+    }
+
     const record: AssignmentRecord = {
       assignment_id:
         existingIdx >= 0
@@ -1211,7 +1235,7 @@ export class LocalMockBackend implements IClassroomBackend {
       unit_id: assignment.unit_id,
       title: assignment.title.trim(),
       instructions: (assignment.instructions ?? '').trim(),
-      pack_json: assignment.pack_json,
+      pack_json: packedJson,
       role_mode: assignment.role_mode ?? 'assessment',
       locked_profile: assignment.locked_profile ?? 'Académico',
       locked_tempo_pct: Math.max(

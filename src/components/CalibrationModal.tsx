@@ -110,7 +110,7 @@ export function CalibrationModal({
 
     const lockState = loadTeacherLockState();
     setLocked(lockState.locked || engine.isTeacherLocked());
-    setHasPin(Boolean(lockState.pin));
+    setHasPin(Boolean(lockState.pinHash));
     setPinInput('');
     setLockMessage(null);
     setPresets(loadTeacherPresets());
@@ -183,13 +183,15 @@ export function CalibrationModal({
         setLockMessage('Define un PIN de al menos 4 dígitos/caracteres para bloquear.');
         return;
       }
+      const prevLock = loadTeacherLockState();
       const nextState = saveTeacherLockState({
         locked: true,
-        pin: trimmed || loadTeacherLockState().pin,
+        pin: trimmed || null,
+        pinHash: trimmed ? null : prevLock.pinHash,
       });
-      engine.setTeacherLock(true, nextState.pin ?? undefined);
+      engine.setTeacherLock(true, trimmed || undefined);
       setLocked(true);
-      setHasPin(Boolean(nextState.pin));
+      setHasPin(Boolean(nextState.pinHash));
       setPinInput('');
       setLockMessage('Candado activado: los estudiantes solo pueden visualizar el offset.');
     } else {
@@ -197,7 +199,12 @@ export function CalibrationModal({
         setLockMessage('PIN incorrecto. El offset permanece bloqueado.');
         return;
       }
-      saveTeacherLockState({ locked: false, pin: loadTeacherLockState().pin });
+      const prevLock = loadTeacherLockState();
+      saveTeacherLockState({
+        locked: false,
+        pin: null,
+        pinHash: prevLock.pinHash,
+      });
       engine.setTeacherLock(false, trimmed || undefined);
       setLocked(false);
       setPinInput('');

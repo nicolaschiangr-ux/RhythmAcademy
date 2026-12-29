@@ -58,6 +58,16 @@ impl MasterAudioClock {
         self.samples_played.store(0, Ordering::Release);
     }
 
+    /// Repositions the sample counter to match `ms` milliseconds using the active sample rate.
+    ///
+    /// Used when anchoring Wait Mode transport to a specific score timestamp.
+    pub fn set_position_ms(&self, ms: f64) {
+        let clamped_ms = if ms.is_finite() { ms.max(0.0) } else { 0.0 };
+        let sr = self.sample_rate.load(Ordering::Acquire).max(1) as f64;
+        let samples = ((clamped_ms * sr) / 1000.0).round() as u64;
+        self.samples_played.store(samples, Ordering::Release);
+    }
+
     /// Marks the hardware output stream as running or stopped.
     pub fn set_running(&self, running: bool) {
         self.is_running.store(running, Ordering::Release);
@@ -214,5 +224,19 @@ mod tests {
         assert_eq!(reset_snap.samples_played, 0);
         assert_eq!(reset_snap.sample_rate, 44_100);
         assert!(!reset_snap.is_running);
+    }
+
+    #[test]
+    fn anchors_position_ms_accurately() {
+        let clock = MasterAudioClock::new(48_000);
+        clock.set_position_ms(1_250.0);
+        assert_eq!(clock.snapshot().samples_played, 60_000);
+        assert!((clock.raw_now_ms() - 1_250.0).abs() < 1e-6);
+
+        // Negative or non-finite values clamp safely to 0.
+        clock.set_position_ms(-42.0);
+        assert_eq!(clock.snapshot().samples_played, 0);
+        clock.set_position_ms(f64::NAN);
+        assert_eq!(clock.snapshot().samples_played, 0);
     }
 }

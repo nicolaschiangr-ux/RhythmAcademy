@@ -26,15 +26,11 @@ class ApiError_ extends Error {
 /**
  * HTTP GET handler.
  *
- * Supported actions:
+ * Supported actions (public read-only):
  * - health
  * - verify (public)
- * - course_analytics (teacher)
- * - list_courses (teacher)
- * - list_units (teacher)
- * - list_assignments (teacher)
- * - list_submissions (teacher)
- * - list_audit_log (teacher)
+ *
+ * All teacher actions require HTTP POST so credentials are never placed in URLs.
  *
  * @param {GoogleAppsScript.Events.DoGet} e
  * @returns {GoogleAppsScript.Content.TextOutput}
@@ -49,32 +45,6 @@ function doGet(e) {
         return ok_(handleHealth_());
       case 'verify':
         return ok_(handleVerify_(params.code || params.receipt_code || ''));
-      case 'list_courses':
-        requireTeacherAuth_(params.api_key);
-        return ok_(handleListCourses_());
-      case 'list_units':
-        requireTeacherAuth_(params.api_key);
-        return ok_(handleListUnits_(params.course_id));
-      case 'list_assignments':
-        requireTeacherAuth_(params.api_key);
-        return ok_(handleListAssignments_(params.course_id));
-      case 'list_submissions':
-        requireTeacherAuth_(params.api_key);
-        return ok_(
-          handleListSubmissions_({
-            course_id: params.course_id,
-            unit_id: params.unit_id,
-            assignment_id: params.assignment_id,
-            student_email: params.student_email,
-            receipt_code: params.receipt_code,
-          })
-        );
-      case 'course_analytics':
-        requireTeacherAuth_(params.api_key);
-        return ok_(handleCourseAnalytics_(params.course_id));
-      case 'list_audit_log':
-        requireTeacherAuth_(params.api_key);
-        return ok_(handleListAuditLog_(params.limit));
       default:
         throw new ApiError_('INVALID_PAYLOAD', 'Acción GET no soportada: ' + action);
     }
@@ -137,17 +107,19 @@ function doPost(e) {
       case 'upsert_assignment':
         requireTeacherAuth_(body.api_key);
         return ok_(withScriptLock_(function () { return handleUpsertAssignment_(body); }));
-      case 'list_submissions':
+      case 'list_submissions': {
         requireTeacherAuth_(body.api_key);
+        const f = body.filter && typeof body.filter === 'object' ? body.filter : body;
         return ok_(
           handleListSubmissions_({
-            course_id: body.course_id,
-            unit_id: body.unit_id,
-            assignment_id: body.assignment_id,
-            student_email: body.student_email,
-            receipt_code: body.receipt_code,
+            course_id: f.course_id,
+            unit_id: f.unit_id,
+            assignment_id: f.assignment_id,
+            student_email: f.student_email,
+            receipt_code: f.receipt_code,
           })
         );
+      }
       case 'course_analytics':
         requireTeacherAuth_(body.api_key);
         return ok_(handleCourseAnalytics_(body.course_id));

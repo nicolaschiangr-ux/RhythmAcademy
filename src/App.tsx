@@ -53,7 +53,7 @@ import {
   RhythmPackModal,
   type LibraryScoreOption,
 } from './components/RhythmPackModal';
-import { parseRhythmPack } from './classroom/rhythmpack';
+import { decompressPackJson, parseRhythmPack } from './classroom/rhythmpack';
 import {
   appendPracticeHistory,
   clearPracticeHistory,
@@ -1169,7 +1169,7 @@ export default function App() {
   const handleStartCloudAssignment = useCallback(
     (assignment: AssignmentRecord) => {
       try {
-        const parsedPack = parseRhythmPack(assignment.pack_json);
+        const parsedPack = parseRhythmPack(decompressPackJson(assignment.pack_json));
         const firstItem = parsedPack.items[0];
         if (!firstItem) {
           setScoreError('La asignación no contiene ninguna partitura válida.');

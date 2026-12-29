@@ -6,8 +6,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import createVerovioModule from 'verovio/wasm';
-import { VerovioToolkit, type VerovioTimemapEntry } from 'verovio/esm';
+import type { VerovioToolkit, VerovioTimemapEntry } from 'verovio/esm';
 import type { RehearsalMark, ScoreIR } from '@rhythm-academy/score-compiler';
 import type { EventJudgment, VisualFeedbackStatus } from '@rhythm-academy/judge-core';
 
@@ -62,8 +61,13 @@ let cachedToolkit: VerovioToolkit | null = null;
 async function getVerovioToolkit(): Promise<VerovioToolkit> {
   if (cachedToolkit) return cachedToolkit;
   if (!sharedModulePromise) {
-    sharedModulePromise = createVerovioModule().then((module) => {
-      const tk = new VerovioToolkit(module);
+    sharedModulePromise = Promise.all([
+      import('verovio/wasm'),
+      import('verovio/esm'),
+    ]).then(async ([wasmMod, esmMod]) => {
+      const createModule = wasmMod.default;
+      const module = await createModule();
+      const tk = new esmMod.VerovioToolkit(module);
       cachedToolkit = tk;
       return tk;
     });
@@ -251,6 +255,7 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
     const svgHostRef = useRef<HTMLDivElement | null>(null);
     const playheadRef = useRef<HTMLDivElement | null>(null);
 
+    const [engineLoading, setEngineLoading] = useState<boolean>(() => !cachedToolkit);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [svgMarkup, setSvgMarkup] = useState<string>('');
@@ -468,6 +473,34 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
       },
       [scoreIr, classroomMode, zoomMode]
     );
+
+    // Lazy-load Verovio WASM chunk on mount
+    useEffect(() => {
+      if (cachedToolkit) {
+        setEngineLoading(false);
+        return;
+      }
+      let cancelled = false;
+      setEngineLoading(true);
+      getVerovioToolkit()
+        .then((tk) => {
+          if (cancelled) return;
+          setVerovioVersion(tk.getVersion());
+          setEngineLoading(false);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          const message =
+            err instanceof Error
+              ? err.message
+              : 'No se pudo inicializar el motor Verovio WASM.';
+          setError(message);
+          setEngineLoading(false);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }, []);
 
     // Precompute eventId -> passIndex map whenever scoreIr changes
     useEffect(() => {
@@ -866,21 +899,25 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
           </div>
         )}
 
-        {loading && (
+        {(engineLoading || loading) && (
           <div className="score-placeholder">
             <span className="score-spinner" />
-            <span>Compilando notación SMuFL con Verovio WASM…</span>
+            <span>
+              {engineLoading
+                ? 'Cargando motor de notación Verovio WASM…'
+                : 'Compilando notación SMuFL con Verovio WASM…'}
+            </span>
           </div>
         )}
 
-        {!loading && error && (
+        {!engineLoading && !loading && error && (
           <div className="score-error">
             <strong>Error de notación</strong>
             <p>{error}</p>
           </div>
         )}
 
-        {!loading && !error && !svgMarkup && (
+        {!engineLoading && !loading && !error && !svgMarkup && (
           <div className="score-placeholder">
             <p className="score-empty-title">Sin partitura seleccionada</p>
             <p className="score-empty-sub">

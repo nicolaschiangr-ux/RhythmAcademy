@@ -18,6 +18,15 @@ export default defineConfig({
   build: {
     target: 'esnext',
     outDir: process.env.VITE_OUT_DIR || 'dist',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/verovio')) {
+            return 'verovio';
+          }
+        },
+      },
+    },
   },
   optimizeDeps: {
     exclude: ['verovio'],

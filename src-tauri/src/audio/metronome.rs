@@ -627,6 +627,7 @@ pub struct MetronomeEngine {
     last_trigger_sample: Option<u64>,
     shared_last_click_sample: Option<Arc<AtomicU64>>,
     shared_wait_paused: Option<Arc<AtomicBool>>,
+    shared_anchor_score_ms_bits: Option<Arc<AtomicU64>>,
 }
 
 impl MetronomeEngine {
@@ -695,6 +696,7 @@ impl MetronomeEngine {
             last_trigger_sample: None,
             shared_last_click_sample: None,
             shared_wait_paused: None,
+            shared_anchor_score_ms_bits: None,
         }
     }
 
@@ -707,6 +709,59 @@ impl MetronomeEngine {
         self.shared_last_click_sample = Some(last_click_sample);
         self.shared_wait_paused = Some(wait_paused);
         self
+    }
+
+    /// Attaches a lock-free atomic slot carrying pending Wait Mode `score_ms` anchor (`f64::to_bits`, or `u64::MAX` when empty).
+    pub fn with_wait_anchor(mut self, anchor_bits: Arc<AtomicU64>) -> Self {
+        self.shared_anchor_score_ms_bits = Some(anchor_bits);
+        self
+    }
+
+    /// Anchors engine playback position, beat schedule cursor, and reference cursor to `score_ms`.
+    ///
+    /// Returns the absolute target session time in milliseconds (including count-in).
+    pub fn seek_to_score_ms(&mut self, score_ms: f64) -> f64 {
+        let clamped_score_ms = if score_ms.is_finite() {
+            score_ms.max(0.0)
+        } else {
+            0.0
+        };
+        let count_in_ms = self.count_in_duration_ms();
+        let target_ms = count_in_ms + (clamped_score_ms / self.speed_factor);
+        let target_sample = ((target_ms * (self.sample_rate as f64)) / 1000.0)
+            .round()
+            .max(0.0) as u64;
+        self.current_sample = target_sample;
+
+        let count_in_subdivs =
+            (self.count_in_beats as u64) * (self.subdivisions_per_beat as u64);
+        if self.beat_schedule.is_some() {
+            self.subdivision_index = count_in_subdivs;
+            self.next_trigger_sample =
+                (count_in_subdivs as f64) * self.subdivision_step_samples;
+            if let Some(ref schedule) = self.beat_schedule {
+                let idx = schedule
+                    .iter()
+                    .position(|ev| ev.time_ms + 1e-6 >= clamped_score_ms)
+                    .unwrap_or(schedule.len());
+                self.next_schedule_idx = idx;
+            }
+        } else {
+            let step = self.subdivision_step_samples.max(1.0);
+            let idx = ((target_sample as f64) / step).ceil().max(0.0) as u64;
+            self.subdivision_index = idx;
+            self.next_trigger_sample = (idx as f64) * step;
+        }
+
+        if let Some(ref ref_sched) = self.reference_schedule {
+            let idx = ref_sched
+                .iter()
+                .position(|ev| ev.time_ms + 1e-6 >= clamped_score_ms)
+                .unwrap_or(ref_sched.len());
+            self.next_ref_idx = idx;
+        }
+
+        target_ms
     }
 
     /// Returns the total count of triggered click events (for telemetry/tests).
@@ -885,6 +940,12 @@ impl MetronomeEngine {
     /// Renders a single mono sample and advances the internal sample counter by 1 (unless Wait Mode paused).
     #[inline]
     pub fn render_sample(&mut self) -> f32 {
+        if let Some(ref slot) = self.shared_anchor_score_ms_bits {
+            let bits = slot.swap(u64::MAX, Ordering::AcqRel);
+            if bits != u64::MAX {
+                self.seek_to_score_ms(f64::from_bits(bits));
+            }
+        }
         self.check_triggers();
         let mut sum = 0.0f32;
         for voice in &mut self.voices {
@@ -1100,5 +1161,60 @@ mod tests {
             peak = peak.max(engine.render_sample().abs());
         }
         assert!(peak > 0.1, "expected audible melodic tone, peak={peak}");
+    }
+
+    #[test]
+    fn seek_to_score_ms_and_atomic_wait_anchor_reposition_cursors() {
+        let sr = 48_000;
+        let anchor_bits = Arc::new(AtomicU64::new(u64::MAX));
+        let last_click = Arc::new(AtomicU64::new(u64::MAX));
+        let wait_paused = Arc::new(AtomicBool::new(false));
+        let config = MetronomeConfig {
+            enabled: true,
+            bpm: 120.0,
+            speed_factor: 0.5,
+            accent_pattern: vec![AccentLevel::Strong],
+            subdivisions_per_beat: 1,
+            count_in_beats: 2, // at 120 BPM * 0.5 = 2000 ms count-in
+            beat_schedule: Some(vec![
+                ScheduledBeat {
+                    time_ms: 0.0,
+                    accent: AccentLevel::Strong,
+                    muted: false,
+                    measure_index: Some(1),
+                },
+                ScheduledBeat {
+                    time_ms: 500.0,
+                    accent: AccentLevel::Medium,
+                    muted: false,
+                    measure_index: Some(1),
+                },
+                ScheduledBeat {
+                    time_ms: 1_000.0,
+                    accent: AccentLevel::Weak,
+                    muted: false,
+                    measure_index: Some(2),
+                },
+            ]),
+            ..Default::default()
+        };
+        let mut engine = MetronomeEngine::new(sr, config)
+            .with_shared_controls(last_click, wait_paused)
+            .with_wait_anchor(Arc::clone(&anchor_bits));
+
+        // Anchor to score_ms = 500.0 -> target = 2000 + 500 / 0.5 = 3000 ms (144_000 samples).
+        let target_ms = engine.seek_to_score_ms(500.0);
+        assert!((target_ms - 3_000.0).abs() < 1e-6);
+        assert_eq!(engine.current_sample, 144_000);
+        assert_eq!(engine.next_schedule_idx, 1);
+
+        engine.render_sample();
+        assert_eq!(engine.last_trigger_accent(), Some(AccentLevel::Medium));
+
+        // Now anchor via atomic slot to score_ms = 1_000.0 -> next render_sample consumes it.
+        anchor_bits.store(1_000.0_f64.to_bits(), Ordering::Release);
+        engine.render_sample();
+        assert_eq!(anchor_bits.load(Ordering::Acquire), u64::MAX);
+        assert_eq!(engine.last_trigger_accent(), Some(AccentLevel::Weak));
     }
 }

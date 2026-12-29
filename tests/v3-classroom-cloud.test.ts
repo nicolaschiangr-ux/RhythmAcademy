@@ -23,11 +23,30 @@ import {
   verifyReceiptSignature,
 } from '../src/classroom/receiptCrypto';
 import {
+  AppsScriptBackend,
   ClassroomBackendError,
   DEMO_JOIN_CODE,
   DEMO_TEACHER_API_KEY,
   LocalMockBackend,
 } from '../src/classroom/backendClient';
+import {
+  GZIP_PACK_PREFIX,
+  MAX_SHEETS_PACK_CHARS,
+  compressPackJson,
+  decompressPackJson,
+  parseRhythmPack,
+  serializeRhythmPack,
+} from '../src/classroom/rhythmpack';
+import {
+  STORAGE_KEYS,
+  hashTeacherPin,
+  loadCloudSettings,
+  loadTeacherLockState,
+  saveCloudSettings,
+  saveTeacherLockState,
+  verifyTeacherLockPin,
+  type StorageLike,
+} from '../src/classroom/storage';
 import {
   enqueueOfflineSubmission,
   flushSyncQueue,
@@ -39,7 +58,6 @@ import {
   buildCertificationReceiptHTML,
   gradebookToCSV,
 } from '../src/classroom/exporters';
-import type { StorageLike } from '../src/classroom/storage';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 const APPS_SCRIPT_DIR = path.join(REPO_ROOT, 'backend', 'apps-script');
@@ -1166,5 +1184,444 @@ describe('Phase 3 — CI/CD Workflows & Build Scripts', () => {
     const desktopWf = fs.readFileSync(desktopWfPath, 'utf8');
     expect(desktopWf).toContain('--features tauri/custom-protocol');
     expect(desktopWf).toMatch(/VITE_APP_ROLE|build:\$\{\{\s*matrix\.role\s*\}\}/);
+  });
+});
+
+function createAppsScriptRouterSandbox(options: {
+  teacherApiKey: string;
+  hmacSecret: string;
+  tables: Record<string, unknown[][]>;
+}) {
+  const schemaSrc = fs.readFileSync(path.join(APPS_SCRIPT_DIR, 'SchemaSetup.gs'), 'utf8');
+  const cryptoSrc = fs.readFileSync(path.join(APPS_SCRIPT_DIR, 'CryptoReceipt.gs'), 'utf8');
+  const codeSrc = fs.readFileSync(path.join(APPS_SCRIPT_DIR, 'Code.gs'), 'utf8');
+
+  const props = new Map<string, string>([
+    ['TEACHER_API_KEY', options.teacherApiKey],
+    ['HMAC_SECRET', options.hmacSecret],
+  ]);
+
+  const makeSheet = (name: string) => {
+    const getRows = () => {
+      if (!options.tables[name]) options.tables[name] = [];
+      return options.tables[name];
+    };
+    return {
+      getLastRow: () => getRows().length,
+      getMaxRows: () => Math.max(getRows().length + 10, 100),
+      insertRowAfter: () => undefined,
+      getRange(row: number, col: number, numRows = 1, numCols = 1) {
+        const rows = getRows();
+        return {
+          setNumberFormat() {
+            return this;
+          },
+          getValues() {
+            const out: unknown[][] = [];
+            for (let r = 0; r < numRows; r += 1) {
+              const srcRow = rows[row - 1 + r] ?? [];
+              const sliced: unknown[] = [];
+              for (let c = 0; c < numCols; c += 1) {
+                sliced.push(srcRow[col - 1 + c] ?? '');
+              }
+              out.push(sliced);
+            }
+            return out;
+          },
+          setValues(vals: unknown[][]) {
+            for (let r = 0; r < vals.length; r += 1) {
+              const targetIdx = row - 1 + r;
+              while (rows.length <= targetIdx) rows.push([]);
+              for (let c = 0; c < vals[r].length; c += 1) {
+                rows[targetIdx][col - 1 + c] = vals[r][c];
+              }
+            }
+          },
+        };
+      },
+    };
+  };
+
+  const context = vm.createContext({
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: (k: string) => props.get(k) ?? null,
+      }),
+    },
+    SpreadsheetApp: {
+      getActiveSpreadsheet: () => ({
+        getSheetByName: (name: string) => (options.tables[name] ? makeSheet(name) : null),
+      }),
+    },
+    LockService: {
+      getScriptLock: () => ({
+        waitLock: () => undefined,
+        releaseLock: () => undefined,
+      }),
+    },
+    ContentService: {
+      MimeType: { JSON: 'application/json' },
+      createTextOutput: (text: string) => ({
+        _text: text,
+        setMimeType() {
+          return this;
+        },
+        getContent() {
+          return this._text;
+        },
+      }),
+    },
+    Utilities: {
+      Charset: { UTF_8: 'UTF_8' },
+      getUuid: () => crypto.randomUUID(),
+      computeHmacSha256Signature(payload: string, secret: string): number[] {
+        const buf = crypto
+          .createHmac('sha256', Buffer.from(String(secret), 'utf8'))
+          .update(Buffer.from(String(payload), 'utf8'))
+          .digest();
+        return Array.from(buf, (b) => (b > 127 ? b - 256 : b));
+      },
+    },
+    Logger: { log: () => undefined },
+  });
+
+  vm.runInContext(schemaSrc, context, { filename: 'SchemaSetup.gs' });
+  vm.runInContext(cryptoSrc, context, { filename: 'CryptoReceipt.gs' });
+  vm.runInContext(codeSrc, context, { filename: 'Code.gs' });
+
+  return {
+    doPost(rawJson: string) {
+      const out = context.doPost({ postData: { contents: rawJson } }) as {
+        getContent(): string;
+      };
+      return JSON.parse(out.getContent()) as {
+        ok: boolean;
+        data?: unknown;
+        error?: { code: string; message: string };
+      };
+    },
+    doGet(parameter: Record<string, string>) {
+      const out = context.doGet({ parameter }) as {
+        getContent(): string;
+      };
+      return JSON.parse(out.getContent()) as {
+        ok: boolean;
+        data?: unknown;
+        error?: { code: string; message: string };
+      };
+    },
+  };
+}
+
+describe('v3.1 Fixes — listSubmissions Filter, Sheets Compression & Shared-PC Security', () => {
+  it('AppsScriptBackend.listSubmissions sends root-level filters that Code.gs doPost filters accurately (plus legacy filter compatibility)', async () => {
+    const apiKey = 'teacher-secret-key-v31';
+    const subCols = [...SHEET_COLUMNS.Submissions];
+    const rowFromObj = (obj: Record<string, unknown>) =>
+      subCols.map((col) => (obj[col] === undefined ? '' : obj[col]));
+
+    const seededRows: unknown[][] = [
+      subCols,
+      rowFromObj({
+        submission_id: 'sub_1',
+        client_submission_uuid: 'uuid-1',
+        receipt_code: 'RA-2026-AAAA-1111',
+        hmac_signature: 'a'.repeat(64),
+        assignment_id: 'asg_A',
+        course_id: 'crs_1',
+        unit_id: 'unit_1',
+        student_email: 'ana@edu.cl',
+        student_name: 'Ana Uno',
+        attempt_number: 1,
+        total_score: 90,
+        centered_score: 95,
+        mean_offset_ms: -2,
+        std_dev_ms: 8,
+        tendency: 'balanced',
+        structural_error_count: 0,
+        pitch_accuracy_pct: 98,
+        weakest_measures_json: '[]',
+        summary_json: '{}',
+        client_app_version: '3.0.0',
+        server_timestamp_iso: '2026-12-28T10:00:00.000Z',
+        email_status: 'sent',
+      }),
+      rowFromObj({
+        submission_id: 'sub_2',
+        client_submission_uuid: 'uuid-2',
+        receipt_code: 'RA-2026-BBBB-2222',
+        hmac_signature: 'b'.repeat(64),
+        assignment_id: 'asg_B',
+        course_id: 'crs_1',
+        unit_id: 'unit_2',
+        student_email: 'luis@edu.cl',
+        student_name: 'Luis Dos',
+        attempt_number: 1,
+        total_score: 82,
+        centered_score: 88,
+        mean_offset_ms: 5,
+        std_dev_ms: 12,
+        tendency: 'dragging',
+        structural_error_count: 1,
+        pitch_accuracy_pct: null,
+        weakest_measures_json: '[]',
+        summary_json: '{}',
+        client_app_version: '3.0.0',
+        server_timestamp_iso: '2026-12-28T11:00:00.000Z',
+        email_status: 'sent',
+      }),
+      rowFromObj({
+        submission_id: 'sub_3',
+        client_submission_uuid: 'uuid-3',
+        receipt_code: 'RA-2026-CCCC-3333',
+        hmac_signature: 'c'.repeat(64),
+        assignment_id: 'asg_C',
+        course_id: 'crs_2',
+        unit_id: 'unit_9',
+        student_email: 'ana@edu.cl',
+        student_name: 'Ana Uno',
+        attempt_number: 1,
+        total_score: 94,
+        centered_score: 97,
+        mean_offset_ms: -1,
+        std_dev_ms: 6,
+        tendency: 'balanced',
+        structural_error_count: 0,
+        pitch_accuracy_pct: 99,
+        weakest_measures_json: '[]',
+        summary_json: '{}',
+        client_app_version: '3.0.0',
+        server_timestamp_iso: '2026-12-28T12:00:00.000Z',
+        email_status: 'sent',
+      }),
+    ];
+
+    const sandbox = createAppsScriptRouterSandbox({
+      teacherApiKey: apiKey,
+      hmacSecret: 'hmac-secret-v31',
+      tables: {
+        Courses: [[...SHEET_COLUMNS.Courses]],
+        Units: [[...SHEET_COLUMNS.Units]],
+        Assignments: [[...SHEET_COLUMNS.Assignments]],
+        Students: [[...SHEET_COLUMNS.Students]],
+        Submissions: seededRows,
+        AuditLog: [[...SHEET_COLUMNS.AuditLog]],
+      },
+    });
+
+    const capturedBodies: Record<string, unknown>[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const rawBody = String(init?.body ?? '{}');
+      capturedBodies.push(JSON.parse(rawBody) as Record<string, unknown>);
+      const envelope = sandbox.doPost(rawBody);
+      return new Response(JSON.stringify(envelope), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    try {
+      const client = new AppsScriptBackend('https://script.google.com/macros/s/demo/exec');
+
+      const byCourse = await client.listSubmissions(apiKey, { course_id: 'crs_1' });
+      expect(byCourse.map((s) => s.submission_id)).toEqual(['sub_2', 'sub_1']);
+      expect(capturedBodies[0].course_id).toBe('crs_1');
+      expect(capturedBodies[0].filter).toBeUndefined();
+
+      const byAssignment = await client.listSubmissions(apiKey, { assignment_id: 'asg_B' });
+      expect(byAssignment.map((s) => s.submission_id)).toEqual(['sub_2']);
+
+      const byEmail = await client.listSubmissions(apiKey, {
+        student_email: '  ANA@EDU.CL ',
+      });
+      expect(byEmail.map((s) => s.submission_id)).toEqual(['sub_3', 'sub_1']);
+
+      const byReceipt = await client.listSubmissions(apiKey, {
+        receipt_code: 'ra-2026-bbbb-2222',
+      });
+      expect(byReceipt.map((s) => s.submission_id)).toEqual(['sub_2']);
+
+      const combined = await client.listSubmissions(apiKey, {
+        course_id: 'crs_1',
+        student_email: 'ana@edu.cl',
+      });
+      expect(combined.map((s) => s.submission_id)).toEqual(['sub_1']);
+
+      // Legacy nested `{ filter: { ... } }` format remains supported
+      const legacyResp = sandbox.doPost(
+        JSON.stringify({
+          action: 'list_submissions',
+          api_key: apiKey,
+          filter: { assignment_id: 'asg_C' },
+        })
+      );
+      expect(legacyResp.ok).toBe(true);
+      expect((legacyResp.data as SubmissionRecord[]).map((s) => s.submission_id)).toEqual([
+        'sub_3',
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('Code.gs doGet only allows health and verify and contains no api_key handling', () => {
+    const codeSrc = fs.readFileSync(path.join(APPS_SCRIPT_DIR, 'Code.gs'), 'utf8');
+    const doGetMatch = codeSrc.match(/function\s+doGet\s*\([^)]*\)\s*\{[\s\S]*?\n\}/);
+    expect(doGetMatch).not.toBeNull();
+    expect(doGetMatch![0]).not.toContain('api_key');
+
+    const sandbox = createAppsScriptRouterSandbox({
+      teacherApiKey: 'secret-key',
+      hmacSecret: 'hmac-secret',
+      tables: {
+        Courses: [[...SHEET_COLUMNS.Courses]],
+        Units: [[...SHEET_COLUMNS.Units]],
+        Assignments: [[...SHEET_COLUMNS.Assignments]],
+        Students: [[...SHEET_COLUMNS.Students]],
+        Submissions: [[...SHEET_COLUMNS.Submissions]],
+        AuditLog: [[...SHEET_COLUMNS.AuditLog]],
+      },
+    });
+
+    expect(sandbox.doGet({ action: 'health' }).ok).toBe(true);
+    expect(sandbox.doGet({ action: 'verify', code: 'RA-2026-AAAA-BBBB' }).ok).toBe(true);
+
+    for (const forbiddenAction of [
+      'list_courses',
+      'list_units',
+      'list_assignments',
+      'list_submissions',
+      'course_analytics',
+      'list_audit_log',
+    ]) {
+      const resp = sandbox.doGet({ action: forbiddenAction, api_key: 'secret-key' });
+      expect(resp.ok).toBe(false);
+      expect(resp.error?.code).toBe('INVALID_PAYLOAD');
+    }
+  });
+
+  it('compressPackJson/decompressPackJson handle gz: round-trip, plain JSON compatibility, and >48,000 char limit', async () => {
+    const samplePackJson = serializeRhythmPack({
+      schema_version: '1.0',
+      pack_id: 'pack_compress_test',
+      title: 'Partitura Compresión Gzip',
+      author: 'Docente',
+      role_mode: 'assessment',
+      locked_profile: 'Académico',
+      locked_tempo_pct: 100,
+      max_attempts: 2,
+      scoring_rule: 'best_of_n',
+      items: [
+        {
+          id: 'item_1',
+          title: 'Ejercicio Largo',
+          level: 'Intermedio',
+          musicxml_path_or_inline: '<score-partwise>'.repeat(2500) + '</score-partwise>',
+        },
+      ],
+    });
+
+    expect(samplePackJson.length).toBeGreaterThan(20_000);
+    const compressed = compressPackJson(samplePackJson);
+    expect(compressed.startsWith(GZIP_PACK_PREFIX)).toBe(true);
+    expect(compressed.length).toBeLessThan(samplePackJson.length / 5);
+    expect(decompressPackJson(compressed)).toBe(samplePackJson);
+
+    // Idempotent when already compressed
+    expect(compressPackJson(compressed)).toBe(compressed);
+
+    // parseRhythmPack transparently supports both gz: and plain JSON
+    expect(parseRhythmPack(compressed).pack_id).toBe('pack_compress_test');
+    expect(parseRhythmPack(samplePackJson).pack_id).toBe('pack_compress_test');
+    expect(decompressPackJson(samplePackJson)).toBe(samplePackJson);
+
+    // Incompressible pseudo-random payload exceeding 48,000 chars even after gzip must throw clearly
+    const oversizedBytes = crypto.randomBytes(40_000).toString('base64');
+    expect(() => compressPackJson(oversizedBytes)).toThrow(
+      new RegExp(MAX_SHEETS_PACK_CHARS.toLocaleString('es-CL'))
+    );
+
+    const backend = new LocalMockBackend({ storage: createMemoryStorage() });
+    await expect(
+      backend.upsertAssignment(DEMO_TEACHER_API_KEY, {
+        course_id: 'crs_demo_2026',
+        unit_id: 'unit_demo_1',
+        title: 'Demasiado grande',
+        pack_json: oversizedBytes,
+      })
+    ).rejects.toMatchObject({
+      code: 'INVALID_PAYLOAD',
+    });
+  });
+
+  it('storage.ts isolates teacherApiKey to sessionStorage by default and hashes teacher PIN with SHA-256', () => {
+    const local = createMemoryStorage();
+    const session = createMemoryStorage();
+
+    // Default: sessionStorage only (safe for shared lab PCs)
+    saveCloudSettings(
+      {
+        apiUrl: 'https://script.google.com/macros/s/test/exec',
+        teacherApiKey: 'ephemeral-teacher-key',
+        useLocalMock: false,
+      },
+      local,
+      session
+    );
+    expect(session.getItem(STORAGE_KEYS.TEACHER_API_KEY_SESSION)).toBe(
+      'ephemeral-teacher-key'
+    );
+    const storedLocalDefault = JSON.parse(
+      local.getItem(STORAGE_KEYS.CLOUD_SETTINGS) ?? '{}'
+    ) as { teacherApiKey?: string; rememberApiKey?: boolean };
+    expect(storedLocalDefault.teacherApiKey).toBe('');
+    expect(storedLocalDefault.rememberApiKey).toBe(false);
+    expect(loadCloudSettings(local, session).teacherApiKey).toBe('ephemeral-teacher-key');
+
+    // Simulating tab/session close clears sessionStorage
+    session.removeItem(STORAGE_KEYS.TEACHER_API_KEY_SESSION);
+    expect(loadCloudSettings(local, session).teacherApiKey).toBe('');
+
+    // Explicit rememberApiKey: persists in localStorage
+    saveCloudSettings(
+      {
+        apiUrl: 'https://script.google.com/macros/s/test/exec',
+        teacherApiKey: 'personal-pc-key',
+        useLocalMock: false,
+        rememberApiKey: true,
+      },
+      local,
+      session
+    );
+    expect(session.getItem(STORAGE_KEYS.TEACHER_API_KEY_SESSION)).toBeNull();
+    const storedLocalRemember = JSON.parse(
+      local.getItem(STORAGE_KEYS.CLOUD_SETTINGS) ?? '{}'
+    ) as { teacherApiKey?: string; rememberApiKey?: boolean };
+    expect(storedLocalRemember.teacherApiKey).toBe('personal-pc-key');
+    expect(storedLocalRemember.rememberApiKey).toBe(true);
+    expect(loadCloudSettings(local, session).teacherApiKey).toBe('personal-pc-key');
+
+    // Teacher lock PIN stored exclusively as SHA-256 hash matching Node crypto byte-for-byte
+    const pin = '4829-Rhythm!';
+    const expectedHash = `sha256:${crypto.createHash('sha256').update(pin, 'utf8').digest('hex')}`;
+    expect(hashTeacherPin(pin)).toBe(expectedHash);
+
+    const lockStore = createMemoryStorage();
+    const savedLock = saveTeacherLockState({ locked: true, pin }, lockStore);
+    expect(savedLock.pin).toBeNull();
+    expect(savedLock.pinHash).toBe(expectedHash);
+
+    const rawPersisted = lockStore.getItem(STORAGE_KEYS.TEACHER_LOCK) ?? '';
+    expect(rawPersisted).not.toContain(pin);
+    expect(rawPersisted).toContain(expectedHash);
+
+    expect(loadTeacherLockState(lockStore)).toEqual({
+      locked: true,
+      pin: null,
+      pinHash: expectedHash,
+    });
+    expect(verifyTeacherLockPin(pin, lockStore)).toBe(true);
+    expect(verifyTeacherLockPin('wrong-pin', lockStore)).toBe(false);
   });
 });

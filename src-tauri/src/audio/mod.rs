@@ -31,6 +31,9 @@ pub struct AudioOutputHost {
     last_session: Option<AudioSessionInfo>,
     last_click_sample: Arc<AtomicU64>,
     wait_paused: Arc<AtomicBool>,
+    pending_anchor_score_ms_bits: Arc<AtomicU64>,
+    active_speed_factor: f64,
+    active_count_in_ms: f64,
 }
 
 impl Default for AudioOutputHost {
@@ -47,6 +50,9 @@ impl AudioOutputHost {
             last_session: None,
             last_click_sample: Arc::new(AtomicU64::new(u64::MAX)),
             wait_paused: Arc::new(AtomicBool::new(false)),
+            pending_anchor_score_ms_bits: Arc::new(AtomicU64::new(u64::MAX)),
+            active_speed_factor: 1.0,
+            active_count_in_ms: 0.0,
         }
     }
 
@@ -55,8 +61,23 @@ impl AudioOutputHost {
         Arc::clone(&self.last_click_sample)
     }
 
-    /// Pauses or resumes output scheduling for Wait Mode.
-    pub fn set_wait_paused(&self, paused: bool) {
+    /// Pauses or resumes output scheduling for Wait Mode, optionally anchoring `score_ms`.
+    pub fn set_wait_paused(
+        &self,
+        paused: bool,
+        anchor_score_ms: Option<f64>,
+        clock: &MasterAudioClock,
+    ) {
+        if let Some(score_ms) = anchor_score_ms {
+            if score_ms.is_finite() {
+                let clamped = score_ms.max(0.0);
+                self.pending_anchor_score_ms_bits
+                    .store(clamped.to_bits(), Ordering::Release);
+                let speed = self.active_speed_factor.max(0.01);
+                let target_ms = self.active_count_in_ms + (clamped / speed);
+                clock.set_position_ms(target_ms);
+            }
+        }
         self.wait_paused.store(paused, Ordering::Release);
     }
 
@@ -85,10 +106,24 @@ impl AudioOutputHost {
         self.stop(clock.as_ref());
         self.last_click_sample.store(u64::MAX, Ordering::Release);
         self.wait_paused.store(false, Ordering::Release);
+        self.pending_anchor_score_ms_bits
+            .store(u64::MAX, Ordering::Release);
+
+        let speed_factor = metronome_config.speed_factor.clamp(0.40, 1.20);
+        let bpm = metronome_config.bpm.clamp(20.0, 360.0);
+        let count_in_ms = metronome_config
+            .count_in_duration_ms_override
+            .map(|ms| ms.max(0.0))
+            .unwrap_or_else(|| {
+                (metronome_config.count_in_beats as f64) * 60_000.0 / (bpm * speed_factor)
+            });
+        self.active_speed_factor = speed_factor;
+        self.active_count_in_ms = count_in_ms;
 
         let last_click_sample = Arc::clone(&self.last_click_sample);
         let wait_paused = Arc::clone(&self.wait_paused);
         let wait_paused_stream = Arc::clone(&wait_paused);
+        let pending_anchor = Arc::clone(&self.pending_anchor_score_ms_bits);
         let (ready_tx, ready_rx) = mpsc::channel::<Result<AudioSessionInfo, String>>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
 
@@ -122,7 +157,8 @@ impl AudioOutputHost {
                 clock.reset(sample_rate);
 
                 let engine = MetronomeEngine::new(sample_rate, metronome_config)
-                    .with_shared_controls(last_click_sample, wait_paused);
+                    .with_shared_controls(last_click_sample, wait_paused)
+                    .with_wait_anchor(pending_anchor);
                 let stream_result = match sample_format {
                     cpal::SampleFormat::F32 => {
                         build_typed_output_stream::<f32, _>(
