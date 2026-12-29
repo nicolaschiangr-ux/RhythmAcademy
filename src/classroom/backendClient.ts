@@ -1448,9 +1448,340 @@ export class LocalMockBackend implements IClassroomBackend {
   }
 }
 
+export type ClassroomBackendProvider = 'auto' | 'apps-script' | 'cloudflare-d1';
+
+/**
+ * Detects whether an endpoint URL targets a Cloudflare Workers + D1 + R2 backend.
+ */
+export function isCloudflareBackendUrl(apiUrl: string): boolean {
+  const trimmed = apiUrl.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'script.google.com' ||
+      host.endsWith('.script.google.com') ||
+      host === 'script.googleusercontent.com' ||
+      host.endsWith('.script.googleusercontent.com')
+    ) {
+      return false;
+    }
+    if (host.endsWith('.workers.dev') || host.startsWith('cf-') || host.includes('.r2.') || host.includes('cloudflare')) {
+      return true;
+    }
+    const backendParam = (parsed.searchParams.get('backend') ?? '').toLowerCase();
+    const providerParam = (parsed.searchParams.get('provider') ?? '').toLowerCase();
+    if (
+      backendParam === 'cloudflare' ||
+      backendParam === 'cloudflare-d1' ||
+      providerParam === 'cloudflare' ||
+      providerParam === 'cloudflare-d1'
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return /\.workers\.dev(?:\/|\?|$)/i.test(trimmed);
+  }
+}
+
+/**
+ * HTTP client for the free-tier Cloudflare Workers + D1 (SQLite) + R2 backend.
+ * Uses JSON POST payloads with explicit CORS and X-Teacher-Api-Key headers.
+ * `.rhythmpack` assets are stored in R2 (no Google Sheets 48k cell size limit).
+ */
+export class CloudflareD1Backend implements IClassroomBackend {
+  readonly mode = 'cloudflare-d1' as const;
+  private readonly apiUrl: string;
+
+  constructor(apiUrl: string) {
+    this.apiUrl = apiUrl.trim().replace(/\/+$/, '');
+  }
+
+  private assertConfigured(): string {
+    if (!this.apiUrl) {
+      throw new ClassroomBackendError(
+        'SERVER_MISCONFIGURED',
+        'No se ha configurado la URL del Worker de Cloudflare.'
+      );
+    }
+    return this.apiUrl;
+  }
+
+  private async requestPost<T>(
+    body: Record<string, unknown>,
+    apiKey?: string
+  ): Promise<T> {
+    const url = this.assertConfigured();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json; charset=utf-8',
+    };
+    if (apiKey && apiKey.trim().length > 0) {
+      headers['X-Teacher-Api-Key'] = apiKey.trim();
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      });
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'Fallo de red';
+      throw new ClassroomBackendError(
+        'NETWORK_ERROR',
+        `No se pudo conectar con el servidor Cloudflare: ${detail}`
+      );
+    }
+
+    let envelope: ApiEnvelope<T>;
+    try {
+      envelope = (await response.json()) as ApiEnvelope<T>;
+    } catch {
+      throw new ClassroomBackendError(
+        'NETWORK_ERROR',
+        `Respuesta inválida del Worker Cloudflare (HTTP ${response.status}).`
+      );
+    }
+
+    if (!envelope || typeof envelope !== 'object') {
+      throw new ClassroomBackendError(
+        'NETWORK_ERROR',
+        `Error HTTP ${response.status} al comunicarse con el Worker Cloudflare.`
+      );
+    }
+
+    if (!envelope.ok) {
+      const code = normalizeErrorCode(envelope.error?.code);
+      const message =
+        envelope.error?.message || `Error del servidor Cloudflare (${code}).`;
+      throw new ClassroomBackendError(code, message);
+    }
+
+    return envelope.data as T;
+  }
+
+  private async requestGet<T>(params: Record<string, string>): Promise<T> {
+    const base = this.assertConfigured();
+    const qs = new URLSearchParams(params).toString();
+    const sep = base.includes('?') ? '&' : '?';
+
+    let response: Response;
+    try {
+      response = await fetch(`${base}${sep}${qs}`, {
+        method: 'GET',
+      });
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'Fallo de red';
+      throw new ClassroomBackendError(
+        'NETWORK_ERROR',
+        `No se pudo conectar con el servidor Cloudflare: ${detail}`
+      );
+    }
+
+    let envelope: ApiEnvelope<T>;
+    try {
+      envelope = (await response.json()) as ApiEnvelope<T>;
+    } catch {
+      throw new ClassroomBackendError(
+        'NETWORK_ERROR',
+        `Respuesta inválida del Worker Cloudflare (HTTP ${response.status}).`
+      );
+    }
+
+    if (!envelope || typeof envelope !== 'object') {
+      throw new ClassroomBackendError(
+        'NETWORK_ERROR',
+        `Error HTTP ${response.status} al consultar el Worker Cloudflare.`
+      );
+    }
+
+    if (!envelope.ok) {
+      const code = normalizeErrorCode(envelope.error?.code);
+      const message =
+        envelope.error?.message || `Error del servidor Cloudflare (${code}).`;
+      throw new ClassroomBackendError(code, message);
+    }
+
+    return envelope.data as T;
+  }
+
+  joinCourse(params: {
+    joinCode: string;
+    studentEmail: string;
+    studentName: string;
+  }): Promise<StudentCourseView> {
+    return this.requestPost<StudentCourseView>({
+      action: 'join_course',
+      join_code: params.joinCode,
+      student_email: params.studentEmail,
+      student_name: params.studentName,
+    });
+  }
+
+  submitAttempt(payload: SubmissionPayload): Promise<SubmissionReceipt> {
+    return this.requestPost<SubmissionReceipt>({
+      action: 'submit',
+      ...payload,
+    });
+  }
+
+  verifyReceipt(receiptCode: string): Promise<ReceiptVerificationResult> {
+    return this.requestGet<ReceiptVerificationResult>({
+      action: 'verify',
+      code: receiptCode.trim().toUpperCase(),
+    });
+  }
+
+  listCourses(apiKey: string): Promise<CourseRecord[]> {
+    return this.requestPost<CourseRecord[]>(
+      { action: 'list_courses' },
+      apiKey
+    );
+  }
+
+  upsertCourse(
+    apiKey: string,
+    course: Partial<CourseRecord> &
+      Pick<CourseRecord, 'name' | 'academic_year' | 'teacher_email'>
+  ): Promise<CourseRecord> {
+    return this.requestPost<CourseRecord>(
+      { action: 'upsert_course', course },
+      apiKey
+    );
+  }
+
+  listUnits(apiKey: string, courseId: string): Promise<UnitRecord[]> {
+    return this.requestPost<UnitRecord[]>(
+      { action: 'list_units', course_id: courseId },
+      apiKey
+    );
+  }
+
+  upsertUnit(
+    apiKey: string,
+    unit: Partial<UnitRecord> & Pick<UnitRecord, 'course_id' | 'title'>
+  ): Promise<UnitRecord> {
+    return this.requestPost<UnitRecord>(
+      { action: 'upsert_unit', unit },
+      apiKey
+    );
+  }
+
+  listAssignments(apiKey: string, courseId: string): Promise<AssignmentRecord[]> {
+    return this.requestPost<AssignmentRecord[]>(
+      { action: 'list_assignments', course_id: courseId },
+      apiKey
+    );
+  }
+
+  upsertAssignment(
+    apiKey: string,
+    assignment: Partial<AssignmentRecord> &
+      Pick<AssignmentRecord, 'course_id' | 'unit_id' | 'title' | 'pack_json'>
+  ): Promise<AssignmentRecord> {
+    if (!assignment.pack_json || assignment.pack_json.trim().length === 0) {
+      return Promise.reject(
+        new ClassroomBackendError(
+          'INVALID_PAYLOAD',
+          'pack_json no puede estar vacío.'
+        )
+      );
+    }
+    return this.requestPost<AssignmentRecord>(
+      { action: 'upsert_assignment', assignment },
+      apiKey
+    );
+  }
+
+  uploadPack(
+    apiKey: string,
+    courseId: string,
+    assignmentId: string,
+    packJson: string
+  ): Promise<{ pack_r2_key: string; size_bytes: number }> {
+    return this.requestPost<{ pack_r2_key: string; size_bytes: number }>(
+      {
+        action: 'upload_pack',
+        course_id: courseId,
+        assignment_id: assignmentId,
+        pack_json: packJson,
+      },
+      apiKey
+    );
+  }
+
+  async downloadPack(packR2Key: string): Promise<string> {
+    const base = this.assertConfigured();
+    const qs = new URLSearchParams({
+      action: 'download_pack',
+      key: packR2Key,
+    }).toString();
+    const sep = base.includes('?') ? '&' : '?';
+
+    let response: Response;
+    try {
+      response = await fetch(`${base}${sep}${qs}`, { method: 'GET' });
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'Fallo de red';
+      throw new ClassroomBackendError(
+        'NETWORK_ERROR',
+        `No se pudo descargar el paquete desde R2: ${detail}`
+      );
+    }
+
+    if (!response.ok) {
+      let message = `Error HTTP ${response.status} al descargar el paquete desde R2.`;
+      let code: ClassroomBackendErrorCode = 'NETWORK_ERROR';
+      try {
+        const envelope = (await response.json()) as ApiEnvelope<unknown>;
+        if (envelope && envelope.ok === false) {
+          code = normalizeErrorCode(envelope.error?.code);
+          message = envelope.error?.message || message;
+        }
+      } catch {
+        // Keep HTTP fallback message
+      }
+      throw new ClassroomBackendError(code, message);
+    }
+
+    return response.text();
+  }
+
+  listSubmissions(
+    apiKey: string,
+    filter?: SubmissionFilter
+  ): Promise<SubmissionRecord[]> {
+    return this.requestPost<SubmissionRecord[]>(
+      { action: 'list_submissions', ...(filter ?? {}) },
+      apiKey
+    );
+  }
+
+  getCourseAnalytics(
+    apiKey: string,
+    courseId: string
+  ): Promise<CourseAnalyticsResponse> {
+    return this.requestPost<CourseAnalyticsResponse>(
+      { action: 'course_analytics', course_id: courseId },
+      apiKey
+    );
+  }
+
+  listAuditLog(apiKey: string, limit = 100): Promise<AuditLogRecord[]> {
+    return this.requestPost<AuditLogRecord[]>(
+      { action: 'list_audit_log', limit },
+      apiKey
+    );
+  }
+}
+
 export interface CreateClassroomBackendOptions {
   apiUrl?: string;
   useLocalMock?: boolean;
+  backendProvider?: ClassroomBackendProvider;
   storage?: StorageLike;
   mockHmacSecret?: string;
   mockTeacherApiKey?: string;
@@ -1458,7 +1789,7 @@ export interface CreateClassroomBackendOptions {
 }
 
 /**
- * Factory selecting between AppsScriptBackend and LocalMockBackend cleanly.
+ * Factory selecting cleanly between LocalMockBackend, CloudflareD1Backend, and AppsScriptBackend.
  */
 export function createClassroomBackend(
   options?: CreateClassroomBackendOptions
@@ -1471,6 +1802,13 @@ export function createClassroomBackend(
       mockTeacherApiKey: options?.mockTeacherApiKey,
       libraryScores: options?.libraryScores,
     });
+  }
+  const provider = options?.backendProvider ?? 'auto';
+  if (
+    provider === 'cloudflare-d1' ||
+    (provider === 'auto' && isCloudflareBackendUrl(apiUrl))
+  ) {
+    return new CloudflareD1Backend(apiUrl);
   }
   return new AppsScriptBackend(apiUrl);
 }

@@ -376,7 +376,7 @@ export interface RoleCapabilities {
 }
 
 export interface IClassroomBackend {
-  readonly mode: 'apps-script' | 'local-mock';
+  readonly mode: 'apps-script' | 'cloudflare-d1' | 'local-mock';
   joinCourse(params: {
     joinCode: string;
     studentEmail: string;

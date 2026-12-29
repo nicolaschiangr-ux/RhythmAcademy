@@ -1,0 +1,31 @@
+# RhythmAcademy Classroom Cloud — Cloudflare Workers (Free Tier)
+# Docs: https://developers.cloudflare.com/workers/wrangler/configuration/
+# Deploy guide: ../../docs/DEPLOY_CLOUDFLARE_FREE.md
+
+name = "rhythm-academy-classroom"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+# D1 (SQLite) Free Tier: 5M row reads/day, 100k row writes/day, 5 GB storage.
+# Run `npx wrangler d1 create rhythm-academy-classroom-db` and paste the database_id below.
+[[d1_databases]]
+binding = "DB"
+database_name = "rhythm-academy-classroom-db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+# R2 Object Storage Free Tier: 10 GB storage, 1M Class A ops/mo, 10M Class B ops/mo, $0 egress.
+# Run `npx wrangler r2 bucket create rhythm-academy-packs` before deploying.
+[[r2_buckets]]
+binding = "PACKS"
+bucket_name = "rhythm-academy-packs"
+
+# Non-secret configuration only.
+# NEVER put HMAC_SECRET, TEACHER_API_KEY, EMAIL_RELAY_URL or EMAIL_RELAY_SECRET in this file!
+# Configure secrets exclusively via:
+#   npx wrangler secret put HMAC_SECRET
+#   npx wrangler secret put TEACHER_API_KEY
+#   npx wrangler secret put EMAIL_RELAY_URL      # optional free Apps Script email relay
+#   npx wrangler secret put EMAIL_RELAY_SECRET   # optional shared secret for email relay
+[vars]
+CORS_ALLOWED_ORIGINS = "*"
+APP_VERSION = "3.0.0"

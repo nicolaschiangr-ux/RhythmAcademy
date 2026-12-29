@@ -21,6 +21,7 @@ export interface CloudSettings {
   teacherApiKey: string;
   useLocalMock: boolean;
   rememberApiKey?: boolean;
+  backendProvider?: 'auto' | 'apps-script' | 'cloudflare-d1';
 }
 
 export interface StudentCloudSession {
@@ -442,11 +443,18 @@ export function loadCloudSettings(
   const teacherApiKey = sessionKey || localKey;
   const useLocalMock =
     typeof parsed.useLocalMock === 'boolean' ? parsed.useLocalMock : apiUrl.length === 0;
+  const backendProvider =
+    parsed.backendProvider === 'apps-script' ||
+    parsed.backendProvider === 'cloudflare-d1' ||
+    parsed.backendProvider === 'auto'
+      ? parsed.backendProvider
+      : undefined;
   return {
     apiUrl,
     teacherApiKey,
     useLocalMock,
     rememberApiKey,
+    ...(backendProvider ? { backendProvider } : {}),
   };
 }
 
@@ -456,11 +464,18 @@ export function saveCloudSettings(
   sessionStorage?: StorageLike
 ): CloudSettings {
   const rememberApiKey = Boolean(settings.rememberApiKey);
+  const backendProvider =
+    settings.backendProvider === 'apps-script' ||
+    settings.backendProvider === 'cloudflare-d1' ||
+    settings.backendProvider === 'auto'
+      ? settings.backendProvider
+      : undefined;
   const normalized: CloudSettings = {
     apiUrl: settings.apiUrl.trim(),
     teacherApiKey: settings.teacherApiKey.trim(),
     useLocalMock: Boolean(settings.useLocalMock),
     rememberApiKey,
+    ...(backendProvider ? { backendProvider } : {}),
   };
   const store = getSafeStorage(storage);
   const sessionStore = getSafeSessionStorage(sessionStorage);
@@ -469,6 +484,7 @@ export function saveCloudSettings(
     teacherApiKey: rememberApiKey ? normalized.teacherApiKey : '',
     useLocalMock: normalized.useLocalMock,
     rememberApiKey,
+    ...(backendProvider ? { backendProvider } : {}),
   };
   try {
     store.setItem(STORAGE_KEYS.CLOUD_SETTINGS, JSON.stringify(persistedLocal));
