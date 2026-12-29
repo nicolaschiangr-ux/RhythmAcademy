@@ -1,6 +1,11 @@
 node_modules/
 dist/
+dist-pages/
+release-out/
 src-tauri/target/
+.env
+.env.local
+.env.*.local
 *.log
 .DS_Store
 Thumbs.db
