@@ -1,7 +1,7 @@
 {
   "name": "rhythm-academy",
   "private": true,
-  "version": "1.0.0",
+  "version": "3.0.0",
   "type": "module",
   "workspaces": [
     "packages/*"
@@ -15,7 +15,9 @@
     "build:teacher": "node scripts/build-role.mjs teacher",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "version:check": "node scripts/version-sync.mjs --check",
+    "version:bump": "node scripts/version-sync.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.1.1",

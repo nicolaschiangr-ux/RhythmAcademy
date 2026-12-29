@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -40,9 +40,14 @@ const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, '..');
 const isWin = process.platform === 'win32';
 
+const pkgVersion = JSON.parse(
+  readFileSync(path.join(repoRoot, 'package.json'), 'utf8')
+).version;
+
 const env = {
   ...process.env,
   VITE_APP_ROLE: role,
+  VITE_APP_VERSION: process.env.VITE_APP_VERSION || String(pkgVersion || '3.0.0'),
 };
 
 function resolveBin(name) {
@@ -66,12 +71,19 @@ function resolveBin(name) {
 
 function runTool(name, args) {
   const { command, prefixArgs } = resolveBin(name);
-  const result = spawnSync(command, [...prefixArgs, ...args], {
-    cwd: repoRoot,
-    env,
-    stdio: 'inherit',
-    shell: isWin,
-  });
+  const allArgs = [...prefixArgs, ...args];
+  const result = isWin
+    ? spawnSync([command, ...allArgs].join(' '), {
+        cwd: repoRoot,
+        env,
+        stdio: 'inherit',
+        shell: true,
+      })
+    : spawnSync(command, allArgs, {
+        cwd: repoRoot,
+        env,
+        stdio: 'inherit',
+      });
 
   if (result.error) {
     console.error(`[build-role] Error ejecutando ${name}:`, result.error.message);
@@ -89,7 +101,7 @@ function runTool(name, args) {
 }
 
 console.log(
-  `[build-role] role=${role} mode=${isDev ? 'dev' : 'build'} base=${env.VITE_BASE_PATH || './'} outDir=${env.VITE_OUT_DIR || 'dist'}`
+  `[build-role] role=${role} version=${env.VITE_APP_VERSION} mode=${isDev ? 'dev' : 'build'} base=${env.VITE_BASE_PATH || './'} outDir=${env.VITE_OUT_DIR || 'dist'}`
 );
 
 if (isDev) {
