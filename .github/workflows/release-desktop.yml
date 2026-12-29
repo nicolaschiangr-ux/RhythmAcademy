@@ -32,6 +32,21 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Check monorepo version sync
+        run: npm run version:check
+
+      - name: Verify release tag matches package.json version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $pkgVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tagVersion = "${{ github.ref_name }}".TrimStart('v')
+          if ($tagVersion -ne $pkgVersion) {
+            Write-Error "Tag ${{ github.ref_name }} does not match package.json version ($pkgVersion). Run 'npm run version:bump -- $tagVersion' first."
+            exit 1
+          }
+          Write-Output "Tag and manifest version verified: v$pkgVersion"
+
       - name: Run TypeScript/Vitest tests
         run: npm test
 
