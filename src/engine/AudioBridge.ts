@@ -182,6 +182,7 @@ export interface IAudioEngine {
   setEchoGateMs(ms: number): void;
   setMetronome(muted: boolean, gain?: number): void;
   previewClick(accent?: AccentWeight): void;
+  triggerVirtualNote(midiNote: number, type: 'onset' | 'release', velocityNorm?: number): void;
   listMidiPorts(): Promise<MidiPortInfo[]>;
   connectMidi(portId: string | null): Promise<void>;
   startMic(): Promise<boolean>;
@@ -1506,6 +1507,61 @@ class WebAudioEngine implements IAudioEngine {
     this.workletNode?.port.postMessage({ type: 'preview-click', accent });
   }
 
+  triggerVirtualNote(midiNote: number, type: 'onset' | 'release', velocityNorm = 0.76): void {
+    const safeMidi = Math.max(0, Math.min(127, Math.round(midiNote)));
+    const safeVel = Math.max(0.05, Math.min(1, velocityNorm));
+    const shouldPreviewSound = !(this.inputSource === 'microphone' && this.isPlaying);
+
+    if (shouldPreviewSound) {
+      void this.init().then(() => {
+        if (!this.workletNode) return;
+        if (type === 'onset') {
+          this.workletNode.port.postMessage({
+            type: 'preview-note-on',
+            midi: safeMidi,
+            velocityNorm: safeVel,
+          });
+        } else {
+          this.workletNode.port.postMessage({
+            type: 'preview-note-off',
+            midi: safeMidi,
+          });
+        }
+      });
+    }
+
+    const freqHz = 440 * Math.pow(2, (safeMidi - 69) / 12);
+    const rawAudioMs = this.getPreciseAudioTimeMs();
+    if (type === 'onset') {
+      this.pitchListeners.forEach((cb) =>
+        cb({
+          frequencyHz: freqHz,
+          midiNote: safeMidi,
+          centsOff: 0,
+          clarity: 1,
+          audioTimeSec: rawAudioMs / 1000,
+        })
+      );
+    }
+
+    if (!this.isPlaying) return;
+    const sessionTimestampMs = this.mapAudioMsToSessionMs(rawAudioMs);
+    const event: UserInputEvent = {
+      timestamp_ms: sessionTimestampMs,
+      type,
+      velocity_norm: type === 'onset' ? safeVel : 0,
+      midi_note: safeMidi,
+      source: 'midi',
+      ...(type === 'onset'
+        ? {
+            pitch_hz: freqHz,
+            pitch_cents_off: 0,
+          }
+        : {}),
+    };
+    this.inputListeners.forEach((cb) => cb(event));
+  }
+
   async listMidiPorts(): Promise<MidiPortInfo[]> {
     if (typeof navigator === 'undefined' || typeof navigator.requestMIDIAccess !== 'function') {
       return [];
@@ -2338,6 +2394,41 @@ class TauriAudioEngine implements IAudioEngine {
 
   previewClick(_accent?: AccentWeight): void {
     // Optional preview click
+  }
+
+  triggerVirtualNote(midiNote: number, type: 'onset' | 'release', velocityNorm = 0.76): void {
+    const safeMidi = Math.max(0, Math.min(127, Math.round(midiNote)));
+    const safeVel = Math.max(0.05, Math.min(1, velocityNorm));
+    const freqHz = 440 * Math.pow(2, (safeMidi - 69) / 12);
+    const sessionTimestampMs = this.getSessionRealTimeMs();
+
+    if (type === 'onset') {
+      this.pitchListeners.forEach((cb) =>
+        cb({
+          frequencyHz: freqHz,
+          midiNote: safeMidi,
+          centsOff: 0,
+          clarity: 1,
+          audioTimeSec: sessionTimestampMs / 1000,
+        })
+      );
+    }
+
+    if (!this.isPlaying) return;
+    const event: UserInputEvent = {
+      timestamp_ms: sessionTimestampMs,
+      type,
+      velocity_norm: type === 'onset' ? safeVel : 0,
+      midi_note: safeMidi,
+      source: 'midi',
+      ...(type === 'onset'
+        ? {
+            pitch_hz: freqHz,
+            pitch_cents_off: 0,
+          }
+        : {}),
+    };
+    this.inputListeners.forEach((cb) => cb(event));
   }
 
   async listMidiPorts(): Promise<MidiPortInfo[]> {

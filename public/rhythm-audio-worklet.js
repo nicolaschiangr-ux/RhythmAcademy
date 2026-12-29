@@ -40,9 +40,18 @@ const DECAY_BY_ACCENT = {
 };
 
 const YIN_WINDOW_SIZE = 2048;
-const YIN_HOP_SIZE = 512;
+const YIN_HOP_SIZE = 256;
 const YIN_MIN_FREQ = 65;
 const YIN_MAX_FREQ = 1200;
+const LEGATO_MIN_CLARITY = 0.80;
+const LEGATO_DELTA_CENTS = 60.0;
+const LEGATO_CANDIDATE_TOLERANCE_CENTS = 45.0;
+const LEGATO_SUSTAIN_MS = 40.0;
+const STABLE_WINDOW_START_MS = 40.0;
+const STABLE_WINDOW_END_MS = 20.0;
+const STABLE_WINDOW_MIN_SAMPLES = 3;
+const ACTIVE_PITCH_CAP = 512;
+const CANDIDATE_PITCH_CAP = 32;
 
 class RhythmAudioProcessor extends AudioWorkletProcessor {
   constructor() {
@@ -119,6 +128,8 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
         pitchSweepStart: 220,
         pitchSweepEnd: 148,
         accentBoost: 1,
+        previewMidi: -1,
+        sustainHold: false,
       });
     }
 
@@ -196,6 +207,26 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
     this.yinCmndf = new Float64Array(this.yinTauMax + 1);
     this.lastPitch = null;
     this.maxPitchAgeFrames = Math.floor(sampleRate * 0.12); // 120 ms
+
+    // Pre-allocated pitch-driven legato onset & median cents stabilization buffers (zero GC)
+    this.activePitchTimesMs = new Float64Array(ACTIVE_PITCH_CAP);
+    this.activePitchCents = new Float64Array(ACTIVE_PITCH_CAP);
+    this.activePitchCount = 0;
+    this.activePitchRefCents = 0;
+    this.activeNoteOnsetFrame = 0;
+    this.activeNoteOnsetVelocity = 0.7;
+    this.activePitchSortBuf = new Float64Array(ACTIVE_PITCH_CAP);
+
+    this.candActive = false;
+    this.candStartFrame = 0;
+    this.candRefCents = 0;
+    this.candCents = new Float64Array(CANDIDATE_PITCH_CAP);
+    this.candTimesMs = new Float64Array(CANDIDATE_PITCH_CAP);
+    this.candCount = 0;
+    this.candRmsSum = 0;
+    this.candPeak = 0;
+    this.yinWindowMs = (YIN_WINDOW_SIZE / sampleRate) * 1000;
+    this.legatoSustainFrames = Math.floor(sampleRate * (LEGATO_SUSTAIN_MS / 1000));
 
     // Handle control messages from main thread
     this.port.onmessage = (event) => this.handleMessage(event.data);
@@ -386,6 +417,23 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
         break;
       }
 
+      case 'preview-note-on': {
+        const midi = Number(msg.midi);
+        const velocityNorm = Math.max(0.1, Math.min(1, Number(msg.velocityNorm) || 0.75));
+        if (Number.isFinite(midi)) {
+          this.triggerPreviewNoteOn(midi, velocityNorm);
+        }
+        break;
+      }
+
+      case 'preview-note-off': {
+        const midi = Number(msg.midi);
+        if (Number.isFinite(midi)) {
+          this.triggerPreviewNoteOff(midi);
+        }
+        break;
+      }
+
       case 'set-mic-enabled': {
         this.micEnabled = Boolean(msg.enabled);
         if (!this.micEnabled) {
@@ -461,6 +509,153 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
     this.pitchRingPos = 0;
     this.pitchHopCounter = 0;
     this.lastPitch = null;
+    this.activePitchCount = 0;
+    this.activePitchRefCents = 0;
+    this.candActive = false;
+    this.candCount = 0;
+    this.candRmsSum = 0;
+    this.candPeak = 0;
+  }
+
+  resetCandidateState() {
+    this.candActive = false;
+    this.candCount = 0;
+    this.candRmsSum = 0;
+    this.candPeak = 0;
+  }
+
+  medianFromSlice(buf, count) {
+    if (count <= 0) return 0;
+    for (let i = 0; i < count; i++) {
+      this.activePitchSortBuf[i] = buf[i];
+    }
+    const slice = this.activePitchSortBuf.subarray(0, count);
+    slice.sort();
+    const mid = count >> 1;
+    if (count % 2 === 1) return slice[mid];
+    return 0.5 * (slice[mid - 1] + slice[mid]);
+  }
+
+  computeActiveNoteMedianPitch(releaseFrame) {
+    if (this.activePitchCount === 0) {
+      if (this.lastPitch && releaseFrame - this.lastPitch.frame <= this.maxPitchAgeFrames) {
+        return {
+          frequencyHz: this.lastPitch.frequencyHz,
+          midiNote: this.lastPitch.midiNote,
+          centsOff: this.lastPitch.centsOff,
+        };
+      }
+      return null;
+    }
+
+    const onsetMs = (this.activeNoteOnsetFrame / sampleRate) * 1000;
+    const releaseMs = (releaseFrame / sampleRate) * 1000;
+    const winStartMs = onsetMs + STABLE_WINDOW_START_MS;
+    const winEndMs = releaseMs - STABLE_WINDOW_END_MS;
+
+    let innerCount = 0;
+    if (winEndMs >= winStartMs) {
+      for (let i = 0; i < this.activePitchCount; i++) {
+        const t = this.activePitchTimesMs[i];
+        if (t >= winStartMs && t <= winEndMs) {
+          this.activePitchSortBuf[innerCount++] = this.activePitchCents[i];
+        }
+      }
+    }
+
+    let medExactCents;
+    if (innerCount >= STABLE_WINDOW_MIN_SAMPLES) {
+      const slice = this.activePitchSortBuf.subarray(0, innerCount);
+      slice.sort();
+      const mid = innerCount >> 1;
+      medExactCents = innerCount % 2 === 1 ? slice[mid] : 0.5 * (slice[mid - 1] + slice[mid]);
+    } else {
+      medExactCents = this.medianFromSlice(this.activePitchCents, this.activePitchCount);
+    }
+
+    const exactMidi = medExactCents / 100;
+    const midiNote = Math.max(0, Math.min(127, Math.round(exactMidi)));
+    const centsOff = Math.round((exactMidi - midiNote) * 1000) / 10;
+    const frequencyHz = 440 * Math.pow(2, (exactMidi - 69) / 12);
+    return { frequencyHz, midiNote, centsOff };
+  }
+
+  emitMicRelease(frame) {
+    const payload = {
+      type: 'mic-input',
+      audioTimeSec: frame / sampleRate,
+      eventType: 'release',
+      velocityNorm: 0,
+    };
+    if (this.melodicPitchEnabled) {
+      const stabilized = this.computeActiveNoteMedianPitch(frame);
+      if (stabilized) {
+        payload.pitchHz = stabilized.frequencyHz;
+        payload.midiNote = stabilized.midiNote;
+        payload.centsOff = stabilized.centsOff;
+      }
+    }
+    this.activePitchCount = 0;
+    this.activePitchRefCents = 0;
+    this.port.postMessage(payload);
+  }
+
+  triggerPreviewNoteOn(midi, velocityNorm) {
+    let slot = null;
+    for (let i = 0; i < this.refVoices.length; i++) {
+      if (this.refVoices[i].active && this.refVoices[i].previewMidi === midi) {
+        slot = this.refVoices[i];
+        break;
+      }
+    }
+    if (!slot) {
+      for (let i = 0; i < this.refVoices.length; i++) {
+        if (!this.refVoices[i].active) {
+          slot = this.refVoices[i];
+          break;
+        }
+      }
+    }
+    if (!slot) slot = this.refVoices[0];
+
+    const freq = 440 * Math.pow(2, (midi - 69) / 12);
+    slot.active = true;
+    slot.kind = 'melodic';
+    slot.previewMidi = midi;
+    slot.sustainHold = true;
+    slot.ageFrames = 0;
+    slot.accentBoost = 1;
+    slot.phase = 0;
+    slot.phaseInc = (2 * Math.PI * freq) / sampleRate;
+    slot.phase2 = 0;
+    slot.phaseInc2 = (2 * Math.PI * freq * 2) / sampleRate;
+    slot.phase3 = 0;
+    slot.phaseInc3 = (2 * Math.PI * freq * 3) / sampleRate;
+    slot.attackFrames = Math.max(16, Math.floor(0.01 * sampleRate));
+    slot.noteFrames = Math.floor(sampleRate * 8);
+    slot.releaseFrames = Math.max(64, Math.floor(0.09 * sampleRate));
+    slot.totalFrames = slot.noteFrames + slot.releaseFrames;
+    slot.sustainLevel = 0.65;
+    slot.env = 1.0;
+    slot.decay = Math.exp(-1.0 / (0.16 * sampleRate));
+    slot.sustainEnv = 1.0;
+    slot.sustainDecay = Math.exp(-1.0 / (3.0 * sampleRate));
+    slot.harmEnv = 1.0;
+    slot.harmDecay = Math.exp(-1.0 / (0.24 * sampleRate));
+    slot.releaseStartAmp = 0.65;
+    slot.gain = 0.34 * velocityNorm;
+  }
+
+  triggerPreviewNoteOff(midi) {
+    for (let i = 0; i < this.refVoices.length; i++) {
+      const v = this.refVoices[i];
+      if (v.active && v.previewMidi === midi && v.sustainHold) {
+        v.sustainHold = false;
+        v.releaseStartAmp = (v.sustainLevel + (1 - v.sustainLevel) * v.env) * v.sustainEnv;
+        v.noteFrames = Math.max(v.attackFrames, v.ageFrames);
+        v.totalFrames = v.noteFrames + v.releaseFrames;
+      }
+    }
   }
 
   triggerClick(accent, offsetFrames, blockStartFrame) {
@@ -522,6 +717,8 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
     slot.active = true;
     slot.ageFrames = -Math.max(0, Math.floor(offsetFrames));
     slot.accentBoost = accentBoost;
+    slot.previewMidi = -1;
+    slot.sustainHold = false;
 
     if (ev.isMelodic && typeof ev.midi === 'number' && Number.isFinite(ev.midi)) {
       const freq = 440 * Math.pow(2, (ev.midi - 69) / 12);
@@ -821,6 +1018,7 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
     }
 
     const exactMidi = 69 + 12 * Math.log2(frequencyHz / 440);
+    const exactCents = exactMidi * 100;
     const midiNote = Math.round(exactMidi);
     const centsOff = Math.round((exactMidi - midiNote) * 1000) / 10;
     const clarity = Math.max(0, Math.min(1, 1 - cmndf[tauEstimate]));
@@ -833,11 +1031,197 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
       frame,
     };
 
+    let reportedMidi = midiNote;
+    let reportedCents = centsOff;
+
+    // Pitch-driven legato onset detection & median cents stabilization
+    if (this.melodicPitchEnabled && clarity >= LEGATO_MIN_CLARITY) {
+      const timeMs = audioTimeSec * 1000;
+      const noiseFloor = Math.max(0.004, this.ppRms * 0.45);
+      const peak = rms * 1.414;
+
+      if (!this.noteActive && !this.measuringDynamic && rms >= noiseFloor) {
+        if (!this.candActive) {
+          this.candActive = true;
+          this.candStartFrame = frame;
+          this.candRefCents = exactCents;
+          this.candCents[0] = exactCents;
+          this.candTimesMs[0] = timeMs;
+          this.candCount = 1;
+          this.candRmsSum = rms;
+          this.candPeak = peak;
+        } else if (Math.abs(exactCents - this.candRefCents) <= LEGATO_CANDIDATE_TOLERANCE_CENTS) {
+          if (this.candCount < CANDIDATE_PITCH_CAP) {
+            this.candCents[this.candCount] = exactCents;
+            this.candTimesMs[this.candCount] = timeMs;
+            this.candCount++;
+          }
+          this.candRmsSum += rms;
+          if (peak > this.candPeak) this.candPeak = peak;
+          this.candRefCents = this.medianFromSlice(this.candCents, this.candCount);
+
+          if (frame - this.candStartFrame >= this.legatoSustainFrames) {
+            const shiftFrames = Math.floor(sampleRate * (this.yinWindowMs * 0.00025));
+            const onsetFrame = Math.max(0, this.candStartFrame - shiftFrames);
+            const avgRms = this.candRmsSum / Math.max(1, this.candCount);
+            const vel = this.normalizeVelocity(avgRms, this.candPeak);
+
+            this.noteActive = true;
+            this.lastOnsetFrame = onsetFrame;
+            this.activeNoteOnsetFrame = onsetFrame;
+            this.activeNoteOnsetVelocity = vel;
+            this.activeOnsetPeak = Math.max(avgRms, noiseFloor * 2);
+            this.belowReleaseSamples = 0;
+
+            const copyCount = Math.min(this.candCount, ACTIVE_PITCH_CAP);
+            for (let k = 0; k < copyCount; k++) {
+              this.activePitchCents[k] = this.candCents[k];
+              this.activePitchTimesMs[k] = this.candTimesMs[k];
+            }
+            this.activePitchCount = copyCount;
+            this.activePitchRefCents = this.candRefCents;
+
+            const exactM = this.candRefCents / 100;
+            const mNote = Math.max(0, Math.min(127, Math.round(exactM)));
+            const cOff = Math.round((exactM - mNote) * 1000) / 10;
+            const hz = 440 * Math.pow(2, (exactM - 69) / 12);
+            reportedMidi = mNote;
+            reportedCents = cOff;
+
+            this.resetCandidateState();
+            this.port.postMessage({
+              type: 'mic-input',
+              audioTimeSec: onsetFrame / sampleRate,
+              eventType: 'onset',
+              velocityNorm: vel,
+              rms: avgRms,
+              peak: this.candPeak,
+              pitchHz: hz,
+              midiNote: mNote,
+              centsOff: cOff,
+            });
+          }
+        } else {
+          this.candStartFrame = frame;
+          this.candRefCents = exactCents;
+          this.candCents[0] = exactCents;
+          this.candTimesMs[0] = timeMs;
+          this.candCount = 1;
+          this.candRmsSum = rms;
+          this.candPeak = peak;
+        }
+      } else if (this.noteActive) {
+        if (this.activePitchCount === 0) {
+          this.activePitchCents[0] = exactCents;
+          this.activePitchTimesMs[0] = timeMs;
+          this.activePitchCount = 1;
+          this.activePitchRefCents = exactCents;
+          this.resetCandidateState();
+        } else if (Math.abs(exactCents - this.activePitchRefCents) >= LEGATO_DELTA_CENTS) {
+          if (!this.candActive) {
+            this.candActive = true;
+            this.candStartFrame = frame;
+            this.candRefCents = exactCents;
+            this.candCents[0] = exactCents;
+            this.candTimesMs[0] = timeMs;
+            this.candCount = 1;
+            this.candRmsSum = rms;
+            this.candPeak = peak;
+          } else if (Math.abs(exactCents - this.candRefCents) <= LEGATO_CANDIDATE_TOLERANCE_CENTS) {
+            if (this.candCount < CANDIDATE_PITCH_CAP) {
+              this.candCents[this.candCount] = exactCents;
+              this.candTimesMs[this.candCount] = timeMs;
+              this.candCount++;
+            }
+            this.candRmsSum += rms;
+            if (peak > this.candPeak) this.candPeak = peak;
+            this.candRefCents = this.medianFromSlice(this.candCents, this.candCount);
+
+            const cooledDown = frame - this.lastOnsetFrame >= this.minRetriggerSamples;
+            if (frame - this.candStartFrame >= this.legatoSustainFrames && cooledDown) {
+              if (this.measuringDynamic && this.dynamicSampleCount > 0) {
+                const winRms = Math.sqrt(this.dynamicSqSum / this.dynamicSampleCount);
+                const winVel = this.normalizeVelocity(winRms, this.dynamicPeak);
+                this.measuringDynamic = false;
+                this.emitMicOnset(this.dynamicStartFrame, winVel, winRms, this.dynamicPeak);
+              }
+
+              const shiftFrames = Math.floor(sampleRate * (this.yinWindowMs * 0.00025));
+              const transitionFrame = Math.max(
+                this.activeNoteOnsetFrame + this.minRetriggerSamples,
+                this.candStartFrame - shiftFrames
+              );
+
+              this.emitMicRelease(transitionFrame);
+
+              const avgRms = this.candRmsSum / Math.max(1, this.candCount);
+              const vel = this.normalizeVelocity(avgRms, this.candPeak);
+              const peakOut = this.candPeak;
+              const copyCount = Math.min(this.candCount, ACTIVE_PITCH_CAP);
+              for (let k = 0; k < copyCount; k++) {
+                this.activePitchCents[k] = this.candCents[k];
+                this.activePitchTimesMs[k] = this.candTimesMs[k];
+              }
+              this.activePitchCount = copyCount;
+              this.activePitchRefCents = this.candRefCents;
+              this.activeNoteOnsetFrame = transitionFrame;
+              this.activeNoteOnsetVelocity = vel;
+              this.lastOnsetFrame = transitionFrame;
+              this.activeOnsetPeak = Math.max(avgRms, noiseFloor * 2);
+              this.belowReleaseSamples = 0;
+
+              const exactM = this.candRefCents / 100;
+              const mNote = Math.max(0, Math.min(127, Math.round(exactM)));
+              const cOff = Math.round((exactM - mNote) * 1000) / 10;
+              const hz = 440 * Math.pow(2, (exactM - 69) / 12);
+              reportedMidi = mNote;
+              reportedCents = cOff;
+
+              this.resetCandidateState();
+              this.port.postMessage({
+                type: 'mic-input',
+                audioTimeSec: transitionFrame / sampleRate,
+                eventType: 'onset',
+                velocityNorm: vel,
+                rms: avgRms,
+                peak: peakOut,
+                pitchHz: hz,
+                midiNote: mNote,
+                centsOff: cOff,
+              });
+            }
+          } else {
+            this.candStartFrame = frame;
+            this.candRefCents = exactCents;
+            this.candCents[0] = exactCents;
+            this.candTimesMs[0] = timeMs;
+            this.candCount = 1;
+            this.candRmsSum = rms;
+            this.candPeak = peak;
+          }
+        } else {
+          this.resetCandidateState();
+          if (this.activePitchCount < ACTIVE_PITCH_CAP) {
+            this.activePitchCents[this.activePitchCount] = exactCents;
+            this.activePitchTimesMs[this.activePitchCount] = timeMs;
+            this.activePitchCount++;
+          }
+          if (this.activePitchCount >= 3) {
+            const med = this.medianFromSlice(this.activePitchCents, this.activePitchCount);
+            this.activePitchRefCents = med;
+            const exactM = med / 100;
+            reportedMidi = Math.max(0, Math.min(127, Math.round(exactM)));
+            reportedCents = Math.round((exactM - reportedMidi) * 1000) / 10;
+          }
+        }
+      }
+    }
+
     this.port.postMessage({
       type: 'pitch-sample',
       frequencyHz,
-      midiNote,
-      centsOff,
+      midiNote: reportedMidi,
+      centsOff: reportedCents,
       clarity,
       audioTimeSec,
     });
@@ -945,8 +1329,11 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
           !inEchoGate && frame - this.lastOnsetFrame >= this.minRetriggerSamples;
 
         if (!this.noteActive && canRetrigger && flux > onsetThreshold && subRms > noiseFloor) {
+          this.resetCandidateState();
           this.noteActive = true;
           this.lastOnsetFrame = frame;
+          this.activeNoteOnsetFrame = frame;
+          this.activePitchCount = 0;
           this.measuringDynamic = true;
           this.dynamicStartFrame = frame;
           this.dynamicSqSum = this.subFrameSqSum;
@@ -965,14 +1352,12 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
             const velocityNorm = this.normalizeVelocity(winRms, this.dynamicPeak);
             this.emitMicOnset(this.dynamicStartFrame, velocityNorm, winRms, this.dynamicPeak);
           }
-          this.port.postMessage({
-            type: 'mic-input',
-            audioTimeSec: frame / sampleRate,
-            eventType: 'release',
-            velocityNorm: 0,
-          });
+          this.resetCandidateState();
+          this.emitMicRelease(frame);
 
           this.lastOnsetFrame = frame;
+          this.activeNoteOnsetFrame = frame;
+          this.activePitchCount = 0;
           this.measuringDynamic = true;
           this.dynamicStartFrame = frame;
           this.dynamicSqSum = this.subFrameSqSum;
@@ -987,6 +1372,7 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
             if (this.belowReleaseSamples >= this.releaseHoldSamples) {
               this.noteActive = false;
               this.belowReleaseSamples = 0;
+              this.resetCandidateState();
               if (this.measuringDynamic && this.dynamicSampleCount > 0) {
                 const winRms = Math.sqrt(this.dynamicSqSum / this.dynamicSampleCount);
                 const velocityNorm = this.normalizeVelocity(winRms, this.dynamicPeak);
@@ -998,12 +1384,7 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
                   this.dynamicPeak
                 );
               }
-              this.port.postMessage({
-                type: 'mic-input',
-                audioTimeSec: frame / sampleRate,
-                eventType: 'release',
-                velocityNorm: 0,
-              });
+              this.emitMicRelease(frame);
             }
           } else {
             this.belowReleaseSamples = 0;
@@ -1083,7 +1464,7 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
             // Melodic: smooth cosine attack, exponential decay->sustain, decaying harmonics, cosine release
             const tPos = voice.ageFrames;
             let amp = 0;
-            if (tPos < voice.noteFrames) {
+            if (tPos < voice.noteFrames || voice.sustainHold) {
               const att =
                 tPos < voice.attackFrames
                   ? 0.5 - 0.5 * Math.cos((Math.PI * tPos) / voice.attackFrames)
@@ -1094,7 +1475,7 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
               amp = att * ds;
               voice.env *= voice.decay;
               voice.sustainEnv *= voice.sustainDecay;
-              if (tPos === voice.noteFrames - 1) {
+              if (tPos === voice.noteFrames - 1 && !voice.sustainHold) {
                 voice.releaseStartAmp = amp;
               }
             } else {

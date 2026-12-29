@@ -140,6 +140,41 @@
       "type": "boolean",
       "description": "True cuando al menos un evento no silencio posee altura real (<pitch> distinto de <unpitched>)."
     },
+    "parts_metadata": {
+      "type": "array",
+      "description": "Lista de partes disponibles (<part-list>/<score-part>) en la partitura.",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "index"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string" },
+          "index": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "selected_part_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Identificador de la parte compilada."
+    },
+    "key_fifths": {
+      "type": "integer",
+      "description": "Armadura inicial (<key><fifths>) de la parte seleccionada."
+    },
+    "transpose": {
+      "type": "object",
+      "description": "Información de transposición (<transpose>) activa de la parte seleccionada.",
+      "required": ["diatonic", "chromatic", "octave_change", "semitones"],
+      "additionalProperties": false,
+      "properties": {
+        "diatonic": { "type": ["integer", "null"] },
+        "chromatic": { "type": "integer" },
+        "octave_change": { "type": "integer" },
+        "semitones": { "type": "integer" }
+      }
+    },
     "events": {
       "type": "array",
       "description": "Lista cronológica desenrollada tras resolver repeticiones, voltas y D.C./D.S. al Fine/Coda, con ligaduras de prolongación fusionadas.",

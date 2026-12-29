@@ -2639,3 +2639,228 @@ kbd {
     font-size: 24px;
   }
 }
+
+/* v4 Melodic Mode: Tuning Bar & Virtual Piano Keyboard (Do4–Do5) */
+.melodic-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.melodic-tuning-bar {
+  display: grid;
+  grid-template-columns: minmax(170px, auto) 1fr minmax(170px, auto);
+  align-items: center;
+  gap: 16px;
+  padding: 10px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.tuning-readout {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.tuning-note {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.tuning-hz {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.tuning-octave-pill {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--ink);
+  color: var(--ink);
+}
+
+.tuning-meter-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tuning-bound {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  min-width: 30px;
+  text-align: center;
+}
+
+.tuning-track {
+  position: relative;
+  flex: 1;
+  height: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.tuning-center-zone {
+  position: absolute;
+  left: 30%;
+  width: 40%;
+  top: 0;
+  bottom: 0;
+  background: rgba(21, 128, 61, 0.12);
+}
+
+.tuning-center-line {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: #111111;
+}
+
+.tuning-needle {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 6px;
+  margin-left: -3px;
+  border-radius: 999px;
+  transition: left 60ms linear;
+}
+
+.tuning-status-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  background: var(--bg);
+}
+
+.tuning-status-pill.in-tune {
+  background: rgba(21, 128, 61, 0.08);
+}
+
+.tuning-status-pill.warn {
+  background: rgba(180, 83, 9, 0.08);
+}
+
+.tuning-status-pill.off {
+  background: rgba(185, 28, 28, 0.08);
+}
+
+.virtual-piano-wrap {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 10px 14px 12px;
+}
+
+.virtual-piano-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.virtual-piano-keys {
+  position: relative;
+  height: 124px;
+  user-select: none;
+  touch-action: none;
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.piano-whites-row {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  height: 100%;
+  border: 1px solid #111111;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.piano-key-white {
+  position: relative;
+  border: 0;
+  border-right: 1px solid #d4d4d4;
+  background: #ffffff;
+  color: #111111;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0 0 10px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.piano-key-white:last-child {
+  border-right: 0;
+}
+
+.piano-key-white:hover:not(:disabled) {
+  background: #f5f5f5;
+}
+
+.piano-key-white.pressed {
+  background: rgba(21, 128, 61, 0.22);
+  color: #15803d;
+}
+
+.piano-key-black {
+  position: absolute;
+  top: 0;
+  width: 8%;
+  height: 62%;
+  transform: translateX(-50%);
+  z-index: 3;
+  border: 1px solid #000000;
+  border-top: 0;
+  border-radius: 0 0 4px 4px;
+  background: #111111;
+  color: #ffffff;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0 0 6px;
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.piano-key-black:hover:not(:disabled) {
+  background: #2b2b2b;
+}
+
+.piano-key-black.pressed {
+  background: #15803d;
+  border-color: #15803d;
+}
+
+@media (max-width: 720px) {
+  .melodic-tuning-bar {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .virtual-piano-keys {
+    height: 108px;
+  }
+}

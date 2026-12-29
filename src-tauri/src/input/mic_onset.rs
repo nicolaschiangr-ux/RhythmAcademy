@@ -17,6 +17,41 @@ pub const ENERGY_WINDOW_MS: f64 = 30.0;
 pub const FLUX_HISTORY_LEN: usize = 21;
 pub const DEFAULT_ECHO_GATE_MS: f32 = 28.0;
 pub const YIN_WINDOW_SIZE: usize = 2048;
+pub const YIN_HOP_SIZE: usize = 256;
+pub const LEGATO_MIN_CLARITY: f32 = 0.80;
+pub const LEGATO_DELTA_CENTS: f64 = 60.0;
+pub const LEGATO_CANDIDATE_TOLERANCE_CENTS: f64 = 45.0;
+pub const LEGATO_SUSTAIN_MS: f64 = 40.0;
+pub const STABLE_WINDOW_START_MS: f64 = 40.0;
+pub const STABLE_WINDOW_END_MS: f64 = 20.0;
+pub const STABLE_WINDOW_MIN_SAMPLES: usize = 3;
+
+#[inline]
+fn freq_to_exact_cents(freq_hz: f32) -> f64 {
+    100.0 * (69.0 + 12.0 * (freq_hz as f64 / 440.0).log2())
+}
+
+#[inline]
+fn exact_cents_to_pitch(exact_cents: f64) -> (f32, u8, f32) {
+    let exact_midi = exact_cents / 100.0;
+    let midi_note = exact_midi.round().clamp(0.0, 127.0) as u8;
+    let cents_off = (((exact_midi - midi_note as f64) * 1000.0).round() / 10.0) as f32;
+    let freq_hz = (440.0 * 2.0_f64.powf((exact_midi - 69.0) / 12.0)) as f32;
+    (freq_hz, midi_note, cents_off)
+}
+
+fn median_f64(values: &mut [f64]) -> Option<f64> {
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let mid = values.len() / 2;
+    if values.len() % 2 == 1 {
+        Some(values[mid])
+    } else {
+        Some(0.5 * (values[mid - 1] + values[mid]))
+    }
+}
 
 /// Converts a frequency in Hz to nearest MIDI note and cents deviation relative to `A4 = 440 Hz`.
 pub fn frequency_to_midi_cents(freq_hz: f32) -> (u8, f32) {
@@ -235,6 +270,8 @@ pub struct MicOnsetConfig {
     pub release_ratio: f32,
     pub release_hold_frames: usize,
     pub refractory_ms: f64,
+    pub melodic_pitch_enabled: bool,
+    pub yin_threshold: f32,
 }
 
 impl MicOnsetConfig {
@@ -248,8 +285,16 @@ impl MicOnsetConfig {
             release_ratio: 0.28,
             release_hold_frames: 4,
             refractory_ms: 45.0,
+            melodic_pitch_enabled: false,
+            yin_threshold: 0.12,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct TimedPitchSample {
+    timestamp_us: u64,
+    exact_cents: f64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -284,6 +329,20 @@ pub struct MicOnsetDetector {
     last_onset_us: Option<u64>,
     hop_sum_sq: f64,
     hop_count: usize,
+    // Melodic pitch-driven legato onset & median cents stabilization state
+    yin_ring: Vec<f32>,
+    yin_window: Vec<f32>,
+    yin_ring_pos: usize,
+    yin_hop_counter: usize,
+    active_onset_us: u64,
+    active_pitch_ref_cents: f64,
+    active_pitch_samples: Vec<TimedPitchSample>,
+    cand_active: bool,
+    cand_start_us: u64,
+    cand_ref_cents: f64,
+    cand_samples: Vec<TimedPitchSample>,
+    cand_rms_sum: f64,
+    cand_peak: f32,
 }
 
 impl MicOnsetDetector {
@@ -319,6 +378,284 @@ impl MicOnsetDetector {
             last_onset_us: None,
             hop_sum_sq: 0.0,
             hop_count: 0,
+            yin_ring: vec![0.0; YIN_WINDOW_SIZE],
+            yin_window: vec![0.0; YIN_WINDOW_SIZE],
+            yin_ring_pos: 0,
+            yin_hop_counter: 0,
+            active_onset_us: 0,
+            active_pitch_ref_cents: 0.0,
+            active_pitch_samples: Vec::with_capacity(128),
+            cand_active: false,
+            cand_start_us: 0,
+            cand_ref_cents: 0.0,
+            cand_samples: Vec::with_capacity(16),
+            cand_rms_sum: 0.0,
+            cand_peak: 0.0,
+        }
+    }
+
+    /// Enables or disables YIN pitch-driven legato onsets and median cents stabilization.
+    pub fn set_melodic_pitch_enabled(&mut self, enabled: bool) {
+        if self.config.melodic_pitch_enabled != enabled {
+            self.config.melodic_pitch_enabled = enabled;
+            if !enabled {
+                self.reset_candidate();
+                self.active_pitch_samples.clear();
+            }
+        }
+    }
+
+    fn reset_candidate(&mut self) {
+        self.cand_active = false;
+        self.cand_samples.clear();
+        self.cand_rms_sum = 0.0;
+        self.cand_peak = 0.0;
+    }
+
+    fn compute_stable_pitch(&self, release_us: u64) -> Option<(f32, u8, f32)> {
+        if self.active_pitch_samples.is_empty() {
+            return None;
+        }
+        let onset_ms = self.active_onset_us as f64 / 1000.0;
+        let release_ms = release_us as f64 / 1000.0;
+        let win_start_ms = onset_ms + STABLE_WINDOW_START_MS;
+        let win_end_ms = release_ms - STABLE_WINDOW_END_MS;
+
+        let mut inner: Vec<f64> = if win_end_ms >= win_start_ms {
+            self.active_pitch_samples
+                .iter()
+                .filter(|s| {
+                    let t_ms = s.timestamp_us as f64 / 1000.0;
+                    t_ms >= win_start_ms && t_ms <= win_end_ms
+                })
+                .map(|s| s.exact_cents)
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let med_cents = if inner.len() >= STABLE_WINDOW_MIN_SAMPLES {
+            median_f64(&mut inner)?
+        } else {
+            let mut all: Vec<f64> = self
+                .active_pitch_samples
+                .iter()
+                .map(|s| s.exact_cents)
+                .collect();
+            median_f64(&mut all)?
+        };
+        Some(exact_cents_to_pitch(med_cents))
+    }
+
+    fn emit_release(&mut self, timestamp_us: u64, out: &mut Vec<RawInputEvent>) {
+        let mut ev = RawInputEvent::new(
+            timestamp_us,
+            InputEventType::Release,
+            0.0,
+            None,
+            InputSource::Microphone,
+        );
+        if self.config.melodic_pitch_enabled {
+            if let Some((freq_hz, midi, cents)) = self.compute_stable_pitch(timestamp_us) {
+                ev = ev.with_pitch(freq_hz, midi, cents);
+            }
+        }
+        self.active_pitch_samples.clear();
+        self.active_pitch_ref_cents = 0.0;
+        out.push(ev);
+    }
+
+    fn run_yin_hop(&mut self, timestamp_us: u64, out: &mut Vec<RawInputEvent>) {
+        let mut sq_sum = 0.0_f64;
+        let mut peak = 0.0_f32;
+        for i in 0..YIN_WINDOW_SIZE {
+            let s = self.yin_ring[(self.yin_ring_pos + i) % YIN_WINDOW_SIZE];
+            self.yin_window[i] = s;
+            sq_sum += (s as f64) * (s as f64);
+            let a = s.abs();
+            if a > peak {
+                peak = a;
+            }
+        }
+
+        let rms = (sq_sum / YIN_WINDOW_SIZE as f64).sqrt() as f32;
+        let noise_floor = (self.config.pp_rms * 0.45).max(0.004);
+        if rms < noise_floor {
+            self.reset_candidate();
+            return;
+        }
+
+        let Some((freq_hz, _midi, _cents, clarity)) = detect_pitch_yin(
+            &self.yin_window,
+            self.config.sample_rate,
+            self.config.yin_threshold,
+            65.0,
+            1200.0,
+        ) else {
+            return;
+        };
+        if clarity < LEGATO_MIN_CLARITY {
+            return;
+        }
+
+        let exact_cents = freq_to_exact_cents(freq_hz);
+        let sample_pt = TimedPitchSample {
+            timestamp_us,
+            exact_cents,
+        };
+        let sustain_us = (LEGATO_SUSTAIN_MS * 1000.0).round() as u64;
+        let window_shift_us =
+            ((YIN_WINDOW_SIZE as f64 / self.config.sample_rate.max(1) as f64) * 250_000.0) as u64;
+        let refractory_us = (self.config.refractory_ms * 1000.0).round() as u64;
+
+        if !self.is_active && self.pending_onset.is_none() {
+            if !self.cand_active {
+                self.cand_active = true;
+                self.cand_start_us = timestamp_us;
+                self.cand_ref_cents = exact_cents;
+                self.cand_samples.clear();
+                self.cand_samples.push(sample_pt);
+                self.cand_rms_sum = rms as f64;
+                self.cand_peak = peak;
+            } else if (exact_cents - self.cand_ref_cents).abs() <= LEGATO_CANDIDATE_TOLERANCE_CENTS {
+                self.cand_samples.push(sample_pt);
+                self.cand_rms_sum += rms as f64;
+                if peak > self.cand_peak {
+                    self.cand_peak = peak;
+                }
+                let mut cvals: Vec<f64> = self.cand_samples.iter().map(|s| s.exact_cents).collect();
+                if let Some(m) = median_f64(&mut cvals) {
+                    self.cand_ref_cents = m;
+                }
+
+                if timestamp_us.saturating_sub(self.cand_start_us) >= sustain_us {
+                    let onset_us = self.cand_start_us.saturating_sub(window_shift_us);
+                    let avg_rms = (self.cand_rms_sum / self.cand_samples.len().max(1) as f64) as f32;
+                    let vel = self.normalize_energy(avg_rms, self.cand_peak);
+                    let (est_hz, est_midi, est_cents) = exact_cents_to_pitch(self.cand_ref_cents);
+
+                    self.is_active = true;
+                    self.active_onset_us = onset_us;
+                    self.last_onset_us = Some(onset_us);
+                    self.active_onset_energy = avg_rms.max(self.config.pp_rms);
+                    self.below_release_count = 0;
+                    self.active_pitch_ref_cents = self.cand_ref_cents;
+                    self.active_pitch_samples = self.cand_samples.drain(..).collect();
+                    self.reset_candidate();
+
+                    let ev = RawInputEvent::new(
+                        onset_us,
+                        InputEventType::Onset,
+                        vel,
+                        None,
+                        InputSource::Microphone,
+                    )
+                    .with_pitch(est_hz, est_midi, est_cents);
+                    out.push(ev);
+                }
+            } else {
+                self.cand_start_us = timestamp_us;
+                self.cand_ref_cents = exact_cents;
+                self.cand_samples.clear();
+                self.cand_samples.push(sample_pt);
+                self.cand_rms_sum = rms as f64;
+                self.cand_peak = peak;
+            }
+            return;
+        }
+
+        if self.is_active {
+            if self.active_pitch_samples.is_empty() {
+                self.active_pitch_ref_cents = exact_cents;
+                self.active_pitch_samples.push(sample_pt);
+                self.reset_candidate();
+                return;
+            }
+
+            if (exact_cents - self.active_pitch_ref_cents).abs() >= LEGATO_DELTA_CENTS {
+                if !self.cand_active {
+                    self.cand_active = true;
+                    self.cand_start_us = timestamp_us;
+                    self.cand_ref_cents = exact_cents;
+                    self.cand_samples.clear();
+                    self.cand_samples.push(sample_pt);
+                    self.cand_rms_sum = rms as f64;
+                    self.cand_peak = peak;
+                } else if (exact_cents - self.cand_ref_cents).abs()
+                    <= LEGATO_CANDIDATE_TOLERANCE_CENTS
+                {
+                    self.cand_samples.push(sample_pt);
+                    self.cand_rms_sum += rms as f64;
+                    if peak > self.cand_peak {
+                        self.cand_peak = peak;
+                    }
+                    let mut cvals: Vec<f64> =
+                        self.cand_samples.iter().map(|s| s.exact_cents).collect();
+                    if let Some(m) = median_f64(&mut cvals) {
+                        self.cand_ref_cents = m;
+                    }
+
+                    let cooled_down = self
+                        .last_onset_us
+                        .map(|prev| timestamp_us.saturating_sub(prev) >= refractory_us)
+                        .unwrap_or(true);
+                    if timestamp_us.saturating_sub(self.cand_start_us) >= sustain_us && cooled_down {
+                        if self.pending_onset.is_some() {
+                            self.finalize_pending_onset(out);
+                        }
+                        let transition_us = self
+                            .cand_start_us
+                            .saturating_sub(window_shift_us)
+                            .max(self.active_onset_us.saturating_add(refractory_us));
+
+                        self.emit_release(transition_us, out);
+
+                        let avg_rms =
+                            (self.cand_rms_sum / self.cand_samples.len().max(1) as f64) as f32;
+                        let vel = self.normalize_energy(avg_rms, self.cand_peak);
+                        let (est_hz, est_midi, est_cents) =
+                            exact_cents_to_pitch(self.cand_ref_cents);
+
+                        self.active_onset_us = transition_us;
+                        self.last_onset_us = Some(transition_us);
+                        self.active_onset_energy = avg_rms.max(self.config.pp_rms);
+                        self.below_release_count = 0;
+                        self.active_pitch_ref_cents = self.cand_ref_cents;
+                        self.active_pitch_samples = self.cand_samples.drain(..).collect();
+                        self.reset_candidate();
+
+                        let ev = RawInputEvent::new(
+                            transition_us,
+                            InputEventType::Onset,
+                            vel,
+                            None,
+                            InputSource::Microphone,
+                        )
+                        .with_pitch(est_hz, est_midi, est_cents);
+                        out.push(ev);
+                    }
+                } else {
+                    self.cand_start_us = timestamp_us;
+                    self.cand_ref_cents = exact_cents;
+                    self.cand_samples.clear();
+                    self.cand_samples.push(sample_pt);
+                    self.cand_rms_sum = rms as f64;
+                    self.cand_peak = peak;
+                }
+            } else {
+                self.reset_candidate();
+                self.active_pitch_samples.push(sample_pt);
+                if self.active_pitch_samples.len() >= 3 {
+                    let mut cvals: Vec<f64> = self
+                        .active_pitch_samples
+                        .iter()
+                        .map(|s| s.exact_cents)
+                        .collect();
+                    if let Some(m) = median_f64(&mut cvals) {
+                        self.active_pitch_ref_cents = m;
+                    }
+                }
+            }
         }
     }
 
@@ -360,16 +697,37 @@ impl MicOnsetDetector {
             let velocity_norm = self.normalize_energy(rms, pending.peak);
 
             self.active_onset_energy = combined_energy.max(self.config.pp_rms);
+            self.active_onset_us = pending.timestamp_us;
+            self.active_pitch_samples.clear();
             self.is_active = true;
             self.below_release_count = 0;
 
-            out.push(RawInputEvent::new(
+            let mut ev = RawInputEvent::new(
                 pending.timestamp_us,
                 InputEventType::Onset,
                 velocity_norm,
                 None,
                 InputSource::Microphone,
-            ));
+            );
+            if self.config.melodic_pitch_enabled {
+                if let Some((freq_hz, midi, cents, clarity)) = detect_pitch_yin(
+                    &self.yin_window,
+                    self.config.sample_rate,
+                    self.config.yin_threshold,
+                    65.0,
+                    1200.0,
+                ) {
+                    if clarity >= LEGATO_MIN_CLARITY {
+                        ev = ev.with_pitch(freq_hz, midi, cents);
+                        self.active_pitch_ref_cents = freq_to_exact_cents(freq_hz);
+                        self.active_pitch_samples.push(TimedPitchSample {
+                            timestamp_us: pending.timestamp_us,
+                            exact_cents: self.active_pitch_ref_cents,
+                        });
+                    }
+                }
+            }
+            out.push(ev);
         }
     }
 
@@ -421,7 +779,10 @@ impl MicOnsetDetector {
         if flux > threshold && cooled_down && hop_rms >= self.config.pp_rms * 0.45 {
             if self.pending_onset.is_some() {
                 self.finalize_pending_onset(out);
+            } else if self.is_active {
+                self.emit_release(timestamp_us, out);
             }
+            self.reset_candidate();
             self.pending_onset = Some(PendingOnset {
                 timestamp_us,
                 samples_collected: 0,
@@ -442,13 +803,8 @@ impl MicOnsetDetector {
                 if self.below_release_count >= self.config.release_hold_frames {
                     self.is_active = false;
                     self.below_release_count = 0;
-                    out.push(RawInputEvent::new(
-                        timestamp_us,
-                        InputEventType::Release,
-                        0.0,
-                        None,
-                        InputSource::Microphone,
-                    ));
+                    self.reset_candidate();
+                    self.emit_release(timestamp_us, out);
                 }
             } else {
                 self.below_release_count = 0;
@@ -458,6 +814,17 @@ impl MicOnsetDetector {
 
     /// Processes a single mono sample stamped at `timestamp_us`.
     pub fn process_sample(&mut self, sample: f32, timestamp_us: u64, out: &mut Vec<RawInputEvent>) {
+        // Update YIN ring buffer when melodic pitch-driven onset tracking is enabled.
+        if self.config.melodic_pitch_enabled {
+            self.yin_ring[self.yin_ring_pos] = sample;
+            self.yin_ring_pos = (self.yin_ring_pos + 1) % YIN_WINDOW_SIZE;
+            self.yin_hop_counter += 1;
+            if self.yin_hop_counter >= YIN_HOP_SIZE {
+                self.yin_hop_counter = 0;
+                self.run_yin_hop(timestamp_us, out);
+            }
+        }
+
         // Update 30 ms energy accumulator for a pending onset first.
         if let Some(pending) = self.pending_onset.as_mut() {
             let s = sample as f64;
@@ -506,6 +873,7 @@ pub struct MicInputHost {
     stop_tx: Option<Sender<()>>,
     join_handle: Option<JoinHandle<()>>,
     calibration: Arc<SharedMicCalibration>,
+    dsp_controls: Option<Arc<SharedMicDspControls>>,
 }
 
 impl Default for MicInputHost {
@@ -523,6 +891,19 @@ impl MicInputHost {
             stop_tx: None,
             join_handle: None,
             calibration,
+            dsp_controls: None,
+        }
+    }
+
+    pub fn with_controls(
+        calibration: Arc<SharedMicCalibration>,
+        dsp_controls: Arc<SharedMicDspControls>,
+    ) -> Self {
+        Self {
+            stop_tx: None,
+            join_handle: None,
+            calibration,
+            dsp_controls: Some(dsp_controls),
         }
     }
 
@@ -548,6 +929,7 @@ impl MicInputHost {
         self.stop();
 
         let calibration = Arc::clone(&self.calibration);
+        let dsp_controls = self.dsp_controls.clone();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<MicSessionInfo, String>>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
 
@@ -582,6 +964,9 @@ impl MicInputHost {
                 let mut config = MicOnsetConfig::with_sample_rate(sample_rate);
                 config.pp_rms = initial_cal.pp_rms;
                 config.ff_rms = initial_cal.ff_rms;
+                if let Some(ref ctrl) = dsp_controls {
+                    config.melodic_pitch_enabled = ctrl.melodic_pitch_enabled();
+                }
                 let detector = MicOnsetDetector::new(config);
 
                 let stream_result = match sample_format {
@@ -591,6 +976,7 @@ impl MicInputHost {
                         clock,
                         detector,
                         Arc::clone(&calibration),
+                        dsp_controls.clone(),
                         |s| s,
                         on_event,
                     ),
@@ -600,6 +986,7 @@ impl MicInputHost {
                         clock,
                         detector,
                         Arc::clone(&calibration),
+                        dsp_controls.clone(),
                         |s| (s as f32) / (i16::MAX as f32),
                         on_event,
                     ),
@@ -609,6 +996,7 @@ impl MicInputHost {
                         clock,
                         detector,
                         Arc::clone(&calibration),
+                        dsp_controls.clone(),
                         |s| ((s as f32) / (u16::MAX as f32)) * 2.0 - 1.0,
                         on_event,
                     ),
@@ -682,6 +1070,7 @@ fn build_typed_input_stream<T, Conv, OnEvent>(
     clock: Arc<MasterAudioClock>,
     mut detector: MicOnsetDetector,
     calibration: Arc<SharedMicCalibration>,
+    dsp_controls: Option<Arc<SharedMicDspControls>>,
     to_f32: Conv,
     on_event: OnEvent,
 ) -> Result<cpal::Stream, String>
@@ -700,6 +1089,9 @@ where
             move |data: &[T], _: &cpal::InputCallbackInfo| {
                 let cal = calibration.get();
                 detector.set_calibration(cal.pp_rms, cal.ff_rms);
+                if let Some(ref ctrl) = dsp_controls {
+                    detector.set_melodic_pitch_enabled(ctrl.melodic_pitch_enabled());
+                }
                 let buffer_start_us = clock.now_us();
                 events.clear();
 
@@ -833,5 +1225,75 @@ mod tests {
             assert_eq!(midi, expected_midi);
             assert!(err_cents < 1.0, "freq={freq} est={est_hz} err={err_cents}c cents={cents}");
         }
+    }
+
+    #[test]
+    fn detects_legato_pitch_driven_onset_without_silence() {
+        let sr = 48_000;
+        let mut config = MicOnsetConfig::with_sample_rate(sr);
+        config.melodic_pitch_enabled = true;
+        let mut detector = MicOnsetDetector::new(config);
+
+        // Continuous phase-coherent sine: 400 ms at A4 (440 Hz) -> 400 ms at C5 (523.25 Hz), no silence
+        let total_samples = (sr as usize * 800) / 1000;
+        let switch_sample = (sr as usize * 400) / 1000;
+        let mut sig = Vec::with_capacity(total_samples);
+        let mut phase = 0.0_f64;
+        for n in 0..total_samples {
+            let freq = if n < switch_sample { 440.0_f64 } else { 523.25_f64 };
+            phase += (TAU as f64) * freq / (sr as f64);
+            sig.push((phase.sin() * 0.4) as f32);
+        }
+
+        let mut events = Vec::new();
+        detector.process_block(&sig, 0, &mut events);
+
+        let onsets: Vec<&RawInputEvent> = events
+            .iter()
+            .filter(|e| e.event_type == InputEventType::Onset)
+            .collect();
+        let releases: Vec<&RawInputEvent> = events
+            .iter()
+            .filter(|e| e.event_type == InputEventType::Release)
+            .collect();
+
+        assert_eq!(onsets.len(), 2, "expected 2 melodic onsets, got {events:?}");
+        assert_eq!(releases.len(), 1, "expected 1 synthetic release between legato notes, got {events:?}");
+        assert_eq!(onsets[0].midi_note, Some(69));
+        assert_eq!(releases[0].midi_note, Some(69));
+        assert_eq!(onsets[1].midi_note, Some(72));
+        assert!(onsets[1].timestamp_ms >= 390.0 && onsets[1].timestamp_ms <= 460.0);
+    }
+
+    #[test]
+    fn stabilizes_intonation_median_ignoring_initial_scoop() {
+        let sr = 48_000;
+        let mut config = MicOnsetConfig::with_sample_rate(sr);
+        config.melodic_pitch_enabled = true;
+        let mut detector = MicOnsetDetector::new(config);
+
+        // 300 ms A4 with -45 cents scoop during first 35 ms, then pure 440 Hz, then silence for release
+        let scoop_len = (sr as usize * 35) / 1000;
+        let steady_len = (sr as usize * 265) / 1000;
+        let scoop_hz = 440.0_f64 * 2.0_f64.powf(-45.0 / 1200.0);
+        let mut sig = Vec::with_capacity(scoop_len + steady_len + 4_800);
+        let mut phase = 0.0_f64;
+        for n in 0..(scoop_len + steady_len) {
+            let freq = if n < scoop_len { scoop_hz } else { 440.0_f64 };
+            phase += (TAU as f64) * freq / (sr as f64);
+            sig.push((phase.sin() * 0.4) as f32);
+        }
+        sig.extend(vec![0.0_f32; 4_800]);
+
+        let mut events = Vec::new();
+        detector.process_block(&sig, 0, &mut events);
+
+        let release = events
+            .iter()
+            .find(|e| e.event_type == InputEventType::Release)
+            .expect("expected release with stabilized pitch");
+        assert_eq!(release.midi_note, Some(69));
+        let cents = release.pitch_cents_off.expect("expected stabilized cents");
+        assert!(cents.abs() < 5.0, "expected median cents near 0, got {cents}");
     }
 }

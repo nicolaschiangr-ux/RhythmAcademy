@@ -53,6 +53,8 @@ import {
   RhythmPackModal,
   type LibraryScoreOption,
 } from './components/RhythmPackModal';
+import { MelodicTuningBar } from './components/MelodicTuningBar';
+import { VirtualPianoKeyboard } from './components/VirtualPianoKeyboard';
 import { decompressPackJson, parseRhythmPack } from './classroom/rhythmpack';
 import {
   appendPracticeHistory,
@@ -283,6 +285,10 @@ export default function App() {
   const [scoreIr, setScoreIr] = useState<ScoreIR | null>(null);
   const [rawXml, setRawXml] = useState<string | null>(null);
   const [scoreError, setScoreError] = useState<string | null>(null);
+  const [loadedSource, setLoadedSource] = useState<
+    { kind: 'xml'; xml: string } | { kind: 'mxl'; bytes: Uint8Array } | null
+  >(null);
+  const [selectedPartIndex, setSelectedPartIndex] = useState<number>(0);
 
   // Practice parameters
   const [profile, setProfile] = useState<DifficultyProfile>('Académico');
@@ -292,6 +298,8 @@ export default function App() {
   const [mutePreset, setMutePreset] = useState<MutePresetKey>('off');
   const [twoHandMode, setTwoHandMode] = useState<boolean>(false);
   const [melodicMode, setMelodicMode] = useState<boolean>(false);
+  const [octaveAgnostic, setOctaveAgnostic] = useState<boolean>(false);
+  const [showVirtualKeyboard, setShowVirtualKeyboard] = useState<boolean>(true);
   const [inputSource, setInputSource] = useState<InputSource>('keyboard');
   const [evaluateDynamics, setEvaluateDynamics] = useState<boolean>(false);
   const [metronomeMuted, setMetronomeMuted] = useState<boolean>(false);
@@ -480,7 +488,9 @@ export default function App() {
     const item = ALL_SCORES.find((s) => s.id === selectedScoreId);
     if (!item) return;
     try {
-      const compiled = compileMusicXML(item.xml);
+      const compiled = compileMusicXML(item.xml, { partIndex: 0 });
+      setLoadedSource({ kind: 'xml', xml: item.xml });
+      setSelectedPartIndex(0);
       loadCompiledScore(compiled, item.xml);
     } catch (err) {
       setScoreError(
@@ -557,6 +567,7 @@ export default function App() {
         const res = evaluateWaitStep(pending, ev, {
           twoHandMode,
           evaluatePitch: melodicMode && hasMelodicPitch,
+          octaveAgnostic,
           pitchAcceptableCents: 50,
         });
 
@@ -678,7 +689,7 @@ export default function App() {
       unsubPitch();
       unsubRefEnd();
     };
-  }, [engine, profile, practiceMode, twoHandMode, melodicMode, hasMelodicPitch, handleStop]);
+  }, [engine, profile, practiceMode, twoHandMode, melodicMode, hasMelodicPitch, octaveAgnostic, handleStop]);
 
   const handleStart = useCallback(async () => {
     if (!scoreIr) return;
@@ -722,6 +733,7 @@ export default function App() {
         evaluateDynamics,
         twoHandMode,
         evaluatePitch: melodicMode && hasMelodicPitch,
+        octaveAgnostic,
         loopStartMeasure: loop.enabled ? loop.startMeasure : undefined,
         loopEndMeasure: loop.enabled ? loop.endMeasure : undefined,
       });
@@ -764,6 +776,7 @@ export default function App() {
     twoHandMode,
     melodicMode,
     hasMelodicPitch,
+    octaveAgnostic,
     practiceMode,
     subdivisionMode,
     mutePreset,
@@ -989,13 +1002,17 @@ export default function App() {
       let fallbackXml = '';
       if (/\.mxl$/i.test(file.name)) {
         const buf = await file.arrayBuffer();
-        compiled = compileMXL(new Uint8Array(buf));
+        const bytes = new Uint8Array(buf);
+        compiled = compileMXL(bytes, { partIndex: 0 });
         fallbackXml = compiled.normalized_musicxml ?? '';
+        setLoadedSource({ kind: 'mxl', bytes });
       } else {
         const text = await file.text();
         fallbackXml = text;
-        compiled = compileMusicXML(text);
+        compiled = compileMusicXML(text, { partIndex: 0 });
+        setLoadedSource({ kind: 'xml', xml: text });
       }
+      setSelectedPartIndex(0);
       setSelectedScoreId('');
       setActivePackItemId(null);
       loadCompiledScore(compiled, fallbackXml);
@@ -1007,6 +1024,40 @@ export default function App() {
       e.target.value = '';
     }
   };
+
+  const handlePartChange = (nextPartIndex: number) => {
+    if (!loadedSource) return;
+    try {
+      const compiled =
+        loadedSource.kind === 'mxl'
+          ? compileMXL(loadedSource.bytes, { partIndex: nextPartIndex })
+          : compileMusicXML(loadedSource.xml, { partIndex: nextPartIndex });
+      const fallbackXml =
+        loadedSource.kind === 'xml'
+          ? loadedSource.xml
+          : compiled.normalized_musicxml ?? '';
+      setSelectedPartIndex(nextPartIndex);
+      loadCompiledScore(compiled, fallbackXml);
+    } catch (err) {
+      setScoreError(
+        err instanceof Error ? err.message : 'No se pudo cambiar de parte.'
+      );
+    }
+  };
+
+  const handleVirtualNoteOn = useCallback(
+    (midi: number) => {
+      engine.triggerVirtualNote(midi, 'onset', 0.78);
+    },
+    [engine]
+  );
+
+  const handleVirtualNoteOff = useCallback(
+    (midi: number) => {
+      engine.triggerVirtualNote(midi, 'release', 0);
+    },
+    [engine]
+  );
 
   const handleInputSourceChange = async (source: InputSource) => {
     setMicError(null);
@@ -1521,6 +1572,27 @@ export default function App() {
                       )}
                     </select>
 
+                    {scoreIr && (scoreIr.parts_metadata?.length ?? 0) > 1 && (
+                      <>
+                        <label htmlFor="part-select" className="field-label">
+                          Parte
+                        </label>
+                        <select
+                          id="part-select"
+                          className="select-editorial select-compact"
+                          value={selectedPartIndex}
+                          disabled={isPlaying}
+                          onChange={(e) => handlePartChange(Number(e.target.value))}
+                        >
+                          {scoreIr.parts_metadata!.map((pm) => (
+                            <option key={pm.id} value={pm.index}>
+                              {pm.name}
+                            </option>
+                          ))}
+                        </select>
+                      </>
+                    )}
+
                     <input
                       ref={fileInputRef}
                       type="file"
@@ -1851,6 +1923,30 @@ export default function App() {
                         </button>
                       </div>
                     )}
+
+                    {melodicMode && hasMelodicPitch && (
+                      <>
+                        <label
+                          className="checkbox-editorial"
+                          title="Evalúa por clase de altura (Do3 = Do4) ignorando la octava"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={octaveAgnostic}
+                            disabled={isPlaying}
+                            onChange={(e) => setOctaveAgnostic(e.target.checked)}
+                          />
+                          <span>Octava libre</span>
+                        </label>
+                        <button
+                          type="button"
+                          className={`btn-hairline btn-sm ${showVirtualKeyboard ? 'active-toggle' : ''}`}
+                          onClick={() => setShowVirtualKeyboard((v) => !v)}
+                        >
+                          {showVirtualKeyboard ? 'Ocultar teclado' : 'Teclado Do4–Do5'}
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
 
@@ -2010,6 +2106,18 @@ export default function App() {
             onRehearsalMarkClick={handleRehearsalMarkClick}
           />
         </div>
+
+        {melodicMode && hasMelodicPitch && (
+          <div className="melodic-dock">
+            <MelodicTuningBar sample={livePitch} octaveAgnostic={octaveAgnostic} />
+            {showVirtualKeyboard && (
+              <VirtualPianoKeyboard
+                onNoteOn={handleVirtualNoteOn}
+                onNoteOff={handleVirtualNoteOff}
+              />
+            )}
+          </div>
+        )}
       </main>
         </>
       )}

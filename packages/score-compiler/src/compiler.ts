@@ -5,11 +5,13 @@ import { beat_to_ms } from './tempo';
 import type {
   AccentWeight,
   ArticulationType,
+  CompileOptions,
   DynamicLevel,
   DynamicRamp,
   MeterEntry,
   NavigationMarker,
   NavigationMarkerType,
+  PartMetadata,
   PitchInfo,
   Rational,
   RehearsalMark,
@@ -17,6 +19,7 @@ import type {
   ScoreIR,
   ScoreMetadata,
   TempoSegment,
+  TransposeInfo,
 } from './types';
 
 const R_ZERO: Rational = [0, 1];
@@ -1330,9 +1333,130 @@ function resolveWedges(
   });
 }
 
+const STEPS_ORDER: readonly PitchInfo['step'][] = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
+const FIFTHS_SHIFT_BY_SEMITONE: readonly number[] = [0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5];
+const CHROMATIC_SHARP_SPELLING: ReadonlyArray<{ step: PitchInfo['step']; alter: number }> = [
+  { step: 'C', alter: 0 },
+  { step: 'C', alter: 1 },
+  { step: 'D', alter: 0 },
+  { step: 'D', alter: 1 },
+  { step: 'E', alter: 0 },
+  { step: 'F', alter: 0 },
+  { step: 'F', alter: 1 },
+  { step: 'G', alter: 0 },
+  { step: 'G', alter: 1 },
+  { step: 'A', alter: 0 },
+  { step: 'A', alter: 1 },
+  { step: 'B', alter: 0 },
+];
+const CHROMATIC_FLAT_SPELLING: ReadonlyArray<{ step: PitchInfo['step']; alter: number }> = [
+  { step: 'C', alter: 0 },
+  { step: 'D', alter: -1 },
+  { step: 'D', alter: 0 },
+  { step: 'E', alter: -1 },
+  { step: 'E', alter: 0 },
+  { step: 'F', alter: 0 },
+  { step: 'G', alter: -1 },
+  { step: 'G', alter: 0 },
+  { step: 'A', alter: -1 },
+  { step: 'A', alter: 0 },
+  { step: 'B', alter: -1 },
+  { step: 'B', alter: 0 },
+];
+
+const ZERO_TRANSPOSE: TransposeInfo = {
+  diatonic: null,
+  chromatic: 0,
+  octave_change: 0,
+  semitones: 0,
+};
+
+function parseTransposeEl(transposeEl: Element): TransposeInfo {
+  const diatonic = parseIntStrict(childText(transposeEl, 'diatonic'));
+  const chromatic = parseIntStrict(childText(transposeEl, 'chromatic')) ?? 0;
+  const octave_change = parseIntStrict(childText(transposeEl, 'octave-change')) ?? 0;
+  const semitones = chromatic + octave_change * 12;
+  return { diatonic, chromatic, octave_change, semitones };
+}
+
+function transposePitch(
+  pitch: PitchInfo | null,
+  transpose: TransposeInfo,
+  activeFifths: number
+): PitchInfo | null {
+  if (!pitch || transpose.semitones === 0) return pitch;
+
+  const writtenRawMidi = Math.round(
+    (pitch.octave + 1) * 12 + SEMITONE_BY_STEP[pitch.step] + pitch.alter
+  );
+  const targetRawMidi = writtenRawMidi + transpose.semitones;
+  const midi = Math.max(0, Math.min(127, targetRawMidi));
+
+  if (transpose.diatonic !== null) {
+    const newDiatonic =
+      pitch.octave * 7 +
+      STEPS_ORDER.indexOf(pitch.step) +
+      transpose.diatonic +
+      transpose.octave_change * 7;
+    const newOctave = Math.floor(newDiatonic / 7);
+    const newStep = STEPS_ORDER[((newDiatonic % 7) + 7) % 7];
+    const newAlter = targetRawMidi - ((newOctave + 1) * 12 + SEMITONE_BY_STEP[newStep]);
+    if (Math.abs(newAlter) <= 2) {
+      return { step: newStep, alter: newAlter, octave: newOctave, midi };
+    }
+  }
+
+  const semitoneMod = ((transpose.semitones % 12) + 12) % 12;
+  const soundingFifths = activeFifths + FIFTHS_SHIFT_BY_SEMITONE[semitoneMod];
+  const preferFlats =
+    soundingFifths < 0 || (soundingFifths === 0 && transpose.semitones < 0);
+  const pc = ((targetRawMidi % 12) + 12) % 12;
+  const octave = Math.floor(targetRawMidi / 12) - 1;
+  const spelled = preferFlats ? CHROMATIC_FLAT_SPELLING[pc] : CHROMATIC_SHARP_SPELLING[pc];
+  return { step: spelled.step, alter: spelled.alter, octave, midi };
+}
+
+function collectScoreParts(parent: Element, out: Element[]): void {
+  const children = parent.childNodes;
+  for (let i = 0; i < children.length; i++) {
+    const child = children.item(i);
+    if (!isElement(child)) continue;
+    if (child.tagName === 'score-part') {
+      out.push(child);
+    } else if (child.tagName === 'part-group') {
+      collectScoreParts(child, out);
+    }
+  }
+}
+
+function extractPartsMetadata(root: Element, parts: Element[]): PartMetadata[] {
+  const nameById = new Map<string, string>();
+  const partListEl = firstChild(root, 'part-list');
+  if (partListEl) {
+    const scoreParts: Element[] = [];
+    collectScoreParts(partListEl, scoreParts);
+    for (const sp of scoreParts) {
+      const id = (sp.getAttribute('id') ?? '').trim();
+      if (!id) continue;
+      const partName = (childText(sp, 'part-name') ?? '').trim();
+      const partAbbr = (childText(sp, 'part-abbreviation') ?? '').trim();
+      const resolvedName = partName || partAbbr;
+      if (resolvedName) {
+        nameById.set(id, resolvedName);
+      }
+    }
+  }
+
+  return parts.map((partEl, index) => {
+    const id = (partEl.getAttribute('id') ?? '').trim() || `P${index + 1}`;
+    const name = nameById.get(id) || `Parte ${index + 1}`;
+    return { id, name, index };
+  });
+}
+
 // --- Main compilers ---
 
-export function compileMusicXML(xml: string): ScoreIR {
+export function compileMusicXML(xml: string, options?: CompileOptions): ScoreIR {
   const doc = parseXmlDocument(xml, 'MusicXML');
   const root = doc.documentElement;
   if (!root || root.tagName !== 'score-partwise') {
@@ -1358,15 +1482,37 @@ export function compileMusicXML(xml: string): ScoreIR {
     throw new Error('MusicXML contains no <part> elements');
   }
 
-  // Step 1: Ensure every <note> has a deterministic unique id and serialize normalized XML
+  const parts_metadata = extractPartsMetadata(root, parts);
+  const applyTranspose = options?.applyTranspose !== false;
+
+  // Step 1: Ensure every <note> has a deterministic unique id across all parts and serialize normalized XML
   assignDeterministicNoteIds(parts);
   const normalized_musicxml = new XMLSerializer().serializeToString(doc);
 
-  // Use the primary part for rhythmic compilation (or iterate part 0; additional parts share timeline)
-  const primaryPart = parts[0];
+  // Select target part via options.partId or options.partIndex (default: parts[0])
+  let selectedPartIdx = 0;
+  if (options?.partId !== undefined && options.partId.trim().length > 0) {
+    const targetId = options.partId.trim();
+    const foundIdx = parts.findIndex((p) => (p.getAttribute('id') ?? '').trim() === targetId);
+    if (foundIdx === -1) {
+      throw new Error(`MusicXML <part id="${targetId}"> not found`);
+    }
+    selectedPartIdx = foundIdx;
+  } else if (options?.partIndex !== undefined) {
+    const idx = options.partIndex;
+    if (!Number.isInteger(idx) || idx < 0 || idx >= parts.length) {
+      throw new Error(
+        `MusicXML partIndex ${idx} out of range (0..${parts.length - 1})`
+      );
+    }
+    selectedPartIdx = idx;
+  }
+
+  const primaryPart = parts[selectedPartIdx];
+  const selected_part_id = parts_metadata[selectedPartIdx].id;
   const measures = directChildren(primaryPart, 'measure');
   if (measures.length === 0) {
-    throw new Error('MusicXML primary <part> contains no <measure> elements');
+    throw new Error(`MusicXML <part id="${selected_part_id}"> contains no <measure> elements`);
   }
 
   // Inspect first written measure for initial meter and pickup detection
@@ -1400,13 +1546,29 @@ export function compileMusicXML(xml: string): ScoreIR {
   const navigation_map: NavigationMarker[] = navInfos.flatMap((n) => n.markers);
   const unrolledRefs = unrollMeasures(measures, navInfos);
 
-  // Pre-scan document-order inherited <divisions> and <time> per measure so repeats never corrupt state
-  const measureEntryState: Array<{ divisions: number; meter: MeterSpec }> = [];
+  // Pre-scan document-order inherited <divisions>, <time>, <key><fifths>, and <transpose> per measure
+  const measureEntryState: Array<{
+    divisions: number;
+    meter: MeterSpec;
+    fifths: number;
+    transpose: TransposeInfo;
+  }> = [];
+  let initialKeyFifths = 0;
+  let initialKeyCaptured = false;
+  let initialTranspose: TransposeInfo = { ...ZERO_TRANSPOSE };
+  let initialTransposeCaptured = false;
   {
     let docDiv = 1;
     let docMeter: MeterSpec = initialMeterSpec;
+    let docFifths = 0;
+    let docTranspose: TransposeInfo = { ...ZERO_TRANSPOSE };
     for (let mIdx = 0; mIdx < measures.length; mIdx++) {
-      measureEntryState.push({ divisions: docDiv, meter: docMeter });
+      measureEntryState.push({
+        divisions: docDiv,
+        meter: docMeter,
+        fifths: docFifths,
+        transpose: { ...docTranspose },
+      });
       for (const child of directChildren(measures[mIdx], 'attributes')) {
         const div = parseIntStrict(childText(child, 'divisions'));
         if (div != null && div > 0) docDiv = div;
@@ -1415,6 +1577,25 @@ export function compileMusicXML(xml: string): ScoreIR {
           const parsed = parseMeterSpec(timeEl);
           if (parsed) docMeter = parsed;
         }
+        const keyEl = firstChild(child, 'key');
+        if (keyEl) {
+          const fifthsVal = parseIntStrict(childText(keyEl, 'fifths'));
+          if (fifthsVal != null) {
+            docFifths = fifthsVal;
+            if (!initialKeyCaptured) {
+              initialKeyFifths = fifthsVal;
+              initialKeyCaptured = true;
+            }
+          }
+        }
+        const transposeEl = firstChild(child, 'transpose');
+        if (transposeEl) {
+          docTranspose = parseTransposeEl(transposeEl);
+          if (!initialTransposeCaptured) {
+            initialTranspose = { ...docTranspose };
+            initialTransposeCaptured = true;
+          }
+        }
       }
     }
   }
@@ -1422,6 +1603,8 @@ export function compileMusicXML(xml: string): ScoreIR {
   // Step 3: Walk unrolled measures in exact child order
   const meterMap: MeterEntry[] = [];
   let activeMeter: MeterSpec = initialMeterSpec;
+  let activeFifths = initialKeyFifths;
+  let activeTranspose: TransposeInfo = { ...initialTranspose };
   let lastEmittedMeterKey = '';
   let divisions = 1;
 
@@ -1462,6 +1645,8 @@ export function compileMusicXML(xml: string): ScoreIR {
     const entryState = measureEntryState[ref.measureIndex];
     divisions = entryState.divisions;
     activeMeter = entryState.meter;
+    activeFifths = entryState.fifths;
+    activeTranspose = { ...entryState.transpose };
     const rawNumAttr = parseIntStrict(measureEl.getAttribute('number'));
     const measureNum =
       rawNumAttr != null && rawNumAttr >= 0 ? rawNumAttr : ref.measureIndex + (hasPickup ? 0 : 1);
@@ -1490,6 +1675,17 @@ export function compileMusicXML(xml: string): ScoreIR {
             const meterQ = rAdd(unrolledMeasureStartQ, cursorInMeasure);
             recordMeterIfChanged(measureNum, meterQ, activeMeter);
           }
+        }
+        const keyEl = firstChild(child, 'key');
+        if (keyEl) {
+          const fifthsVal = parseIntStrict(childText(keyEl, 'fifths'));
+          if (fifthsVal != null) {
+            activeFifths = fifthsVal;
+          }
+        }
+        const transposeEl = firstChild(child, 'transpose');
+        if (transposeEl) {
+          activeTranspose = parseTransposeEl(transposeEl);
         }
       } else if (tag === 'backup') {
         const dur = parseIntStrict(childText(child, 'duration'));
@@ -1624,7 +1820,11 @@ export function compileMusicXML(xml: string): ScoreIR {
         const isGrace = firstChild(child, 'grace') !== null;
         const isChord = firstChild(child, 'chord') !== null;
         const { duration, xmlAdvance } = computeNoteDuration(child, divisions, activeMeter);
-        const pitch = isRest ? null : parsePitch(child);
+        const writtenPitch = isRest ? null : parsePitch(child);
+        const pitch =
+          applyTranspose && writtenPitch
+            ? transposePitch(writtenPitch, activeTranspose, activeFifths)
+            : writtenPitch;
 
         let onsetInMeasure: Rational;
         if (isChord) {
@@ -1883,6 +2083,10 @@ export function compileMusicXML(xml: string): ScoreIR {
     navigation_map,
     voices,
     has_melodic_pitch,
+    parts_metadata,
+    selected_part_id,
+    key_fifths: initialKeyFifths,
+    transpose: initialTranspose,
     events,
     total_duration_ms,
     total_beats_rational,
@@ -1890,7 +2094,10 @@ export function compileMusicXML(xml: string): ScoreIR {
   };
 }
 
-export function compileMXL(bytes: Uint8Array | ArrayBuffer): ScoreIR {
+export function compileMXL(
+  bytes: Uint8Array | ArrayBuffer,
+  options?: CompileOptions
+): ScoreIR {
   const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   const archive = unzipSync(data);
   const entries = Object.keys(archive);
@@ -1941,12 +2148,15 @@ export function compileMXL(bytes: Uint8Array | ArrayBuffer): ScoreIR {
     throw new Error('MXL archive does not contain a MusicXML document');
   }
 
-  return compileMusicXML(strFromU8(xmlBytes));
+  return compileMusicXML(strFromU8(xmlBytes), options);
 }
 
-export function compileScore(input: string | Uint8Array | ArrayBuffer): ScoreIR {
+export function compileScore(
+  input: string | Uint8Array | ArrayBuffer,
+  options?: CompileOptions
+): ScoreIR {
   if (typeof input === 'string') {
-    return compileMusicXML(input);
+    return compileMusicXML(input, options);
   }
-  return compileMXL(input);
+  return compileMXL(input, options);
 }

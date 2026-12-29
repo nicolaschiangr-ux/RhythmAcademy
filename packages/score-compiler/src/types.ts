@@ -125,6 +125,26 @@ export interface ScoreEvent {
   fingering?: string | null;
 }
 
+export interface PartMetadata {
+  id: string;
+  name: string;
+  index: number;
+}
+
+export interface TransposeInfo {
+  diatonic: number | null;
+  chromatic: number;
+  octave_change: number;
+  semitones: number;
+}
+
+export interface CompileOptions {
+  partIndex?: number;
+  partId?: string;
+  /** Por defecto true: aplica <transpose> a pitch sonoro real. */
+  applyTranspose?: boolean;
+}
+
 export interface ScoreIR {
   schema_version: '1.0' | '1.1';
   metadata: ScoreMetadata;
@@ -138,4 +158,8 @@ export interface ScoreIR {
   navigation_map?: NavigationMarker[];
   voices?: string[];
   has_melodic_pitch?: boolean;
+  parts_metadata?: PartMetadata[];
+  selected_part_id?: string;
+  key_fifths?: number;
+  transpose?: TransposeInfo;
 }

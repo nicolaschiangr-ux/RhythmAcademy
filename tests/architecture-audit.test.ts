@@ -54,6 +54,10 @@ const ALLOWED_TOP_KEYS = new Set([
   'navigation_map',
   'voices',
   'has_melodic_pitch',
+  'parts_metadata',
+  'selected_part_id',
+  'key_fifths',
+  'transpose',
 ]);
 const ALLOWED_EVENT_KEYS = new Set([
   'id',
@@ -245,6 +249,31 @@ describe('architecture-audit — RhythmAcademy Rules & Schema v1.0/v1.1', () => 
       }
       if (ir.has_melodic_pitch !== undefined) {
         expect(typeof ir.has_melodic_pitch, `${name}.has_melodic_pitch`).toBe('boolean');
+      }
+      if (ir.parts_metadata !== undefined) {
+        expect(Array.isArray(ir.parts_metadata), `${name}.parts_metadata`).toBe(true);
+        for (const pm of ir.parts_metadata) {
+          expect(typeof pm.id).toBe('string');
+          expect(pm.id.length).toBeGreaterThan(0);
+          expect(typeof pm.name).toBe('string');
+          expect(Number.isInteger(pm.index) && pm.index >= 0).toBe(true);
+        }
+      }
+      if (ir.selected_part_id !== undefined) {
+        expect(typeof ir.selected_part_id, `${name}.selected_part_id`).toBe('string');
+        expect(ir.selected_part_id.length).toBeGreaterThan(0);
+      }
+      if (ir.key_fifths !== undefined) {
+        expect(Number.isInteger(ir.key_fifths), `${name}.key_fifths`).toBe(true);
+      }
+      if (ir.transpose !== undefined) {
+        expect(
+          ir.transpose.diatonic === null || Number.isInteger(ir.transpose.diatonic),
+          `${name}.transpose.diatonic`
+        ).toBe(true);
+        expect(Number.isInteger(ir.transpose.chromatic), `${name}.transpose.chromatic`).toBe(true);
+        expect(Number.isInteger(ir.transpose.octave_change), `${name}.transpose.octave_change`).toBe(true);
+        expect(Number.isInteger(ir.transpose.semitones), `${name}.transpose.semitones`).toBe(true);
       }
 
       // metadata

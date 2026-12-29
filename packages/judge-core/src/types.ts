@@ -45,6 +45,7 @@ export interface JudgeConfig {
   loopEndMeasure?: number;
   twoHandMode?: boolean;
   evaluatePitch?: boolean;
+  octaveAgnostic?: boolean;
   pitchPerfectCents?: number;
   pitchAcceptableCents?: number;
 }
@@ -142,6 +143,7 @@ export interface PitchSummary {
 export interface WaitStepOptions {
   twoHandMode?: boolean;
   evaluatePitch?: boolean;
+  octaveAgnostic?: boolean;
   pitchAcceptableCents?: number;
 }
 

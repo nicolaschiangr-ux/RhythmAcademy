@@ -127,15 +127,24 @@ function computeMeanAndStdDev(values: number[]): { mean: number; stdDev: number 
   return { mean, stdDev };
 }
 
+function pitchClass(midi: number): number {
+  return ((Math.round(midi) % 12) + 12) % 12;
+}
+
 function extractPitchMeasurement(
   input: UserInputEvent,
   expectedMidi: number,
+  octaveAgnostic = false,
 ): { actualMidi: number | null; centsOff: number | null } {
   if (input.pitch_hz !== undefined && Number.isFinite(input.pitch_hz) && input.pitch_hz > 0) {
     const floatMidi = 69 + 12 * Math.log2(input.pitch_hz / 440);
+    const rawDiff = floatMidi - expectedMidi;
+    const adjustedDiff = octaveAgnostic
+      ? rawDiff - Math.round(rawDiff / 12) * 12
+      : rawDiff;
     return {
       actualMidi: Math.round(floatMidi),
-      centsOff: round2((floatMidi - expectedMidi) * 100),
+      centsOff: round2(adjustedDiff * 100),
     };
   }
 
@@ -145,9 +154,14 @@ function extractPitchMeasurement(
       input.pitch_cents_off !== undefined && Number.isFinite(input.pitch_cents_off)
         ? input.pitch_cents_off
         : 0;
+    const floatMidi = actualMidi + extraCents / 100;
+    const rawDiff = floatMidi - expectedMidi;
+    const adjustedDiff = octaveAgnostic
+      ? rawDiff - Math.round(rawDiff / 12) * 12
+      : rawDiff;
     return {
       actualMidi,
-      centsOff: round2((actualMidi - expectedMidi) * 100 + extraCents),
+      centsOff: round2(adjustedDiff * 100),
     };
   }
 
@@ -161,7 +175,8 @@ function evaluateEventPitch(
 ): PitchEvaluation {
   const perfectCents = config.pitchPerfectCents ?? PITCH_PERFECT_CENTS_DEFAULT;
   const acceptableCents = config.pitchAcceptableCents ?? PITCH_ACCEPTABLE_CENTS_DEFAULT;
-  const { actualMidi, centsOff } = extractPitchMeasurement(input, expectedMidi);
+  const octaveAgnostic = Boolean(config.octaveAgnostic);
+  const { actualMidi, centsOff } = extractPitchMeasurement(input, expectedMidi, octaveAgnostic);
 
   if (actualMidi === null || centsOff === null) {
     return {
@@ -173,10 +188,13 @@ function evaluateEventPitch(
     };
   }
 
+  const effectiveExpectedMidi = octaveAgnostic
+    ? expectedMidi + Math.round((actualMidi - expectedMidi) / 12) * 12
+    : expectedMidi;
   const absCents = Math.abs(centsOff);
-  const absSemitones = Math.abs(actualMidi - expectedMidi);
+  const absSemitones = Math.abs(actualMidi - effectiveExpectedMidi);
 
-  if (actualMidi === expectedMidi && absCents <= perfectCents) {
+  if (actualMidi === effectiveExpectedMidi && absCents <= perfectCents) {
     return {
       pitchPassed: true,
       pitchStatus: 'green',
@@ -198,7 +216,7 @@ function evaluateEventPitch(
   const isDiscreteWrongNote =
     input.pitch_hz === undefined &&
     input.midi_note !== undefined &&
-    actualMidi !== expectedMidi;
+    actualMidi !== effectiveExpectedMidi;
 
   let pitchStatus: VisualFeedbackStatus;
   if (isDiscreteWrongNote) {
@@ -405,7 +423,10 @@ function findMatchingRelease(
       : onset.event.timestamp_ms;
 
   // Prefer exact MIDI note match when available (handles polyphonic/overlapping legato).
-  if (onsetMidi !== undefined) {
+  // For monophonic microphone streams, a release carries the stabilized median pitch
+  // `[onset + 40 ms, release - 20 ms]`, which may differ from a scooped attack estimate.
+  const isMicOnset = onset.event.source === 'microphone';
+  if (onsetMidi !== undefined && !isMicOnset) {
     for (const rel of releases) {
       if (consumedReleases.has(rel.index)) continue;
       if (rel.event.timestamp_ms < minTs) continue;
@@ -415,12 +436,13 @@ function findMatchingRelease(
     }
   }
 
-  // Fallback for keyboard/microphone (no midi_note) or releases without midi_note.
+  // Fallback for keyboard/microphone (or releases without midi_note).
   const candidates: IndexedInput[] = [];
   for (const rel of releases) {
     if (consumedReleases.has(rel.index)) continue;
     if (rel.event.timestamp_ms < minTs) continue;
     if (
+      !isMicOnset &&
       onsetMidi !== undefined &&
       rel.event.midi_note !== undefined &&
       rel.event.midi_note !== onsetMidi
@@ -548,28 +570,56 @@ function evaluateVoiceTrack(
   const onsets = indexedInputs.filter((item) => item.event.type === 'onset');
   const releases = indexedInputs.filter((item) => item.event.type === 'release');
 
-  // Step 1: Match onsets to gradable events by smallest absolute timing offset.
-  // Closest-offset matching prevents a flam grace pre-hit (15..85 ms early) from
-  // stealing the main event slot from the actual main attack.
+  // Step 1: Match onsets to gradable events.
+  // For simultaneous chords (multiple events sharing the same onset_rational),
+  // prioritize exact `midi_note` match (and pitch-class match when `octaveAgnostic`)
+  // before falling back to smallest absolute timing offset.
+  const octaveAgnostic = Boolean(config.octaveAgnostic);
+  const onsetGroupCounts = new Map<string, number>();
+  for (const ev of gradableEvents) {
+    const k = rationalKey(ev.onset_rational);
+    onsetGroupCounts.set(k, (onsetGroupCounts.get(k) ?? 0) + 1);
+  }
+
   interface CandidatePair {
     eventIdx: number;
     onsetPos: number;
+    pitchPriority: number;
     absOffset: number;
   }
 
   const candidates: CandidatePair[] = [];
   for (let eventIdx = 0; eventIdx < gradableEvents.length; eventIdx++) {
     const ev = gradableEvents[eventIdx];
+    const isChordEvent = (onsetGroupCounts.get(rationalKey(ev.onset_rational)) ?? 0) >= 2;
     const minTs = ev.onset_ms - window.acceptable_ms;
     const maxTs = ev.onset_ms + window.acceptable_ms;
 
     for (let onsetPos = 0; onsetPos < onsets.length; onsetPos++) {
-      const ts = onsets[onsetPos].event.timestamp_ms;
+      const onsetEv = onsets[onsetPos].event;
+      const ts = onsetEv.timestamp_ms;
       if (ts < minTs) continue;
       if (ts > maxTs) break;
+
+      let pitchPriority = 0;
+      if (isChordEvent && ev.pitch !== null) {
+        if (onsetEv.midi_note !== undefined && Math.round(onsetEv.midi_note) === ev.pitch.midi) {
+          pitchPriority = 0;
+        } else if (
+          octaveAgnostic &&
+          onsetEv.midi_note !== undefined &&
+          pitchClass(onsetEv.midi_note) === pitchClass(ev.pitch.midi)
+        ) {
+          pitchPriority = 1;
+        } else {
+          pitchPriority = 2;
+        }
+      }
+
       candidates.push({
         eventIdx,
         onsetPos,
+        pitchPriority,
         absOffset: Math.abs(ts - ev.onset_ms),
       });
     }
@@ -577,6 +627,7 @@ function evaluateVoiceTrack(
 
   candidates.sort(
     (a, b) =>
+      a.pitchPriority - b.pitchPriority ||
       a.absOffset - b.absOffset ||
       a.eventIdx - b.eventIdx ||
       a.onsetPos - b.onsetPos,
@@ -951,7 +1002,13 @@ function evaluateVoiceTrack(
     let pitchOffsetCents: number | null = null;
 
     if (evaluatePitch && expectedMidi !== null) {
-      const pitchEval = evaluateEventPitch(expectedMidi, matchedOnset.event, config);
+      const pitchSourceEvent =
+        matchedOnset.event.source === 'microphone' &&
+        matchedRelease !== null &&
+        matchedRelease.event.pitch_hz !== undefined
+          ? matchedRelease.event
+          : matchedOnset.event;
+      const pitchEval = evaluateEventPitch(expectedMidi, pitchSourceEvent, config);
       pitchPassed = pitchEval.pitchPassed;
       pitchStatus = pitchEval.pitchStatus;
       actualMidi = pitchEval.actualMidi;
@@ -1738,10 +1795,19 @@ export function evaluateWaitStep(
 
   if (options?.evaluatePitch) {
     const acceptableCents = options.pitchAcceptableCents ?? PITCH_ACCEPTABLE_CENTS_DEFAULT;
+    const octaveAgnostic = Boolean(options.octaveAgnostic);
     let closestCents: number | null = null;
     let bestAbsCents = Number.POSITIVE_INFINITY;
 
-    for (const ev of candidates) {
+    // Prefer exact MIDI match before pitch-class (octave-agnostic) fallback
+    const orderedCandidates = [...candidates].sort((a, b) => {
+      if (input.midi_note === undefined) return 0;
+      const aExact = a.pitch?.midi === Math.round(input.midi_note) ? 0 : 1;
+      const bExact = b.pitch?.midi === Math.round(input.midi_note) ? 0 : 1;
+      return aExact - bExact;
+    });
+
+    for (const ev of orderedCandidates) {
       if (ev.pitch === null) {
         return {
           passed: true,
@@ -1751,7 +1817,11 @@ export function evaluateWaitStep(
         };
       }
 
-      const { actualMidi, centsOff } = extractPitchMeasurement(input, ev.pitch.midi);
+      const { actualMidi, centsOff } = extractPitchMeasurement(
+        input,
+        ev.pitch.midi,
+        octaveAgnostic,
+      );
       if (actualMidi === null || centsOff === null) {
         continue;
       }
