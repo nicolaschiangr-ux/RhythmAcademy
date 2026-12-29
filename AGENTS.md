@@ -1,12 +1,24 @@
-# Reglas Permanentes — RhythmAcademy
+# RhythmAcademy — Reglas Inviolables
 
-1. **PROHIBIDO usar `setInterval`, `setTimeout` o acumulación de `deltaTime` de frames para calcular el tiempo musical.** Todo tiempo de juego deriva exclusivamente del reloj de hardware de audio (contador de samples en `cpal` / `AudioContext.currentTime` + `AudioWorklet` en fallback web) compensado por el offset de calibración.
-2. **PROHIBIDO almacenar duraciones o posiciones musicales como `float` aproximados en el compilador.** Usar aritmética racional exacta (`[num, den]` reducido por MCD con `den > 0`) antes de proyectar a milisegundos mediante el integrador analítico del `TempoMap`.
-3. **PROHIBIDO parsear MusicXML con expresiones regulares.** Usar un parser XML DOM real (`@xmldom/xmldom`) y soportar compresión `.mxl` (ZIP vía `fflate`), múltiples voces (`<backup>`/`<forward>`), ligaduras de prolongación (`ties`), repeticiones/casillas (`voltas`) y cambios de métrica.
-4. **Toda articulación y dinámica tiene evaluación matemática explícita** (ataque + liberación / Gate Ratio + nivel de intensidad normalizado y pendiente real en `crescendo`/`diminuendo`).
-5. **Incluir desde el día 1 el campo opcional `pitch: { step, alter, octave, midi } | null`** en cada evento para habilitar lectura melódica en el futuro sin reescribir el núcleo.
-6. **Cero código simulado o mocks falsos en pruebas de compilación/juicio**; todos los tests deben ejecutarse realmente y pasar al 100%. Estética UI estrictamente minimalista/editorial (alto contraste blanco/negro + colores semánticos de precisión).
+1. **Reloj de audio hardware exclusivo:** PROHIBIDO `setInterval`, `setTimeout` o acumulación de `deltaTime` para tiempo musical. Usar `cpal` / `AudioContext.currentTime` + `AudioWorklet` con offset de calibración.
+2. **Aritmética racional exacta:** PROHIBIDO usar `float` aproximados para duraciones o posiciones en el compilador. Usar `[num, den]` reducido (`den > 0`) + integrador analítico de `TempoMap`.
+3. **Parsing MusicXML DOM real:** PROHIBIDO regex sobre tags XML en `packages/score-compiler/`. Usar `@xmldom/xmldom` + `fflate` (`.mxl`), voces, `ties`, `voltas` y cambios de métrica.
+4. **Articulación y dinámica matemáticas:** Evaluar ataque, liberación, Gate Ratio, intensidad normalizada y pendiente real en reguladores.
+5. **Campo `pitch` obligatorio desde el día 1:** `pitch: { step, alter, octave, midi } | null` en cada evento (`docs/score_ir_schema.json`, `ScoreIR v1.0`).
+6. **Tests reales y UI editorial:** Cero mocks falsos en compilación/juicio (100% pass). UI minimalista alto contraste + colores semánticos.
+7. **Guardrails automáticos:** Nunca introducir `seenXmlIds` en `VerovioRenderer.tsx` ni `api_key` en `doGet` de `Code.gs`.
 
-## Propiedad de archivos y entorno
-- Todo el proyecto reside exclusivamente dentro de `C:\Users\Nico Chiang\Downloads\Música Apps\RhythmAcademy`. Nunca tocar archivos fuera de esta carpeta.
-- Contrato de datos congelado: `docs/score_ir_schema.json` (`ScoreIR v1.0`).
+> Detalles matemáticos, tablas de evaluación y checklist: `.agents/plugins/rhythm-academy-rules/skills/academic-precision/SKILL.md`.
+
+## Comandos
+
+| Comando | Uso |
+| :--- | :--- |
+| `npm run verify:compact` | Verificación rápida (`version:check` + `typecheck` + `vitest --reporter=dot`) |
+| `npm run version:check` | Valida sincronía de versiones |
+| `npm run typecheck` | Chequeo de tipos TypeScript (`tsc --noEmit`) |
+| `npm test` | Ejecuta la suite completa de Vitest |
+| `npm run build` | Typecheck + build de producción (`vite build`) |
+| `npm run dev` | Servidor de desarrollo Vite |
+| `npm run dev:student` / `dev:teacher` | Dev por rol (`scripts/build-role.mjs`) |
+| `npm run build:student` / `build:teacher` | Build por rol (`scripts/build-role.mjs`) |

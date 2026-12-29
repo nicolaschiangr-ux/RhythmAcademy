@@ -17,7 +17,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "version:check": "node scripts/version-sync.mjs --check",
-    "version:bump": "node scripts/version-sync.mjs"
+    "version:bump": "node scripts/version-sync.mjs",
+    "verify:compact": "node scripts/verify-compact.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.1.1",
