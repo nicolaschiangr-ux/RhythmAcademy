@@ -213,6 +213,7 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
     const feedbackKindMapRef = useRef<Map<string, LilyPondFeedbackKind>>(new Map());
     const selectedIdRef = useRef<string | null>(null);
     const lastActiveMidiSigRef = useRef<string>('');
+    const lastHandledRevealSeqRef = useRef<number>(0);
 
     const [zoomMode, setZoomMode] = useState<'fit' | number>('fit');
     const [cleanStandMode, setCleanStandMode] = useState<boolean>(false);
@@ -434,7 +435,7 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
       syncOverlayPositions();
     }, [entry.id, maskedIds, auditMarks, syncOverlayPositions]);
 
-    // Reset state whenever the active score changes
+    // Reset state strictly when the active score ID changes
     useEffect(() => {
       activeIdsRef.current.clear();
       waitIdsRef.current.clear();
@@ -451,16 +452,23 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
       setInitialMaskedCount(0);
       setAuditMarks(new Map());
       setDiagnosticMode('off');
+    }, [entry.id]);
 
+    // Re-measure anchor boxes cleanly after score change
+    useEffect(() => {
       const frame = requestAnimationFrame(() => {
         measureAnchors();
       });
       return () => cancelAnimationFrame(frame);
     }, [entry.id, measureAnchors]);
 
-    // Auto-reveal dictation slot when matching MIDI note is struck on Virtual Metallophone
+    // Auto-reveal one matching dictation slot strictly on a NEW Virtual Metallophone strike
     useEffect(() => {
-      if (!revealedMidiSignal || diagnosticMode !== 'dictation' || maskedIds.size === 0) return;
+      if (!revealedMidiSignal || revealedMidiSignal.seq === lastHandledRevealSeqRef.current) {
+        return;
+      }
+      lastHandledRevealSeqRef.current = revealedMidiSignal.seq;
+      if (diagnosticMode !== 'dictation' || maskedIds.size === 0) return;
       const matchId = anchorsRef.current.find(
         (a) => maskedIds.has(a.raId) && a.event.pitch?.midi === revealedMidiSignal.midi
       )?.raId;
