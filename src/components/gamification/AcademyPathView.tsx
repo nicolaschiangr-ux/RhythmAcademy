@@ -9,6 +9,7 @@ import type { PracticeStreakPayload } from '../../contracts/v4StudioTypes';
 import {
   ACADEMY_COURSES,
   ELO_DOMAIN_LABELS,
+  ELO_DOMAIN_ORDER,
   evaluateAchievements,
   getEloLeague,
   getRecommendedMission,
@@ -29,20 +30,14 @@ export interface AcademyPathViewProps {
   onLaunchMission: (node: AcademyMissionNode) => void;
 }
 
-const DOMAIN_ORDER: EloDomainAxis[] = [
-  'rhythm',
-  'intonation',
-  'ear_harmony',
-  'space_timbre',
-  'creation',
-];
+const DOMAIN_ORDER: readonly EloDomainAxis[] = ELO_DOMAIN_ORDER;
 
 const RING_SPECS = [
-  { key: 'practice_time', label: 'Práctica', color: '#ca8a04', r: 52 },
-  { key: 'metronome', label: 'Metrónomo', color: '#1d4ed8', r: 43 },
-  { key: 'recorder', label: 'Tomas', color: '#b91c1c', r: 34 },
-  { key: 'analysis', label: 'Análisis', color: '#6d28d9', r: 25 },
-  { key: 'te_sounds', label: 'Sonidos TE', color: '#0284c7', r: 16 },
+  { key: 'practice_time', label: 'Práctica', color: '#5c5c5c', r: 52 },
+  { key: 'metronome', label: 'Metrónomo', color: '#005a8d', r: 43 },
+  { key: 'recorder', label: 'Tomas', color: '#b24600', r: 34 },
+  { key: 'analysis', label: 'Análisis', color: '#5b21b6', r: 25 },
+  { key: 'te_sounds', label: 'Sonidos TE', color: '#0e6027', r: 16 },
 ] as const;
 
 const DAY_LABELS = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
@@ -70,6 +65,10 @@ export function AcademyPathView({
   );
 
   const totalCrowns = Object.values(gamification.nodeProgress).reduce((acc, n) => acc + n.crowns, 0);
+  const maxTotalCrowns = useMemo(
+    () => ACADEMY_COURSES.reduce((acc, c) => acc + c.nodes.length * 3, 0),
+    []
+  );
   const lastDelta = gamification.eloHistory[gamification.eloHistory.length - 1]?.delta ?? 0;
 
   // XP level bar progress
@@ -80,21 +79,31 @@ export function AcademyPathView({
     Math.min(100, Math.round(((gamification.totalXp - currentLevelFloor) / Math.max(1, nextLevelFloor - currentLevelFloor)) * 100))
   );
 
-  // Pentagonal Radar SVG points (ELO 800..1800 mapped to radius 22..72)
-  const radarCenter = 96;
-  const radarMaxR = 68;
+  // Heptagonal Radar SVG points (7 orthogonal Elo/IRT axes with generous horizontal margin)
+  const radarCenterX = 136;
+  const radarCenterY = 110;
+  const radarMaxR = 56;
   const radarPoints = DOMAIN_ORDER.map((axis, idx) => {
-    const angle = (Math.PI * 2 * idx) / 5 - Math.PI / 2;
+    const angle = (Math.PI * 2 * idx) / DOMAIN_ORDER.length - Math.PI / 2;
+    const cosA = Math.cos(angle);
+    const sinA = Math.sin(angle);
     const elo = gamification.domainElo[axis] ?? 1000;
+    const uncertainty = gamification.domainUncertainty?.[axis] ?? 120;
     const norm = Math.max(0.18, Math.min(1, (elo - 800) / 1000));
+    const textAnchor: 'start' | 'middle' | 'end' =
+      cosA > 0.25 ? 'start' : cosA < -0.25 ? 'end' : 'middle';
+    const labelOffsetX = cosA > 0.25 ? 10 : cosA < -0.25 ? -10 : 0;
+    const labelOffsetY = sinA > 0.6 ? 18 : sinA < -0.6 ? -16 : 0;
     return {
       axis,
       label: ELO_DOMAIN_LABELS[axis],
       elo,
-      x: radarCenter + Math.cos(angle) * radarMaxR * norm,
-      y: radarCenter + Math.sin(angle) * radarMaxR * norm,
-      lx: radarCenter + Math.cos(angle) * (radarMaxR + 18),
-      ly: radarCenter + Math.sin(angle) * (radarMaxR + 18),
+      uncertainty,
+      textAnchor,
+      x: radarCenterX + cosA * radarMaxR * norm,
+      y: radarCenterY + sinA * radarMaxR * norm,
+      lx: radarCenterX + cosA * radarMaxR + labelOffsetX,
+      ly: radarCenterY + sinA * radarMaxR + labelOffsetY,
     };
   });
 
@@ -173,7 +182,7 @@ export function AcademyPathView({
           </div>
           <div className="hero-pill crowns">
             <IconCrown size={15} filled />
-            <strong>{totalCrowns}/72</strong>
+            <strong>{totalCrowns}/{maxTotalCrowns}</strong>
             <span>Coronas</span>
           </div>
           <button
@@ -190,7 +199,7 @@ export function AcademyPathView({
       </section>
 
       <div className="academy-main-grid">
-        {/* LEFT COLUMN: 6 GUIDED COURSES (24 NODES, DUOLINGO STYLE) */}
+        {/* LEFT COLUMN: 6 GUIDED MODULES ALIGNED TO PLAN MAESTRO 2027 */}
         <div className="academy-courses-col">
           {ACADEMY_COURSES.map((course) => {
             const courseCrowns = course.nodes.reduce(
@@ -284,14 +293,14 @@ export function AcademyPathView({
 
         {/* RIGHT COLUMN: DEEP STATS (RADAR ELO, SPARKLINE, RINGS, 18 ACHIEVEMENTS) */}
         <aside className="academy-stats-col">
-          {/* Radar ELO 5 Ejes */}
+          {/* Radar ELO 7 Ejes (Plan Maestro 2027) */}
           <section className="studio-card">
-            <h3 className="studio-section-title">Radar ELO por Dominio</h3>
-            <svg viewBox="0 0 192 192" className="elo-radar-svg">
+            <h3 className="studio-section-title">Perfil de Competencia (7 Ejes)</h3>
+            <svg viewBox="0 0 272 220" className="elo-radar-svg" aria-label="Radar heptagonal de 7 ejes Elo/IRT">
               {[0.35, 0.65, 1.0].map((lvl) => {
                 const poly = DOMAIN_ORDER.map((_, i) => {
-                  const a = (Math.PI * 2 * i) / 5 - Math.PI / 2;
-                  return `${(radarCenter + Math.cos(a) * radarMaxR * lvl).toFixed(1)},${(radarCenter + Math.sin(a) * radarMaxR * lvl).toFixed(1)}`;
+                  const a = (Math.PI * 2 * i) / DOMAIN_ORDER.length - Math.PI / 2;
+                  return `${(radarCenterX + Math.cos(a) * radarMaxR * lvl).toFixed(1)},${(radarCenterY + Math.sin(a) * radarMaxR * lvl).toFixed(1)}`;
                 }).join(' ');
                 return (
                   <polygon key={lvl} points={poly} fill="none" stroke="#e5e5e5" strokeWidth="1" />
@@ -299,18 +308,18 @@ export function AcademyPathView({
               })}
               <polygon
                 points={radarPolygon}
-                fill="rgba(29, 78, 216, 0.14)"
-                stroke="#1d4ed8"
+                fill="rgba(0, 90, 141, 0.14)"
+                stroke="#005a8d"
                 strokeWidth="2"
               />
               {radarPoints.map((p) => (
                 <g key={p.axis}>
                   <circle cx={p.x} cy={p.y} r="3.5" fill="#111111" />
-                  <text x={p.lx} y={p.ly} textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#111111">
+                  <text x={p.lx} y={p.ly} textAnchor={p.textAnchor} fontSize="10" fontWeight="700" fill="#111111">
                     {p.label}
                   </text>
-                  <text x={p.lx} y={p.ly + 10} textAnchor="middle" fontSize="8.5" fill="#5c5c5c">
-                    {p.elo}
+                  <text x={p.lx} y={p.ly + 11.5} textAnchor={p.textAnchor} fontSize="9" fill="#5c5c5c">
+                    {p.elo} ±{p.uncertainty}
                   </text>
                 </g>
               ))}
@@ -322,7 +331,7 @@ export function AcademyPathView({
                 <strong>{gamification.globalElo}</strong>
               </div>
               <svg viewBox="0 0 220 52" className="sparkline-svg">
-                <path d={sparkPath} fill="none" stroke="#15803d" strokeWidth="2" strokeLinecap="round" />
+                <path d={sparkPath} fill="none" stroke="#0e6027" strokeWidth="2" strokeLinecap="round" />
               </svg>
             </div>
           </section>
@@ -424,7 +433,7 @@ export function AcademyPathView({
                       className="portfolio-progress-fill"
                       style={{
                         width: `${ach.progressPct}%`,
-                        background: ach.unlocked ? '#15803d' : '#1d4ed8',
+                        background: ach.unlocked ? '#0e6027' : '#005a8d',
                       }}
                     />
                   </div>

@@ -1,0 +1,191 @@
+[
+  {
+    "id": "01_7b_t1_lectura_1a",
+    "order": 1,
+    "source_file": "01_7b_t1_lectura_1a.ly",
+    "title": "Lectura 1A: Compases Simples (2/4, 3/4, 4/4)",
+    "subtitle": "Pulso estable, negras, corcheas, blancas y silencios de negra",
+    "composer": "RhythmAcademy · Banco AOT 2027",
+    "grade": "7° Básico",
+    "trimester": "T1",
+    "curriculum_stage": 1,
+    "level_tag": "7° Básico · T1",
+    "short_label": "7° T1",
+    "pedagogy": {
+      "focus": "Pulso, compases simples 2/4, 3/4, 4/4, canon y lectura 1A",
+      "competencies": ["rhythmic_pulse_precision", "score_chart_fluency"],
+      "instrument_floor": "Metalófono cromático de 25 notas + 4 carriles DUA",
+      "forbids_6_8": true,
+      "default_untimed_training": true,
+      "has_melodic_pitch": true
+    }
+  },
+  {
+    "id": "02_7b_t2_contraste_pentatonica",
+    "order": 2,
+    "source_file": "02_7b_t2_contraste_pentatonica.ly",
+    "title": "Contraste 2/4 (Cuartina) vs. 6/8 y Pentatónica",
+    "subtitle": "Pauta de 3 líneas · Frase Do–Re–Mi–Sol–La",
+    "composer": "RhythmAcademy · Banco AOT 2027",
+    "grade": "7° Básico",
+    "trimester": "T2",
+    "curriculum_stage": 1,
+    "level_tag": "7° Básico · T2",
+    "short_label": "7° T2",
+    "pedagogy": {
+      "focus": "Pentatónica en 3 líneas y contraste binario Cuartina 2/4 vs. 6/8",
+      "competencies": ["rhythmic_pulse_precision", "melodic_pitch_precision"],
+      "instrument_floor": "Metalófono cromático de 25 notas + 4 carriles DUA",
+      "forbids_6_8": false,
+      "default_untimed_training": true,
+      "has_melodic_pitch": true
+    }
+  },
+  {
+    "id": "03_7b_t3_polirritmia_3_2_aba",
+    "order": 3,
+    "source_file": "03_7b_t3_polirritmia_3_2_aba.ly",
+    "title": "Polirritmia 3:2 en 2 Voces y Forma ABA",
+    "subtitle": "Transición a Clave de Sol inicial · Independencia rítmica",
+    "composer": "RhythmAcademy · Banco AOT 2027",
+    "grade": "7° Básico",
+    "trimester": "T3",
+    "curriculum_stage": 1,
+    "level_tag": "7° Básico · T3",
+    "short_label": "7° T3",
+    "pedagogy": {
+      "focus": "Polirritmia 3:2, Clave de Sol inicial y forma ABA",
+      "competencies": ["rhythmic_pulse_precision", "score_chart_fluency"],
+      "instrument_floor": "Metalófono cromático de 25 notas + 4 carriles DUA",
+      "forbids_6_8": false,
+      "default_untimed_training": true,
+      "has_melodic_pitch": true
+    }
+  },
+  {
+    "id": "04_8b_t1_diatonica_sincopa",
+    "order": 4,
+    "source_file": "04_8b_t1_diatonica_sincopa.ly",
+    "title": "Lectura Diatónica Do4–Do5, Semitonos y Síncopa",
+    "subtitle": "Metalófono cromático 25 notas · Sin 6/8 (anticarga cognitiva)",
+    "composer": "RhythmAcademy · Banco AOT 2027",
+    "grade": "8° Básico",
+    "trimester": "T1",
+    "curriculum_stage": 2,
+    "level_tag": "8° Básico · T1 (sin 6/8)",
+    "short_label": "8° T1",
+    "pedagogy": {
+      "focus": "Lectura diatónica Do4–Do5, semitonos naturales (Mi–Fa, Si–Do) y síncopa sin 6/8",
+      "competencies": ["melodic_pitch_precision", "rhythmic_pulse_precision", "score_chart_fluency"],
+      "instrument_floor": "Metalófono cromático de 25 notas + 4 carriles DUA",
+      "forbids_6_8": true,
+      "default_untimed_training": true,
+      "has_melodic_pitch": true
+    }
+  },
+  {
+    "id": "05_8b_t3_triadas_segunda_voz",
+    "order": 5,
+    "source_file": "05_8b_t3_triadas_segunda_voz.ly",
+    "title": "Tríadas M/m, Progresión I–V–vi–IV y 2ª Voz en 3as",
+    "subtitle": "Lead Sheet C–G–Am–F · Polifonía escolar a 2 voces",
+    "composer": "RhythmAcademy · Banco AOT 2027",
+    "grade": "8° Básico",
+    "trimester": "T3",
+    "curriculum_stage": 2,
+    "level_tag": "8° Básico · T3",
+    "short_label": "8° T3",
+    "pedagogy": {
+      "focus": "Anatomía de la canción, Lead Sheets, tríadas M/m, progresión I–V–vi–IV y 2ª voz en 3as",
+      "competencies": ["melodic_pitch_precision", "score_chart_fluency", "listening_balance_dynamics"],
+      "instrument_floor": "Metalófono cromático de 25 notas + 4 carriles DUA",
+      "forbids_6_8": true,
+      "default_untimed_training": true,
+      "has_melodic_pitch": true
+    }
+  },
+  {
+    "id": "06_1m_2m_chart_funcional_stop",
+    "order": 6,
+    "source_file": "06_1m_2m_chart_funcional_stop.ly",
+    "title": "Chart Funcional T–SD–D con Corte Rítmico (Stop)",
+    "subtitle": "Cifra americana · Intro → A → STOP! → Coda",
+    "composer": "RhythmAcademy · Banco AOT 2027",
+    "grade": "I°–II° Medio",
+    "trimester": "Anual",
+    "curriculum_stage": 3,
+    "level_tag": "I°–II° Medio",
+    "short_label": "I°–II° M",
+    "pedagogy": {
+      "focus": "Armonía funcional T–SD–D, cifra americana y corte rítmico (stop)",
+      "competencies": ["score_chart_fluency", "rhythmic_pulse_precision", "written_code_application"],
+      "instrument_floor": "Ensamble escolar y metalófono cromático de 25 notas + 4 carriles DUA",
+      "forbids_6_8": false,
+      "default_untimed_training": true,
+      "has_melodic_pitch": true
+    }
+  },
+  {
+    "id": "07_8b_t2_lead_sheet_modal",
+    "order": 7,
+    "source_file": "07_8b_t2_lead_sheet_modal.ly",
+    "title": "Lead Sheet Modal: Cápsula Dórico y Mixolidio",
+    "subtitle": "Cifra americana · Re dórico (6ªM) y Sol mixolidio (7ªm)",
+    "composer": "RhythmAcademy · Banco AOT 2027",
+    "grade": "8° Básico",
+    "trimester": "T2",
+    "curriculum_stage": 2,
+    "level_tag": "8° Básico · T2",
+    "short_label": "8° T2",
+    "pedagogy": {
+      "focus": "Lead Sheets, cápsula modal dórico/mixolidio y dictado sobre SVG",
+      "competencies": ["score_chart_fluency", "melodic_pitch_precision", "written_code_application"],
+      "instrument_floor": "Metalófono cromático de 25 notas + 4 carriles DUA",
+      "forbids_6_8": true,
+      "default_untimed_training": true,
+      "has_melodic_pitch": true
+    }
+  },
+  {
+    "id": "08_2m_t2_contraste_ab_modal",
+    "order": 8,
+    "source_file": "08_2m_t2_contraste_ab_modal.ly",
+    "title": "Contraste A→B con Intercambio Modal (bVII, iv)",
+    "subtitle": "Dinámicas progresivas, intercambio modal y corte rítmico (stop)",
+    "composer": "RhythmAcademy · Banco AOT 2027",
+    "grade": "II° Medio",
+    "trimester": "T2",
+    "curriculum_stage": 3,
+    "level_tag": "II° Medio · T2",
+    "short_label": "II° M",
+    "pedagogy": {
+      "focus": "Contraste estructural A→B, intercambio modal (bVII, iv), dinámicas y stop",
+      "competencies": ["listening_balance_dynamics", "score_chart_fluency", "rhythmic_pulse_precision"],
+      "instrument_floor": "Ensamble escolar y metalófono cromático de 25 notas + 4 carriles DUA",
+      "forbids_6_8": false,
+      "default_untimed_training": true,
+      "has_melodic_pitch": true
+    }
+  },
+  {
+    "id": "09_3m_4m_microritmo_swing",
+    "order": 9,
+    "source_file": "09_3m_4m_microritmo_swing.ly",
+    "title": "Cuantización Estricta vs. Síncopa / Swing (2:1)",
+    "subtitle": "Estudio comparativo A (1:1) vs. B (tresillo 2:1) · Media Superior",
+    "composer": "RhythmAcademy · Banco AOT 2027",
+    "grade": "III°–IV° Medio",
+    "trimester": "Anual",
+    "curriculum_stage": 3,
+    "level_tag": "III°–IV° Medio",
+    "short_label": "III°–IV° M",
+    "pedagogy": {
+      "focus": "Micro-ritmo, cuantización estricta vs. swing (2:1) y análisis partitural",
+      "competencies": ["rhythmic_pulse_precision", "score_chart_fluency", "written_code_application"],
+      "instrument_floor": "Ensamble escolar y metalófono cromático de 25 notas + 4 carriles DUA",
+      "forbids_6_8": false,
+      "default_untimed_training": true,
+      "has_melodic_pitch": true
+    }
+  }
+]

@@ -1,7 +1,7 @@
 {
   "name": "rhythm-academy",
   "private": true,
-  "version": "4.1.0",
+  "version": "4.2.0",
   "type": "module",
   "workspaces": [
     "packages/*"
@@ -18,6 +18,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
+    "score:build": "python scripts/build_lilypond_assets.py",
+    "score:verify": "python scripts/build_lilypond_assets.py --check",
     "version:check": "node scripts/version-sync.mjs --check",
     "version:bump": "node scripts/version-sync.mjs"
   },

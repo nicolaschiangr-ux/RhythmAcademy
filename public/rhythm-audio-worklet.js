@@ -69,6 +69,7 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
     this.referenceActive = false;
     this.referenceEvents = [];
     this.nextRefIdx = 0;
+    this.refLoopIteration = 0;
     this.referenceEndedEmitted = false;
 
     // Active synthesized metronome click voices (fixed pool, GC-friendly)
@@ -243,6 +244,7 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
         this.referenceActive = false;
         this.referenceEvents = [];
         this.nextRefIdx = 0;
+        this.refLoopIteration = 0;
         this.isPlaying = true;
 
         this.port.postMessage({
@@ -274,6 +276,7 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
         this.nextCountInIdx = 0;
         this.nextScoreIdx = 0;
         this.nextRefIdx = 0;
+        this.refLoopIteration = 0;
         this.loopIteration = 0;
         this.waitPaused = false;
         this.referenceActive = true;
@@ -292,6 +295,7 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
         this.referenceActive = false;
         this.referenceEvents = [];
         this.nextRefIdx = 0;
+        this.refLoopIteration = 0;
         this.silenceRefVoices();
         if (msg.stopAll !== false) {
           this.isPlaying = false;
@@ -314,6 +318,7 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
         this.nextCountInIdx = 0;
         this.nextScoreIdx = 0;
         this.nextRefIdx = 0;
+        this.refLoopIteration = 0;
         this.loopIteration = 0;
         this.silenceRefVoices();
         break;
@@ -718,13 +723,26 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
       }
     }
 
-    // 3. Reference playback synthesized notes
+    // 3. Reference playback synthesized notes (supports A-B looping)
     if (this.referenceActive && this.referenceEvents.length > 0) {
       while (this.nextRefIdx < this.referenceEvents.length) {
         const rev = this.referenceEvents[this.nextRefIdx];
-        const targetFrame = scoreOriginFrame + Math.round(rev.timeSec * sampleRate);
+        const refLoopOffsetSec =
+          this.loopEnabled && this.loopDurationSec > 0
+            ? this.refLoopIteration * this.loopDurationSec
+            : 0;
+        const targetFrame =
+          scoreOriginFrame + Math.round((rev.timeSec + refLoopOffsetSec) * sampleRate);
         if (targetFrame < blockStartFrame) {
           this.nextRefIdx++;
+          if (
+            this.nextRefIdx >= this.referenceEvents.length &&
+            this.loopEnabled &&
+            this.loopDurationSec > 0
+          ) {
+            this.nextRefIdx = 0;
+            this.refLoopIteration++;
+          }
           continue;
         }
         if (targetFrame >= blockEndFrame) {
@@ -732,9 +750,18 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
         }
         this.triggerReferenceNote(rev, targetFrame - blockStartFrame);
         this.nextRefIdx++;
+        if (
+          this.nextRefIdx >= this.referenceEvents.length &&
+          this.loopEnabled &&
+          this.loopDurationSec > 0
+        ) {
+          this.nextRefIdx = 0;
+          this.refLoopIteration++;
+        }
       }
 
       if (
+        !this.loopEnabled &&
         !this.referenceEndedEmitted &&
         this.nextRefIdx >= this.referenceEvents.length
       ) {

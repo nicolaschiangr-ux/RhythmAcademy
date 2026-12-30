@@ -149,7 +149,7 @@ const TIMESPAN_OPTIONS = [
 ];
 
 const RING_SPECS = [
-  { key: 'practice_time', label: 'Práctica', color: '#ca8a04', radius: 74 },
+  { key: 'practice_time', label: 'Práctica', color: '#5c5c5c', radius: 74 },
   { key: 'metronome', label: 'Metrónomo', color: '#1d4ed8', radius: 62 },
   { key: 'recorder', label: 'Grabador', color: '#b91c1c', radius: 50 },
   { key: 'analysis', label: 'Análisis', color: '#6d28d9', radius: 38 },

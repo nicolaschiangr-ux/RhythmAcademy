@@ -568,6 +568,95 @@ pub fn audio_set_calibration(
     }
     Ok(data)
 }
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct LocalLilyPondStatus {
+    pub available: bool,
+    pub path: Option<String>,
+    pub version: Option<String>,
+    pub source: String,
+}
+
+/// Resolves optional local GNU LilyPond binary candidates without bundling any
+/// GPLv3/AGPLv3 runtime inside the Tauri package.
+pub fn resolve_lilypond_candidates(env_override: Option<String>) -> Vec<(std::path::PathBuf, &'static str)> {
+    let mut candidates = Vec::new();
+    if let Some(raw) = env_override {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            candidates.push((std::path::PathBuf::from(trimmed), "env:LILYPOND_BIN"));
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            let base = std::path::PathBuf::from(profile).join("Downloads");
+            candidates.push((
+                base.join("lilypond-2.26.0-mingw-x86_64")
+                    .join("lilypond-2.26.0")
+                    .join("bin")
+                    .join("lilypond.exe"),
+                "local-downloads-nested",
+            ));
+            candidates.push((
+                base.join("lilypond-2.26.0-mingw-x86_64")
+                    .join("bin")
+                    .join("lilypond.exe"),
+                "local-downloads",
+            ));
+        }
+        candidates.push((std::path::PathBuf::from("lilypond.exe"), "PATH"));
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        candidates.push((std::path::PathBuf::from("/usr/bin/lilypond"), "system-usr-bin"));
+        candidates.push((std::path::PathBuf::from("/usr/local/bin/lilypond"), "system-usr-local-bin"));
+        candidates.push((std::path::PathBuf::from("lilypond"), "PATH"));
+    }
+
+    candidates
+}
+
+pub(crate) fn probe_lilypond_version(bin: &std::path::Path) -> Option<String> {
+    let output = std::process::Command::new(bin)
+        .arg("--version")
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let first_line = text.lines().next()?.trim();
+    if first_line.is_empty() {
+        None
+    } else {
+        Some(first_line.to_string())
+    }
+}
+
+/// Optional read-only detection of a user-installed local GNU LilyPond binary.
+#[tauri::command]
+pub fn lilypond_detect_local() -> LocalLilyPondStatus {
+    let env_bin = std::env::var("LILYPOND_BIN").ok();
+    for (candidate, source) in resolve_lilypond_candidates(env_bin) {
+        if let Some(version) = probe_lilypond_version(&candidate) {
+            return LocalLilyPondStatus {
+                available: true,
+                path: Some(candidate.to_string_lossy().to_string()),
+                version: Some(version),
+                source: source.to_string(),
+            };
+        }
+    }
+    LocalLilyPondStatus {
+        available: false,
+        path: None,
+        version: None,
+        source: "none".to_string(),
+    }
+}
 }
 
 /// Builds and launches the Tauri v2 application runtime.
@@ -614,7 +703,27 @@ pub fn run() {
             commands::audio_verify_teacher_pin,
             commands::audio_get_calibration,
             commands::audio_set_calibration,
+            commands::lilypond_detect_local,
         ])
         .run(tauri::generate_context!())
         .expect("error while running RhythmAcademy Tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::commands::{probe_lilypond_version, resolve_lilypond_candidates};
+
+    #[test]
+    fn env_override_has_highest_priority_for_lilypond_detection() {
+        let candidates = resolve_lilypond_candidates(Some("C:\\custom\\lilypond.exe".to_string()));
+        assert!(!candidates.is_empty());
+        assert_eq!(candidates[0].1, "env:LILYPOND_BIN");
+        assert_eq!(candidates[0].0.to_string_lossy(), "C:\\custom\\lilypond.exe");
+    }
+
+    #[test]
+    fn missing_lilypond_binary_reports_none_gracefully() {
+        let missing = std::path::Path::new("non_existent_lilypond_binary_ra_check.exe");
+        assert!(probe_lilypond_version(missing).is_none());
+    }
 }

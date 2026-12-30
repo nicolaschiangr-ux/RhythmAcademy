@@ -5,12 +5,14 @@
   --ink-muted: #5c5c5c;
   --line: #e5e5e5;
   --line-strong: #d4d4d4;
-  --green: #15803d;
-  --green-soft: rgba(21, 128, 61, 0.1);
-  --amber: #b45309;
-  --amber-soft: rgba(180, 83, 9, 0.1);
-  --red: #b91c1c;
-  --red-soft: rgba(185, 28, 28, 0.1);
+  --green: #0e6027;
+  --green-soft: rgba(14, 96, 39, 0.12);
+  --amber: #005a8d;
+  --amber-soft: rgba(0, 90, 141, 0.12);
+  --red: #b24600;
+  --red-soft: rgba(178, 70, 0, 0.12);
+  --select-violet: #5b21b6;
+  --select-violet-soft: rgba(91, 33, 182, 0.12);
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
     'Helvetica Neue', Arial, sans-serif;
   --font-serif: 'Georgia', 'Times New Roman', serif;
@@ -773,40 +775,629 @@ button:disabled {
   background: #111111;
 }
 
-/* Live SVG SMuFL judgment coloring */
-.score-svg-container [data-judgment='green'],
-.score-svg-container [data-judgment='green'] path,
-.score-svg-container [data-judgment='green'] use,
-.score-svg-container [data-judgment='green'] rect,
-.score-svg-container [data-judgment='green'] ellipse {
+/* Live SVG SMuFL judgment coloring — strictly scoped to Verovio coordinates */
+.score-svg-container.score-svg-verovio [data-judgment='green'],
+.score-svg-container.score-svg-verovio [data-judgment='green'] path,
+.score-svg-container.score-svg-verovio [data-judgment='green'] use,
+.score-svg-container.score-svg-verovio [data-judgment='green'] rect,
+.score-svg-container.score-svg-verovio [data-judgment='green'] ellipse {
   fill: var(--green) !important;
   stroke: var(--green) !important;
 }
 
-.score-svg-container [data-judgment='yellow'],
-.score-svg-container [data-judgment='yellow'] path,
-.score-svg-container [data-judgment='yellow'] use,
-.score-svg-container [data-judgment='yellow'] rect,
-.score-svg-container [data-judgment='yellow'] ellipse {
+.score-svg-container.score-svg-verovio [data-judgment='yellow'],
+.score-svg-container.score-svg-verovio [data-judgment='yellow'] path,
+.score-svg-container.score-svg-verovio [data-judgment='yellow'] use,
+.score-svg-container.score-svg-verovio [data-judgment='yellow'] rect,
+.score-svg-container.score-svg-verovio [data-judgment='yellow'] ellipse {
   fill: var(--amber) !important;
   stroke: var(--amber) !important;
 }
 
-.score-svg-container [data-judgment='red'],
-.score-svg-container [data-judgment='red'] path,
-.score-svg-container [data-judgment='red'] use,
-.score-svg-container [data-judgment='red'] rect,
-.score-svg-container [data-judgment='red'] ellipse {
+.score-svg-container.score-svg-verovio [data-judgment='red'],
+.score-svg-container.score-svg-verovio [data-judgment='red'] path,
+.score-svg-container.score-svg-verovio [data-judgment='red'] use,
+.score-svg-container.score-svg-verovio [data-judgment='red'] rect,
+.score-svg-container.score-svg-verovio [data-judgment='red'] ellipse {
   fill: var(--red) !important;
   stroke: var(--red) !important;
 }
 
-.score-svg-container [data-wait-active='true'],
-.score-svg-container [data-wait-active='true'] path,
-.score-svg-container [data-wait-active='true'] use,
-.score-svg-container [data-wait-active='true'] ellipse {
+.score-svg-container.score-svg-verovio [data-wait-active='true'],
+.score-svg-container.score-svg-verovio [data-wait-active='true'] path,
+.score-svg-container.score-svg-verovio [data-wait-active='true'] use,
+.score-svg-container.score-svg-verovio [data-wait-active='true'] ellipse {
   stroke: #111111 !important;
   stroke-width: 14px;
+}
+
+/* =========================================================================
+ * GNU LilyPond 2.26.0 SVG — Isolated editorial styling (WCAG 2.1 AA/AAA)
+ * Protects Emmentaler/Feta glyph ink (#111111) and avoids Verovio's 14px
+ * coordinate-space bleed. Uses non-scaling strokes and redundant encoding.
+ * ========================================================================= */
+.score-svg-lilypond {
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.score-svg-lilypond svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.score-svg-lilypond [data-ra-id] {
+  cursor: pointer;
+  outline: none;
+}
+
+.score-svg-lilypond [data-ra-id]:focus-visible {
+  outline: 2px solid var(--select-violet);
+  outline-offset: 2px;
+}
+
+.score-svg-lilypond [data-wait-active='true'] {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.score-svg-lilypond [data-judgment='green'] {
+  fill-opacity: 0.92;
+  outline: 1.5px solid var(--green);
+  outline-offset: 1px;
+  background: var(--green-soft);
+  vector-effect: non-scaling-stroke;
+}
+
+.score-svg-lilypond [data-judgment='yellow'] {
+  outline: 1.5px dashed var(--amber);
+  outline-offset: 1px;
+  background: var(--amber-soft);
+  vector-effect: non-scaling-stroke;
+}
+
+.score-svg-lilypond [data-judgment='red'] {
+  outline: 1.5px dotted var(--red);
+  outline-offset: 1px;
+  background: var(--red-soft);
+  vector-effect: non-scaling-stroke;
+}
+
+.score-svg-lilypond .ra-selected {
+  outline: 1.5px solid var(--select-violet);
+  outline-offset: 2px;
+  background: var(--select-violet-soft);
+  vector-effect: non-scaling-stroke;
+}
+
+.score-svg-lilypond .ra-heatmap-bar {
+  stroke-width: 3px;
+  vector-effect: non-scaling-stroke;
+}
+
+/* Modo Atril Limpio: preserves pure Emmentaler/Feta reading during sight-reading */
+.score-svg-lilypond.ra-clean-stand [data-judgment],
+.score-svg-lilypond.ra-clean-stand [data-ra-feedback],
+.score-svg-lilypond.ra-clean-stand .ra-heatmap-bar {
+  outline: none !important;
+  background: transparent !important;
+}
+
+.score-svg-lilypond [data-ra-masked='true'] {
+  opacity: 0.04;
+}
+
+.score-svg-lilypond [data-ra-audit='pulse'] {
+  outline: 1.5px dashed var(--amber);
+  outline-offset: 2px;
+}
+
+.score-svg-lilypond [data-ra-audit='pitch'] {
+  outline: 1.5px dotted var(--red);
+  outline-offset: 2px;
+}
+
+.score-svg-lilypond [data-ra-audit='reading'] {
+  outline: 1.5px solid var(--select-violet);
+  outline-offset: 2px;
+}
+
+.ra-diagnostic-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--select-violet);
+  border-radius: var(--radius);
+  background: rgba(91, 33, 182, 0.05);
+}
+
+.ra-diagnostic-stat {
+  font-size: 12px;
+  color: #111111;
+}
+
+.ra-pedagogy-strip.is-training {
+  border-color: #0e6027;
+  background: rgba(14, 96, 39, 0.05);
+}
+
+.ra-pedagogy-strip.is-eval {
+  border-color: #005a8d;
+  background: rgba(0, 90, 141, 0.05);
+}
+
+.ra-pedagogy-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ra-feedback-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.ra-feedback-legend .fb-exact { color: #0e6027; }
+.ra-feedback-legend .fb-early { color: #005a8d; }
+.ra-feedback-legend .fb-wrong-pitch { color: #b24600; }
+.ra-feedback-legend .fb-missed { color: #b24600; }
+
+.ra-dictation-layer,
+.ra-feedback-layer,
+.ra-audit-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.ra-dictation-mask {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid #5b21b6;
+  border-radius: 4px;
+  background: #ede9fe;
+  color: #5b21b6;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  padding: 0;
+}
+
+.ra-dictation-mask:hover {
+  background: #ddd6fe;
+}
+
+.ra-feedback-chip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  color: #ffffff;
+}
+
+.ra-feedback-chip.fb-exact { background: #0e6027; }
+.ra-feedback-chip.fb-early,
+.ra-feedback-chip.fb-late { background: #005a8d; }
+.ra-feedback-chip.fb-wrong-pitch,
+.ra-feedback-chip.fb-missed { background: #b24600; }
+
+.ra-audit-badge {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  color: #ffffff;
+}
+
+.ra-audit-badge.audit-pulse { background: #005a8d; }
+.ra-audit-badge.audit-pitch { background: #b24600; }
+.ra-audit-badge.audit-reading { background: #5b21b6; }
+
+/* =========================================================================
+ * Virtual Chromatic Metallophone 25 Bars DUA (Do4-Do6, MIDI 60-84)
+ * ========================================================================= */
+.vm25-shell {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: #ffffff;
+}
+
+.vm25-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vm25-title-group,
+.vm25-toggles {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vm25-meta {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.vm25-board {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: #fafafa;
+  overflow-x: auto;
+}
+
+.vm25-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+  min-width: max-content;
+}
+
+.vm25-row-sharps {
+  margin-bottom: 6px;
+  padding-left: 18px;
+}
+
+.vm25-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 4px;
+  border-radius: 5px;
+  border: 1.5px solid #111111;
+  background: #ffffff;
+  color: #111111;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  transition: transform 60ms ease, background 80ms ease, border-color 80ms ease;
+}
+
+.vm25-bar.is-natural {
+  width: 44px;
+}
+
+.vm25-bar.is-sharp {
+  width: 40px;
+  background: #1f2937;
+  border-color: #111111;
+  color: #ffffff;
+}
+
+.vm25-bar.is-semitone.is-natural {
+  border-color: #005a8d;
+  border-style: dashed;
+}
+
+.vm25-bar.is-expected {
+  outline: 2.5px solid #5b21b6;
+  outline-offset: 1px;
+  background: #ede9fe;
+  color: #111111;
+}
+
+.vm25-bar.is-active {
+  background: #005a8d;
+  border-color: #005a8d;
+  color: #ffffff;
+}
+
+.vm25-bar.is-pressed {
+  transform: translateY(2px);
+}
+
+.vm25-bar.fb-exact {
+  background: #0e6027;
+  border-color: #0e6027;
+  color: #ffffff;
+}
+
+.vm25-bar.fb-attention {
+  background: #005a8d;
+  border-color: #005a8d;
+  color: #ffffff;
+}
+
+.vm25-bar.fb-error {
+  background: #b24600;
+  border-color: #b24600;
+  color: #ffffff;
+}
+
+.vm25-solfege {
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.vm25-anglo {
+  font-size: 10px;
+  opacity: 0.85;
+}
+
+.vm25-keyhint {
+  font-size: 9px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  border: 1px solid currentColor;
+  background: transparent;
+}
+
+.vm25-legend {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.vm25-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.vm25-swatch.expected { background: #ede9fe; border: 1.5px solid #5b21b6; }
+.vm25-swatch.active { background: #005a8d; }
+.vm25-swatch.exact { background: #0e6027; }
+.vm25-swatch.error { background: #b24600; }
+
+.score-svg-lilypond [data-ra-active='true'] {
+  filter: drop-shadow(0 0 3px rgba(0, 90, 141, 0.45));
+}
+
+.score-svg-lilypond [data-ra-muted='true'] {
+  opacity: 0.25;
+}
+
+.score-svg-lilypond.ra-loop-pick-mode [data-ra-id]:hover {
+  outline: 2px dashed var(--select-violet);
+  outline-offset: 2px;
+}
+
+.ra-loop-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.ra-loop-band {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 4px;
+  border-top: 2px solid #005a8d;
+  border-bottom: 2px solid #005a8d;
+  border-left: 1px dashed #005a8d;
+  border-right: 1px dashed #005a8d;
+  background: rgba(0, 90, 141, 0.07);
+}
+
+.ra-rehearsal-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: #fafafa;
+}
+
+.ra-rehearsal-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ra-rehearsal-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+
+.ra-speed-slider {
+  width: 96px;
+}
+
+.ra-rehearsal-readout {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+  min-width: 82px;
+}
+
+.ra-voice-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: #ffffff;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ra-voice-pill.is-silenced {
+  opacity: 0.58;
+  border-style: dashed;
+}
+
+.ra-ms-btn {
+  border: 1px solid #d4d4d8;
+  background: #ffffff;
+  color: #111111;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.ra-ms-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ra-ms-btn.active-mute {
+  background: #b24600;
+  border-color: #b24600;
+  color: #ffffff;
+}
+
+.ra-ms-btn.active-solo {
+  background: #0e6027;
+  border-color: #0e6027;
+  color: #ffffff;
+}
+
+.ra-halo-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.ra-active-halo {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 999px;
+  border: 1.5px solid #005a8d;
+  background: rgba(0, 90, 141, 0.14);
+  will-change: transform;
+  transition: width 60ms linear, height 60ms linear;
+}
+
+.ra-playhead {
+  z-index: 3;
+}
+
+.lilypond-toolbar {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lilypond-mode-toggles {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ra-engine-pill {
+  border-color: #0e6027;
+  color: #0e6027;
+  background: rgba(14, 96, 39, 0.08);
+  font-weight: 600;
+}
+
+.ra-pedagogy-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding: 7px 12px;
+  border: 1px solid #d4d4d8;
+  border-radius: var(--radius);
+  background: #f8fafc;
+  font-size: 12px;
+  color: #111111;
+}
+
+.ra-pedagogy-note {
+  color: #111111;
+}
+
+.ra-grade-chip {
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid #d4d4d8;
+  background: #ffffff;
+  font-size: 11.5px;
+  color: #111111;
+}
+
+.ra-event-inspector {
+  margin-top: 10px;
+  padding: 7px 12px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  border: 1px solid #5b21b6;
+  border-radius: var(--radius);
+  background: rgba(91, 33, 182, 0.06);
+  font-size: 12px;
+  color: #111111;
+}
+
+.ra-event-inspector strong {
+  color: #5b21b6;
+}
+
+.classroom-quick-bank {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 /* Live active note & syllable highlight during playback */
@@ -2767,7 +3358,7 @@ kbd {
 
 .volume-bracket-fill {
   width: 100%;
-  background: #0284c7;
+  background: #005a8d;
   transition: height 60ms linear;
 }
 
@@ -3516,9 +4107,9 @@ kbd {
 }
 
 .hero-pill.freeze {
-  color: #0284c7;
-  border-color: rgba(2, 132, 199, 0.35);
-  background: rgba(224, 242, 254, 0.55);
+  color: #005a8d;
+  border-color: rgba(0, 90, 141, 0.35);
+  background: rgba(0, 90, 141, 0.08);
 }
 
 .hero-pill.crowns {

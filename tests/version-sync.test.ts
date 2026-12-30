@@ -14,13 +14,13 @@ function readJson<T = Record<string, unknown>>(relPath: string): T {
 }
 
 describe('version-sync & GitHub workflow readiness', () => {
-  it('passes scripts/version-sync.mjs --check with all 5 manifests aligned at 4.1.0', () => {
+  it('passes scripts/version-sync.mjs --check with all 5 manifests aligned at 4.2.0', () => {
     const output = execFileSync(
       process.execPath,
       [resolve(ROOT_DIR, 'scripts/version-sync.mjs'), '--check'],
       { cwd: ROOT_DIR, encoding: 'utf8' }
     );
-    expect(output).toContain('OK: Todos los manifiestos están sincronizados en 4.1.0');
+    expect(output).toContain('OK: Todos los manifiestos están sincronizados en 4.2.0');
 
     const rootPkg = readJson<{ version: string }>('package.json');
     const compilerPkg = readJson<{ version: string }>('packages/score-compiler/package.json');
@@ -28,20 +28,20 @@ describe('version-sync & GitHub workflow readiness', () => {
     const tauriConf = readJson<{ version: string }>('src-tauri/tauri.conf.json');
     const cargoToml = readText('src-tauri/Cargo.toml');
 
-    expect(rootPkg.version).toBe('4.1.0');
-    expect(compilerPkg.version).toBe('4.1.0');
-    expect(judgePkg.version).toBe('4.1.0');
-    expect(tauriConf.version).toBe('4.1.0');
-    expect(cargoToml).toMatch(/^\[package\][\s\S]*?^version\s*=\s*"4\.1\.0"/m);
+    expect(rootPkg.version).toBe('4.2.0');
+    expect(compilerPkg.version).toBe('4.2.0');
+    expect(judgePkg.version).toBe('4.2.0');
+    expect(tauriConf.version).toBe('4.2.0');
+    expect(cargoToml).toMatch(/^\[package\][\s\S]*?^version\s*=\s*"4\.2\.0"/m);
 
     const lockfile = readJson<{
       version: string;
       packages?: Record<string, { version?: string }>;
     }>('package-lock.json');
-    expect(lockfile.version).toBe('4.1.0');
-    expect(lockfile.packages?.['']?.version).toBe('4.1.0');
-    expect(lockfile.packages?.['packages/score-compiler']?.version).toBe('4.1.0');
-    expect(lockfile.packages?.['packages/judge-core']?.version).toBe('4.1.0');
+    expect(lockfile.version).toBe('4.2.0');
+    expect(lockfile.packages?.['']?.version).toBe('4.2.0');
+    expect(lockfile.packages?.['packages/score-compiler']?.version).toBe('4.2.0');
+    expect(lockfile.packages?.['packages/judge-core']?.version).toBe('4.2.0');
   });
 
   it('includes required GitHub hygiene, CI, PR template, CHANGELOG, and workflow docs', () => {

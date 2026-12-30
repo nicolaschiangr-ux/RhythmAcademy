@@ -345,7 +345,7 @@ export class EarCandyEngine {
 
   playEloRankUp(): void {
     const freqs = computeEarCandyFrequencies('elo_rank_up');
-    this.emitImpulse('#ca8a04', 1.0, freqs[freqs.length - 1]);
+    this.emitImpulse('#0e6027', 1.0, freqs[freqs.length - 1]);
     const g = this.ensureGraph();
     if (!g) return;
     const scale = this.mode === 'subtle' ? 0.55 : 1.0;

@@ -1,0 +1,760 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.2" width="297.00mm" height="82.01mm" viewBox="0.0000 -0.0000 177.9046 49.1258">
+<style type="text/css">
+<![CDATA[
+tspan { white-space: pre; }
+]]>
+</style>
+<g transform="translate(37.5217, 10.2900)">
+<text font-family="serif" font-weight="bold" font-size="3.4922" text-anchor="start" fill="currentColor">
+<tspan>Estudio Comparativo: Cuantización Estricta vs. Swing (2:1)</tspan>
+</text>
+</g>
+<g transform="translate(53.4972, 13.7900)">
+<text font-family="serif" font-weight="bold" font-size="2.4691" text-anchor="start" fill="currentColor">
+<tspan>III°–IV° Medio · Micro-ritmo, síncopa y análisis partitural</tspan>
+</text>
+</g>
+<g transform="translate(114.7972, 34.1570)">
+<rect x="0.0000" y="-2.0000" width="0.1966" height="4.0000" ry="0.0000" fill="currentColor"/>
+</g>
+<g transform="translate(32.7574, 34.1570)">
+<rect x="0.0000" y="-2.0000" width="0.1966" height="4.0000" ry="0.0000" fill="currentColor"/>
+</g>
+<g transform="translate(73.5855, 34.1570)">
+<rect x="0.0000" y="-2.0000" width="0.1966" height="4.0000" ry="0.0000" fill="currentColor"/>
+</g>
+<g transform="translate(154.8180, 34.1570)">
+<rect x="0.0000" y="-2.0000" width="0.1966" height="4.0000" ry="0.0000" fill="currentColor"/>
+</g>
+<g transform="translate(172.4918, 34.1570)">
+<rect x="0.0000" y="-2.0000" width="0.6208" height="4.0000" ry="0.0000" fill="currentColor"/>
+</g>
+<g transform="translate(171.9849, 34.1570)">
+<rect x="0.0000" y="-2.0000" width="0.1966" height="4.0000" ry="0.0000" fill="currentColor"/>
+</g>
+<g transform="translate(53.0702, 34.1570)">
+<rect x="0.0000" y="-2.0000" width="0.1966" height="4.0000" ry="0.0000" fill="currentColor"/>
+</g>
+<g transform="translate(94.3348, 34.1570)">
+<rect x="0.0000" y="-2.0000" width="0.1966" height="4.0000" ry="0.0000" fill="currentColor"/>
+</g>
+<g transform="translate(134.3913, 34.1570)">
+<rect x="0.0000" y="-2.0000" width="0.1966" height="4.0000" ry="0.0000" fill="currentColor"/>
+</g>
+<g transform="translate(4.7920, 36.1570)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1035" stroke="currentColor" x1="0.0517" y1="0" x2="168.2688" y2="0"/>
+</g>
+<g transform="translate(4.7920, 35.1570)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1035" stroke="currentColor" x1="0.0517" y1="0" x2="168.2688" y2="0"/>
+</g>
+<g transform="translate(4.7920, 34.1570)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1035" stroke="currentColor" x1="0.0517" y1="0" x2="168.2688" y2="0"/>
+</g>
+<g transform="translate(4.7920, 33.1570)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1035" stroke="currentColor" x1="0.0517" y1="0" x2="168.2688" y2="0"/>
+</g>
+<g transform="translate(4.7920, 32.1570)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1035" stroke="currentColor" x1="0.0517" y1="0" x2="168.2688" y2="0"/>
+</g>
+<g data-ra-id="ra_m6_32" data-ra-kind="note" data-ra-measure="6" data-ra-onset="21/4" data-ra-measure-pos="1/4" data-ra-duration="1/6" data-ra-voice="1" data-ra-midi="76" data-ra-grace="0">
+<g transform="translate(121.4506, 32.6570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(119.3033, 37.1149)">
+<path transform="scale(0.0040, -0.0040)" d="M0 0h-16v375h16v-375zM0 0v250c97 59 224 148 224 259c0 57 -15 112 -40 163v5c0 14 11 22 23 22c7 0 15 -3 20 -11c25 -56 40 -117 40 -179c0 -203 -267 -306 -267 -509z" fill="currentColor"/>
+</g>
+<g transform="translate(119.2360, 34.1570)">
+<rect x="-0.0672" y="-0.3138" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m6_31" data-ra-kind="note" data-ra-measure="6" data-ra-onset="31/6" data-ra-measure-pos="1/6" data-ra-duration="1/12" data-ra-voice="1" data-ra-midi="72" data-ra-grace="0">
+<g transform="translate(119.1688, 33.6570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(136.6507, 34.1570)">
+<rect x="-0.0672" y="-2.0000" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m4_23" data-ra-kind="note" data-ra-measure="4" data-ra-onset="15/4" data-ra-measure-pos="3/4" data-ra-duration="1/4" data-ra-voice="1" data-ra-midi="67" data-ra-grace="0">
+<g transform="translate(90.3024, 35.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(117.0566, 34.1570)">
+<rect x="-0.0672" y="-3.0000" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m7_36" data-ra-kind="note" data-ra-measure="7" data-ra-onset="6/1" data-ra-measure-pos="0/1" data-ra-duration="1/6" data-ra-voice="1" data-ra-midi="65" data-ra-grace="0">
+<g transform="translate(135.4138, 35.6570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(135.4138, 28.2162)">
+<text font-family="sans" font-size="2.6159" text-anchor="start" fill="currentColor">
+<tspan>D</tspan>
+</text>
+</g>
+<g transform="translate(137.3186, 28.2162)">
+<text font-family="sans" font-size="2.6159" text-anchor="start" fill="currentColor">
+<tspan>m</tspan>
+</text>
+</g>
+<g transform="translate(139.7625, 27.0270)">
+<text font-family="sans" font-size="1.8503" text-anchor="start" fill="currentColor">
+<tspan>7</tspan>
+</text>
+</g>
+<g transform="translate(131.5602, 34.1570)">
+<rect x="-0.0672" y="-1.5000" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m6_35" data-ra-kind="note" data-ra-measure="6" data-ra-onset="23/4" data-ra-measure-pos="3/4" data-ra-duration="1/4" data-ra-voice="1" data-ra-midi="64" data-ra-grace="0">
+<g transform="translate(130.3233, 36.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(121.5178, 34.1570)">
+<rect x="-0.0672" y="-1.3138" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g transform="translate(127.9789, 34.1570)">
+<rect x="-0.0672" y="-3.0000" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m6_34" data-ra-kind="note" data-ra-measure="6" data-ra-onset="11/2" data-ra-measure-pos="1/2" data-ra-duration="1/4" data-ra-voice="1" data-ra-midi="69" data-ra-grace="0">
+<g transform="translate(126.7419, 34.6570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(124.5946, 37.1149)">
+<path transform="scale(0.0040, -0.0040)" d="M0 0h-16v375h16v-375zM0 0v250c97 59 224 148 224 259c0 57 -15 112 -40 163v5c0 14 11 22 23 22c7 0 15 -3 20 -11c25 -56 40 -117 40 -179c0 -203 -267 -306 -267 -509z" fill="currentColor"/>
+</g>
+<g transform="translate(124.5273, 34.1570)">
+<rect x="-0.0672" y="-0.3138" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m6_33" data-ra-kind="note" data-ra-measure="6" data-ra-onset="65/12" data-ra-measure-pos="5/12" data-ra-duration="1/12" data-ra-voice="1" data-ra-midi="72" data-ra-grace="0">
+<g transform="translate(124.4601, 33.6570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(100.1036, 34.1570)">
+<rect x="-0.0672" y="-2.5000" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m5_25" data-ra-kind="note" data-ra-measure="5" data-ra-onset="25/6" data-ra-measure-pos="1/6" data-ra-duration="1/12" data-ra-voice="1" data-ra-midi="67" data-ra-grace="0">
+<g transform="translate(98.8667, 35.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(100.1709, 31.6991)">
+<path transform="scale(0.0040, -0.0040)" d="M0 0v-375h-16v375h16zM0 0c0 -197 207 -336 207 -533c0 -71 -15 -141 -41 -207c-5 -8 -13 -12 -20 -12c-12 0 -23 9 -23 23v4c26 61 42 126 42 192c0 103 -94 208 -165 283v250z" fill="currentColor"/>
+</g>
+<g transform="translate(96.5942, 34.1570)">
+<rect x="-0.0672" y="-1.5000" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g transform="translate(79.1584, 23.4342)">
+<text font-family="serif" font-size="2.7716" text-anchor="start" fill="currentColor">
+<tspan>B · Swing explícito (2:1)</tspan>
+</text>
+</g>
+<g transform="translate(79.1584, 23.4342)">
+<rect x="-0.3554" y="-2.4785" width="0.1035" height="3.4991" ry="0.0000" fill="currentColor"/>
+</g>
+<g transform="translate(79.1584, 23.4342)">
+<rect x="30.8013" y="-2.4785" width="0.1035" height="3.4991" ry="0.0000" fill="currentColor"/>
+</g>
+<g transform="translate(79.1584, 23.4342)">
+<rect x="-0.3554" y="0.9172" width="31.2602" height="0.1035" ry="0.0000" fill="currentColor"/>
+</g>
+<g transform="translate(79.1584, 23.4342)">
+<rect x="-0.3554" y="-2.4785" width="31.2602" height="0.1035" ry="0.0000" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m5_24" data-ra-kind="note" data-ra-measure="5" data-ra-onset="4/1" data-ra-measure-pos="0/1" data-ra-duration="1/6" data-ra-voice="1" data-ra-midi="64" data-ra-grace="0">
+<g transform="translate(95.3572, 36.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(95.3572, 28.2162)">
+<text font-family="sans" font-size="2.6159" text-anchor="start" fill="currentColor">
+<tspan>C</tspan>
+</text>
+</g>
+<g transform="translate(97.0622, 27.0270)">
+<polygon stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1035" fill="none" stroke="currentColor" points="0.5351 -0.9204 1.0703 -0.0000 0.0000 -0.0000"/>
+</g>
+<g transform="translate(91.5394, 34.1570)">
+<rect x="-0.0672" y="-2.5000" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g transform="translate(162.8082, 38.2812)">
+<text font-family="serif" font-style="italic" font-size="1.7461" text-anchor="start" fill="currentColor">
+<tspan>3</tspan>
+</text>
+</g>
+<g data-ra-id="ra_m6_30" data-ra-kind="note" data-ra-measure="6" data-ra-onset="5/1" data-ra-measure-pos="0/1" data-ra-duration="1/6" data-ra-voice="1" data-ra-midi="69" data-ra-grace="0">
+<g transform="translate(115.8196, 34.6570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(115.8196, 28.2162)">
+<text font-family="sans" font-size="2.6159" text-anchor="start" fill="currentColor">
+<tspan>A</tspan>
+</text>
+</g>
+<g transform="translate(117.5088, 28.2162)">
+<text font-family="sans" font-size="2.6159" text-anchor="start" fill="currentColor">
+<tspan>m</tspan>
+</text>
+</g>
+<g transform="translate(119.9528, 27.0270)">
+<text font-family="sans" font-size="1.8503" text-anchor="start" fill="currentColor">
+<tspan>7</tspan>
+</text>
+</g>
+<g transform="translate(112.0018, 34.1570)">
+<rect x="-0.0672" y="-2.5000" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m5_29" data-ra-kind="note" data-ra-measure="5" data-ra-onset="19/4" data-ra-measure-pos="3/4" data-ra-duration="1/4" data-ra-voice="1" data-ra-midi="67" data-ra-grace="0">
+<g transform="translate(110.7648, 35.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(107.9204, 34.1570)">
+<rect x="-0.0672" y="-1.5000" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m5_28" data-ra-kind="note" data-ra-measure="5" data-ra-onset="9/2" data-ra-measure-pos="1/2" data-ra-duration="1/4" data-ra-voice="1" data-ra-midi="64" data-ra-grace="0">
+<g transform="translate(106.6835, 36.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(105.7059, 31.6991)">
+<path transform="scale(0.0040, -0.0040)" d="M0 0v-375h-16v375h16zM0 0c0 -197 207 -336 207 -533c0 -71 -15 -141 -41 -207c-5 -8 -13 -12 -20 -12c-12 0 -23 9 -23 23v4c26 61 42 126 42 192c0 103 -94 208 -165 283v250z" fill="currentColor"/>
+</g>
+<g transform="translate(105.6386, 34.1570)">
+<rect x="-0.0672" y="-2.5000" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m5_27" data-ra-kind="note" data-ra-measure="5" data-ra-onset="53/12" data-ra-measure-pos="5/12" data-ra-duration="1/12" data-ra-voice="1" data-ra-midi="67" data-ra-grace="0">
+<g transform="translate(104.4017, 35.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(101.2991, 34.1570)">
+<rect x="-0.0672" y="0.1862" width="0.1345" height="3.1471" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m5_26" data-ra-kind="note" data-ra-measure="5" data-ra-onset="17/4" data-ra-measure-pos="1/4" data-ra-duration="1/6" data-ra-voice="1" data-ra-midi="71" data-ra-grace="0">
+<g transform="translate(101.2318, 34.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(167.3300, 34.1570)">
+<rect x="-0.0672" y="-0.2410" width="0.1345" height="3.2410" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m8_46" data-ra-kind="note" data-ra-measure="8" data-ra-onset="15/2" data-ra-measure-pos="1/2" data-ra-duration="1/2" data-ra-voice="1" data-ra-midi="72" data-ra-grace="0">
+<g transform="translate(167.2627, 33.6570)">
+<path transform="scale(0.0040, -0.0040)" d="M303 37c7 9 11 18 11 27c0 22 -20 42 -43 42c-4 0 -7 0 -11 -1c-31 -9 -78 -40 -115 -64s-84 -53 -104 -78c-7 -9 -10 -18 -10 -27c0 -22 20 -42 43 -42c4 0 7 0 11 1c31 9 77 40 114 64s84 53 104 78zM262 136c46 0 82 -21 82 -71c0 -19 -4 -39 -10 -57
+c-12 -37 -32 -72 -64 -94c-53 -36 -113 -50 -187 -50c-46 0 -83 21 -83 71c0 19 5 39 11 57c12 37 31 72 63 94c53 36 114 50 188 50z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(165.1154, 35.6149)">
+<path transform="scale(0.0040, -0.0040)" d="M0 0h-16v375h16v-375zM0 0v250c97 59 224 148 224 259c0 57 -15 112 -40 163v5c0 14 11 22 23 22c7 0 15 -3 20 -11c25 -56 40 -117 40 -179c0 -203 -267 -306 -267 -509z" fill="currentColor"/>
+</g>
+<g transform="translate(165.0482, 34.1570)">
+<rect x="-0.0672" y="-1.8138" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m8_45" data-ra-kind="note" data-ra-measure="8" data-ra-onset="89/12" data-ra-measure-pos="5/12" data-ra-duration="1/12" data-ra-voice="1" data-ra-midi="77" data-ra-grace="0">
+<g transform="translate(164.9809, 32.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(161.5387, 34.1570)">
+<rect x="-0.0672" y="-0.8138" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m8_44" data-ra-kind="note" data-ra-measure="8" data-ra-onset="29/4" data-ra-measure-pos="1/4" data-ra-duration="1/6" data-ra-voice="1" data-ra-midi="74" data-ra-grace="0">
+<g transform="translate(161.4714, 33.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(159.3241, 37.4899)">
+<path transform="scale(0.0040, -0.0040)" d="M0 0h-16v375h16v-375zM0 0v250c97 59 224 148 224 259c0 57 -15 112 -40 163v5c0 14 11 22 23 22c7 0 15 -3 20 -11c25 -56 40 -117 40 -179c0 -203 -267 -306 -267 -509z" fill="currentColor"/>
+</g>
+<g transform="translate(159.2568, 34.1570)">
+<rect x="-0.0672" y="0.1862" width="0.1345" height="3.1888" ry="0.0421" fill="currentColor"/>
+</g>
+<g transform="translate(102.9837, 31.1575)">
+<text font-family="serif" font-style="italic" font-size="1.7461" text-anchor="start" fill="currentColor">
+<tspan>3</tspan>
+</text>
+</g>
+<g transform="translate(161.4714, 37.7570)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="3.8437" y1="-0.2091" x2="3.8437" y2="-0.9091"/>
+</g>
+<g transform="translate(161.4714, 37.7570)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="-0.1997" y1="0.0109" x2="-0.1997" y2="-0.6891"/>
+</g>
+<g transform="translate(161.4714, 37.7570)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="3.8437" y1="-0.2091" x2="2.9056" y2="-0.1581"/>
+</g>
+<g transform="translate(161.4714, 37.7570)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="-0.1997" y1="0.0109" x2="0.9381" y2="-0.0510"/>
+</g>
+<g transform="translate(158.2668, 31.1804)">
+<text font-family="serif" font-style="italic" font-size="1.7461" text-anchor="start" fill="currentColor">
+<tspan>3</tspan>
+</text>
+</g>
+<g transform="translate(157.0102, 30.5570)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="3.6836" y1="-0.0000" x2="3.6836" y2="0.7000"/>
+</g>
+<g transform="translate(157.0102, 30.5570)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="-0.2000" y1="-0.0000" x2="-0.2000" y2="0.7000"/>
+</g>
+<g transform="translate(157.0102, 30.5570)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="3.6836" y1="-0.0000" x2="2.8270" y2="-0.0000"/>
+</g>
+<g transform="translate(157.0102, 30.5570)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="-0.2000" y1="-0.0000" x2="0.8566" y2="-0.0000"/>
+</g>
+<g transform="translate(143.0402, 30.6575)">
+<text font-family="serif" font-style="italic" font-size="1.7461" text-anchor="start" fill="currentColor">
+<tspan>3</tspan>
+</text>
+</g>
+<g transform="translate(141.2884, 30.0341)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="4.6740" y1="-0.0000" x2="4.6740" y2="0.7000"/>
+</g>
+<g transform="translate(141.2884, 30.0341)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="-0.2000" y1="-0.0000" x2="-0.2000" y2="0.7000"/>
+</g>
+<g transform="translate(141.2884, 30.0341)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="4.6740" y1="-0.0000" x2="3.3222" y2="-0.0000"/>
+</g>
+<g transform="translate(141.2884, 30.0341)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="-0.2000" y1="-0.0000" x2="1.3518" y2="-0.0000"/>
+</g>
+<g transform="translate(137.9203, 30.7599)">
+<text font-family="serif" font-style="italic" font-size="1.7461" text-anchor="start" fill="currentColor">
+<tspan>3</tspan>
+</text>
+</g>
+<g transform="translate(136.5835, 30.4971)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="3.8402" y1="-0.7600" x2="3.8402" y2="-0.0600"/>
+</g>
+<g transform="translate(136.5835, 30.4971)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="-0.1962" y1="0.0388" x2="-0.1962" y2="0.7388"/>
+</g>
+<g transform="translate(136.5835, 30.4971)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="3.8402" y1="-0.7600" x2="2.8865" y2="-0.5713"/>
+</g>
+<g transform="translate(136.5835, 30.4971)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="-0.1962" y1="0.0388" x2="0.9536" y2="-0.1887"/>
+</g>
+<g transform="translate(122.5374, 38.5735)">
+<text font-family="serif" font-style="italic" font-size="1.7461" text-anchor="start" fill="currentColor">
+<tspan>3</tspan>
+</text>
+</g>
+<g transform="translate(121.4506, 37.5896)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="3.3389" y1="0.7659" x2="3.3389" y2="0.0659"/>
+</g>
+<g transform="translate(121.4506, 37.5896)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="-0.1949" y1="-0.0447" x2="-0.1949" y2="-0.7447"/>
+</g>
+<g transform="translate(121.4506, 37.5896)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="3.3389" y1="0.7659" x2="2.6297" y2="0.6032"/>
+</g>
+<g transform="translate(121.4506, 37.5896)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="-0.1949" y1="-0.0447" x2="0.7092" y2="0.1627"/>
+</g>
+<g transform="translate(118.2460, 30.6804)">
+<text font-family="serif" font-style="italic" font-size="1.7461" text-anchor="start" fill="currentColor">
+<tspan>3</tspan>
+</text>
+</g>
+<g transform="translate(116.9893, 30.0570)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="3.6836" y1="-0.0000" x2="3.6836" y2="0.7000"/>
+</g>
+<g transform="translate(116.9893, 30.0570)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="-0.2000" y1="-0.0000" x2="-0.2000" y2="0.7000"/>
+</g>
+<g transform="translate(116.9893, 30.0570)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="3.6836" y1="-0.0000" x2="2.8270" y2="-0.0000"/>
+</g>
+<g transform="translate(116.9893, 30.0570)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="-0.2000" y1="-0.0000" x2="0.8566" y2="-0.0000"/>
+</g>
+<g data-ra-id="ra_m8_43" data-ra-kind="note" data-ra-measure="8" data-ra-onset="43/6" data-ra-measure-pos="1/6" data-ra-duration="1/12" data-ra-voice="1" data-ra-midi="71" data-ra-grace="0">
+<g transform="translate(159.1896, 34.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(101.2318, 30.5341)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="4.6740" y1="-0.0000" x2="4.6740" y2="0.7000"/>
+</g>
+<g transform="translate(101.2318, 30.5341)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="-0.2000" y1="-0.0000" x2="-0.2000" y2="0.7000"/>
+</g>
+<g transform="translate(101.2318, 30.5341)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="4.6740" y1="-0.0000" x2="3.3222" y2="-0.0000"/>
+</g>
+<g transform="translate(101.2318, 30.5341)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="-0.2000" y1="-0.0000" x2="1.3518" y2="-0.0000"/>
+</g>
+<g transform="translate(97.8637, 31.1889)">
+<text font-family="serif" font-style="italic" font-size="1.7461" text-anchor="start" fill="currentColor">
+<tspan>3</tspan>
+</text>
+</g>
+<g transform="translate(96.5269, 30.6761)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="3.8436" y1="-0.2333" x2="3.8436" y2="0.4667"/>
+</g>
+<g transform="translate(96.5269, 30.6761)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="-0.1996" y1="0.0121" x2="-0.1996" y2="0.7121"/>
+</g>
+<g transform="translate(96.5269, 30.6761)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="3.8436" y1="-0.2333" x2="2.9052" y2="-0.1763"/>
+</g>
+<g transform="translate(96.5269, 30.6761)">
+<line stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1655" stroke="currentColor" x1="-0.1996" y1="0.0121" x2="0.9384" y2="-0.0570"/>
+</g>
+<g transform="translate(74.6459, 37.6570)">
+<polygon stroke-linejoin="round" stroke-linecap="round" stroke-width="0.0842" fill="currentColor" stroke="currentColor" points="9.4035 -1.8862 9.4035 -1.4904 0.0421 0.1979 0.0421 -0.1979"/>
+</g>
+<g transform="translate(55.2624, 31.1570)">
+<polygon stroke-linejoin="round" stroke-linecap="round" stroke-width="0.0842" fill="currentColor" stroke="currentColor" points="8.9035 -0.6979 8.9035 -0.3021 0.0421 0.1979 0.0421 -0.1979"/>
+</g>
+<g transform="translate(33.8456, 37.1570)">
+<polygon stroke-linejoin="round" stroke-linecap="round" stroke-width="0.0842" fill="currentColor" stroke="currentColor" points="8.9035 -1.0096 8.9035 -0.6138 0.0421 0.1979 0.0421 -0.1979"/>
+</g>
+<g transform="translate(14.3985, 31.9687)">
+<polygon stroke-linejoin="round" stroke-linecap="round" stroke-width="0.0842" fill="currentColor" stroke="currentColor" points="8.9035 -0.8214 8.9035 -0.4256 0.0421 0.1979 0.0421 -0.1979"/>
+</g>
+<g transform="translate(145.7624, 31.1991)">
+<path transform="scale(0.0040, -0.0040)" d="M0 0v-375h-16v375h16zM0 0c0 -197 207 -336 207 -533c0 -71 -15 -141 -41 -207c-5 -8 -13 -12 -20 -12c-12 0 -23 9 -23 23v4c26 61 42 126 42 192c0 103 -94 208 -165 283v250z" fill="currentColor"/>
+</g>
+<g transform="translate(145.6952, 34.1570)">
+<rect x="-0.0672" y="-3.0000" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m7_39" data-ra-kind="note" data-ra-measure="7" data-ra-onset="77/12" data-ra-measure-pos="5/12" data-ra-duration="1/12" data-ra-voice="1" data-ra-midi="69" data-ra-grace="0">
+<g transform="translate(144.4582, 34.6570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(141.3556, 34.1570)">
+<rect x="-0.0672" y="-0.3138" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m7_38" data-ra-kind="note" data-ra-measure="7" data-ra-onset="25/4" data-ra-measure-pos="1/4" data-ra-duration="1/6" data-ra-voice="1" data-ra-midi="72" data-ra-grace="0">
+<g transform="translate(141.2884, 33.6570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g data-ra-id="ra_m7_40" data-ra-kind="note" data-ra-measure="7" data-ra-onset="13/2" data-ra-measure-pos="1/2" data-ra-duration="1/4" data-ra-voice="1" data-ra-midi="65" data-ra-grace="0">
+<g transform="translate(146.7400, 35.6570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(140.2274, 31.1991)">
+<path transform="scale(0.0040, -0.0040)" d="M0 0v-375h-16v375h16zM0 0c0 -197 207 -336 207 -533c0 -71 -15 -141 -41 -207c-5 -8 -13 -12 -20 -12c-12 0 -23 9 -23 23v4c26 61 42 126 42 192c0 103 -94 208 -165 283v250z" fill="currentColor"/>
+</g>
+<g transform="translate(140.1602, 34.1570)">
+<rect x="-0.0672" y="-3.0000" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m7_37" data-ra-kind="note" data-ra-measure="7" data-ra-onset="37/6" data-ra-measure-pos="1/6" data-ra-duration="1/12" data-ra-voice="1" data-ra-midi="69" data-ra-grace="0">
+<g transform="translate(138.9232, 34.6570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(157.0774, 34.1570)">
+<rect x="-0.0672" y="-2.5000" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m8_42" data-ra-kind="note" data-ra-measure="8" data-ra-onset="7/1" data-ra-measure-pos="0/1" data-ra-duration="1/6" data-ra-voice="1" data-ra-midi="67" data-ra-grace="0">
+<g transform="translate(155.8405, 35.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(155.8405, 28.2162)">
+<text font-family="sans" font-size="2.6159" text-anchor="start" fill="currentColor">
+<tspan>G</tspan>
+</text>
+</g>
+<g transform="translate(157.7453, 27.0270)">
+<text font-family="sans" font-size="1.8503" text-anchor="start" fill="currentColor">
+<tspan>7</tspan>
+</text>
+</g>
+<g transform="translate(152.0583, 34.1570)">
+<rect x="-0.0672" y="-3.0000" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m7_41" data-ra-kind="note" data-ra-measure="7" data-ra-onset="27/4" data-ra-measure-pos="3/4" data-ra-duration="1/4" data-ra-voice="1" data-ra-midi="69" data-ra-grace="0">
+<g transform="translate(150.8214, 34.6570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(147.9770, 34.1570)">
+<rect x="-0.0672" y="-2.0000" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g transform="translate(40.1203, 34.1570)">
+<rect x="-0.0672" y="-1.3138" width="0.1345" height="3.7444" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m2_8" data-ra-kind="note" data-ra-measure="2" data-ra-onset="5/4" data-ra-measure-pos="1/4" data-ra-duration="1/8" data-ra-voice="1" data-ra-midi="76" data-ra-grace="0">
+<g transform="translate(40.0531, 32.6570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(37.0166, 34.1570)">
+<rect x="-0.0672" y="-0.3138" width="0.1345" height="3.0261" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m2_7" data-ra-kind="note" data-ra-measure="2" data-ra-onset="9/8" data-ra-measure-pos="1/8" data-ra-duration="1/8" data-ra-voice="1" data-ra-midi="72" data-ra-grace="0">
+<g transform="translate(36.9493, 33.6570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(33.9129, 34.1570)">
+<rect x="-0.0672" y="0.6862" width="0.1345" height="2.3077" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m2_6" data-ra-kind="note" data-ra-measure="2" data-ra-onset="1/1" data-ra-measure-pos="0/1" data-ra-duration="1/8" data-ra-voice="1" data-ra-midi="69" data-ra-grace="0">
+<g transform="translate(33.8456, 34.6570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(33.8456, 28.2162)">
+<text font-family="sans" font-size="2.6159" text-anchor="start" fill="currentColor">
+<tspan>A</tspan>
+</text>
+</g>
+<g transform="translate(35.5348, 28.2162)">
+<text font-family="sans" font-size="2.6159" text-anchor="start" fill="currentColor">
+<tspan>m</tspan>
+</text>
+</g>
+<g transform="translate(37.9788, 27.0270)">
+<text font-family="sans" font-size="1.8503" text-anchor="start" fill="currentColor">
+<tspan>7</tspan>
+</text>
+</g>
+<g transform="translate(55.3296, 34.1570)">
+<rect x="-0.0672" y="-3.0038" width="0.1345" height="4.3176" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m3_12" data-ra-kind="note" data-ra-measure="3" data-ra-onset="2/1" data-ra-measure-pos="0/1" data-ra-duration="1/8" data-ra-voice="1" data-ra-midi="65" data-ra-grace="0">
+<g transform="translate(54.0927, 35.6570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(54.0927, 28.2162)">
+<text font-family="sans" font-size="2.6159" text-anchor="start" fill="currentColor">
+<tspan>D</tspan>
+</text>
+</g>
+<g transform="translate(55.9975, 28.2162)">
+<text font-family="sans" font-size="2.6159" text-anchor="start" fill="currentColor">
+<tspan>m</tspan>
+</text>
+</g>
+<g transform="translate(58.4415, 27.0270)">
+<text font-family="sans" font-size="1.8503" text-anchor="start" fill="currentColor">
+<tspan>7</tspan>
+</text>
+</g>
+<g data-ra-id="ra_m2_11" data-ra-kind="note" data-ra-measure="2" data-ra-onset="7/4" data-ra-measure-pos="3/4" data-ra-duration="1/4" data-ra-voice="1" data-ra-midi="64" data-ra-grace="0">
+<g transform="translate(49.0022, 36.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(46.6578, 34.1570)">
+<rect x="-0.0672" y="-3.0000" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m2_10" data-ra-kind="note" data-ra-measure="2" data-ra-onset="3/2" data-ra-measure-pos="1/2" data-ra-duration="1/4" data-ra-voice="1" data-ra-midi="69" data-ra-grace="0">
+<g transform="translate(45.4208, 34.6570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(42.7240, 34.1570)">
+<rect x="-0.0672" y="-0.3138" width="0.1345" height="2.5082" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m2_9" data-ra-kind="note" data-ra-measure="2" data-ra-onset="11/8" data-ra-measure-pos="3/8" data-ra-duration="1/8" data-ra-voice="1" data-ra-midi="72" data-ra-grace="0">
+<g transform="translate(42.6568, 33.6570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(17.5695, 34.1570)">
+<rect x="-0.0672" y="-2.4093" width="0.1345" height="3.2231" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m1_1" data-ra-kind="note" data-ra-measure="1" data-ra-onset="1/8" data-ra-measure-pos="1/8" data-ra-duration="1/8" data-ra-voice="1" data-ra-midi="67" data-ra-grace="0">
+<g transform="translate(16.3325, 35.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(14.4658, 34.1570)">
+<rect x="-0.0672" y="-2.1930" width="0.1345" height="4.0068" ry="0.0421" fill="currentColor"/>
+</g>
+<g transform="translate(9.6770, 24.3440)">
+<rect x="1.0449" y="-2.6727" width="0.1158" height="2.5129" ry="0.0193" fill="currentColor"/>
+</g>
+<g transform="translate(9.6770, 24.3440)">
+<path transform="scale(0.0036, -0.0036)" d="M214 137c57 0 112 -29 112 -92c0 -18 -5 -37 -13 -54c-30 -66 -111 -128 -202 -128c-57 0 -111 29 -111 92c0 18 5 37 13 54c30 66 110 128 201 128z" fill="currentColor"/>
+</g>
+<g transform="translate(10.8377, 24.8328)">
+<text font-family="serif" font-size="2.2001" text-anchor="start" fill="currentColor">
+<tspan> = 108</tspan>
+</text>
+</g>
+<g transform="translate(8.5125, 19.3611)">
+<text font-family="serif" font-size="2.7716" text-anchor="start" fill="currentColor">
+<tspan>A · Cuantización estricta (1:1)</tspan>
+</text>
+</g>
+<g transform="translate(8.5125, 19.3611)">
+<rect x="-0.3554" y="-2.4785" width="0.1035" height="3.1887" ry="0.0000" fill="currentColor"/>
+</g>
+<g transform="translate(8.5125, 19.3611)">
+<rect x="38.6003" y="-2.4785" width="0.1035" height="3.1887" ry="0.0000" fill="currentColor"/>
+</g>
+<g transform="translate(8.5125, 19.3611)">
+<rect x="-0.3554" y="0.6068" width="39.0592" height="0.1035" ry="0.0000" fill="currentColor"/>
+</g>
+<g transform="translate(8.5125, 19.3611)">
+<rect x="-0.3554" y="-2.4785" width="39.0592" height="0.1035" ry="0.0000" fill="currentColor"/>
+</g>
+<g transform="translate(9.6770, 34.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M359 27c-49 0 -75 42 -75 75c0 38 27 77 72 77c4 0 9 0 14 -1c-28 37 -72 59 -120 59c-106 0 -113 -73 -113 -186v-51v-51c0 -113 7 -187 113 -187c80 0 139 70 158 151c2 7 7 10 12 10c6 0 13 -4 13 -12c0 -1 -1 -2 -1 -3c-21 -92 -90 -171 -182 -171
+c-68 0 -137 21 -184 70c-49 51 -66 122 -66 193s17 142 66 193c47 49 116 69 184 69c87 0 160 -63 175 -149c1 -5 1 -10 1 -14c0 -40 -30 -72 -67 -72z" fill="currentColor"/>
+</g>
+<g transform="translate(5.5920, 35.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M266 -635h-6c-108 0 -195 88 -195 197c0 58 53 103 112 103c54 0 95 -47 95 -103c0 -52 -43 -95 -95 -95c-11 0 -21 2 -31 6c26 -39 68 -65 117 -65h4zM401 151c24 -116 46 -231 60 -354c77 27 112 92 112 160c0 90 -62 183 -172 194zM74 28c0 -135 129 -247 264 -247
+c28 0 55 2 82 6c-14 127 -37 245 -63 364c-79 -8 -124 -61 -124 -119c0 -44 25 -91 81 -123c5 -5 7 -10 7 -15c0 -11 -10 -22 -22 -22c-3 0 -6 1 -9 2c-80 43 -117 115 -117 185c0 88 58 174 160 197c-14 58 -29 117 -46 175c-107 -121 -213 -243 -213 -403zM250 553
+c-29 96 -52 193 -52 310c0 142 40 249 149 328c3 2 7 3 10 3c4 0 7 0 10 -3c71 -84 133 -245 133 -358c0 -143 -86 -255 -180 -364c21 -68 39 -138 56 -207c5 0 10 1 14 1c155 0 255 -129 255 -261c0 -76 -33 -155 -107 -210c-22 -17 -47 -28 -73 -36c3 -35 5 -70 5 -105
+c0 -19 -1 -39 -2 -58c-7 -119 -88 -225 -202 -228l1 43c93 2 153 92 159 191c1 18 2 37 2 55c0 31 -1 61 -4 92c-29 -5 -58 -8 -89 -8c-188 0 -333 172 -333 374c0 177 131 306 248 441zM247 780c0 -71 17 -129 35 -188c80 97 147 200 147 327c0 39 -7 82 -21 126
+c-104 -50 -161 -146 -161 -265z" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m1_0" data-ra-kind="note" data-ra-measure="1" data-ra-onset="0/1" data-ra-measure-pos="0/1" data-ra-duration="1/8" data-ra-voice="1" data-ra-midi="64" data-ra-grace="0">
+<g transform="translate(13.2288, 36.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(13.2288, 28.2162)">
+<text font-family="sans" font-size="2.6159" text-anchor="start" fill="currentColor">
+<tspan>C</tspan>
+</text>
+</g>
+<g transform="translate(14.9338, 27.0270)">
+<polygon stroke-linejoin="round" stroke-linecap="round" stroke-width="0.1035" fill="none" stroke="currentColor" points="0.5351 -0.9204 1.0703 -0.0000 0.0000 -0.0000"/>
+</g>
+<g transform="translate(29.9620, 34.1570)">
+<rect x="-0.0672" y="-2.5000" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m1_5" data-ra-kind="note" data-ra-measure="1" data-ra-onset="3/4" data-ra-measure-pos="3/4" data-ra-duration="1/4" data-ra-voice="1" data-ra-midi="67" data-ra-grace="0">
+<g transform="translate(28.7250, 35.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(25.8806, 34.1570)">
+<rect x="-0.0672" y="-1.5000" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m1_4" data-ra-kind="note" data-ra-measure="1" data-ra-onset="1/2" data-ra-measure-pos="1/2" data-ra-duration="1/4" data-ra-voice="1" data-ra-midi="64" data-ra-grace="0">
+<g transform="translate(24.6437, 36.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(50.2391, 34.1570)">
+<rect x="-0.0672" y="-1.5000" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g transform="translate(23.2769, 34.1570)">
+<rect x="-0.0672" y="-2.8070" width="0.1345" height="3.6208" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m1_3" data-ra-kind="note" data-ra-measure="1" data-ra-onset="3/8" data-ra-measure-pos="3/8" data-ra-duration="1/8" data-ra-voice="1" data-ra-midi="67" data-ra-grace="0">
+<g transform="translate(22.0400, 35.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(20.6732, 34.1570)">
+<rect x="-0.0672" y="-2.6256" width="0.1345" height="2.4394" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m1_2" data-ra-kind="note" data-ra-measure="1" data-ra-onset="1/4" data-ra-measure-pos="1/4" data-ra-duration="1/8" data-ra-voice="1" data-ra-midi="71" data-ra-grace="0">
+<g transform="translate(19.4362, 34.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(74.7131, 34.1570)">
+<rect x="-0.0672" y="1.1862" width="0.1345" height="2.3018" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m4_18" data-ra-kind="note" data-ra-measure="4" data-ra-onset="3/1" data-ra-measure-pos="0/1" data-ra-duration="1/8" data-ra-voice="1" data-ra-midi="67" data-ra-grace="0">
+<g transform="translate(74.6459, 35.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(74.6459, 28.2162)">
+<text font-family="sans" font-size="2.6159" text-anchor="start" fill="currentColor">
+<tspan>G</tspan>
+</text>
+</g>
+<g transform="translate(76.5507, 27.0270)">
+<text font-family="sans" font-size="1.8503" text-anchor="start" fill="currentColor">
+<tspan>7</tspan>
+</text>
+</g>
+<g transform="translate(70.8259, 34.1570)">
+<rect x="-0.0672" y="-3.0000" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m3_17" data-ra-kind="note" data-ra-measure="3" data-ra-onset="11/4" data-ra-measure-pos="3/4" data-ra-duration="1/4" data-ra-voice="1" data-ra-midi="69" data-ra-grace="0">
+<g transform="translate(69.5889, 34.6570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(66.7445, 34.1570)">
+<rect x="-0.0672" y="-2.0000" width="0.1345" height="3.3138" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m3_16" data-ra-kind="note" data-ra-measure="3" data-ra-onset="5/2" data-ra-measure-pos="1/2" data-ra-duration="1/4" data-ra-voice="1" data-ra-midi="65" data-ra-grace="0">
+<g transform="translate(65.5076, 35.6570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(86.6280, 34.1570)">
+<rect x="-0.0672" y="0.1862" width="0.1345" height="3.1471" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m4_22" data-ra-kind="note" data-ra-measure="4" data-ra-onset="7/2" data-ra-measure-pos="1/2" data-ra-duration="1/4" data-ra-voice="1" data-ra-midi="71" data-ra-grace="0">
+<g transform="translate(86.5607, 34.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(84.0243, 34.1570)">
+<rect x="-0.0672" y="-1.8138" width="0.1345" height="3.6375" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m4_21" data-ra-kind="note" data-ra-measure="4" data-ra-onset="27/8" data-ra-measure-pos="3/8" data-ra-duration="1/8" data-ra-voice="1" data-ra-midi="77" data-ra-grace="0">
+<g transform="translate(83.9570, 32.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(80.9205, 34.1570)">
+<rect x="-0.0672" y="-0.8138" width="0.1345" height="3.1923" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m4_20" data-ra-kind="note" data-ra-measure="4" data-ra-onset="13/4" data-ra-measure-pos="1/4" data-ra-duration="1/8" data-ra-voice="1" data-ra-midi="74" data-ra-grace="0">
+<g transform="translate(80.8533, 33.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(77.8168, 34.1570)">
+<rect x="-0.0672" y="0.1862" width="0.1345" height="2.7470" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m4_19" data-ra-kind="note" data-ra-measure="4" data-ra-onset="25/8" data-ra-measure-pos="1/8" data-ra-duration="1/8" data-ra-voice="1" data-ra-midi="71" data-ra-grace="0">
+<g transform="translate(77.7496, 34.1570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(58.4334, 34.1570)">
+<rect x="-0.0672" y="-3.1772" width="0.1345" height="3.4910" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m3_14" data-ra-kind="note" data-ra-measure="3" data-ra-onset="9/4" data-ra-measure-pos="1/4" data-ra-duration="1/8" data-ra-voice="1" data-ra-midi="72" data-ra-grace="0">
+<g transform="translate(60.3001, 33.6570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(61.5371, 34.1570)">
+<rect x="-0.0672" y="-3.3507" width="0.1345" height="2.6645" ry="0.0421" fill="currentColor"/>
+</g>
+<g data-ra-id="ra_m3_13" data-ra-kind="note" data-ra-measure="3" data-ra-onset="17/8" data-ra-measure-pos="1/8" data-ra-duration="1/8" data-ra-voice="1" data-ra-midi="69" data-ra-grace="0">
+<g transform="translate(57.1964, 34.6570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g data-ra-id="ra_m3_15" data-ra-kind="note" data-ra-measure="3" data-ra-onset="19/8" data-ra-measure-pos="3/8" data-ra-duration="1/8" data-ra-voice="1" data-ra-midi="69" data-ra-grace="0">
+<g transform="translate(62.9038, 34.6570)">
+<path transform="scale(0.0040, -0.0040)" d="M217 136c56 0 109 -27 109 -89c0 -18 -5 -38 -13 -55c-31 -66 -113 -128 -204 -128c-56 0 -109 27 -109 89c0 18 5 38 13 55c31 66 113 128 204 128z" fill="currentColor"/>
+</g>
+</g>
+<g transform="translate(64.1408, 34.1570)">
+<rect x="-0.0672" y="-3.4962" width="0.1345" height="3.8100" ry="0.0421" fill="currentColor"/>
+</g>
+</svg>

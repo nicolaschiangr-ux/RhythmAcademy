@@ -54,11 +54,11 @@ export function IconTargetWheel({ size = 18, className, style }: TeIconProps) {
 export function IconDailyRings({ size = 18, className, style }: TeIconProps) {
   return (
     <svg {...baseProps(size, className, style)}>
-      <circle cx="12" cy="12" r="9.2" stroke="#ca8a04" strokeWidth="1.6" />
-      <circle cx="12" cy="12" r="6.8" stroke="#1d4ed8" strokeWidth="1.6" />
-      <circle cx="12" cy="12" r="4.4" stroke="#b91c1c" strokeWidth="1.6" />
-      <circle cx="12" cy="12" r="2.1" fill="#15803d" stroke="none" />
-      <circle cx="12" cy="2.8" r="1.4" fill="#0284c7" stroke="none" />
+      <circle cx="12" cy="12" r="9.2" stroke="#5c5c5c" strokeWidth="1.6" />
+      <circle cx="12" cy="12" r="6.8" stroke="#005a8d" strokeWidth="1.6" />
+      <circle cx="12" cy="12" r="4.4" stroke="#b24600" strokeWidth="1.6" />
+      <circle cx="12" cy="12" r="2.1" fill="#0e6027" stroke="none" />
+      <circle cx="12" cy="2.8" r="1.4" fill="#5b21b6" stroke="none" />
     </svg>
   );
 }
@@ -184,12 +184,12 @@ export function IconCrown({
 }
 
 const LEAGUE_COLORS: Record<EloLeagueId, { fill: string; stroke: string }> = {
-  bronce: { fill: '#b45309', stroke: '#78350f' },
-  plata: { fill: '#64748b', stroke: '#334155' },
-  oro: { fill: '#ca8a04', stroke: '#854d0e' },
-  platino: { fill: '#0284c7', stroke: '#075985' },
-  diamante: { fill: '#6d28d9', stroke: '#4c1d95' },
-  maestro: { fill: '#111111', stroke: '#d97706' },
+  bronce: { fill: '#5c5c5c', stroke: '#334155' },
+  plata: { fill: '#005a8d', stroke: '#003e61' },
+  oro: { fill: '#0e6027', stroke: '#09401a' },
+  platino: { fill: '#5b21b6', stroke: '#3b0764' },
+  diamante: { fill: '#b24600', stroke: '#7c2d12' },
+  maestro: { fill: '#111111', stroke: '#5c5c5c' },
 };
 
 /** Escudo heráldico de Liga ELO */
