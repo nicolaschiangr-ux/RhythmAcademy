@@ -20,8 +20,8 @@ pub const YIN_WINDOW_SIZE: usize = 2048;
 pub const YIN_HOP_SIZE: usize = 256;
 pub const LEGATO_MIN_CLARITY: f32 = 0.80;
 pub const LEGATO_DELTA_CENTS: f64 = 60.0;
-pub const LEGATO_CANDIDATE_TOLERANCE_CENTS: f64 = 30.0;
-pub const LEGATO_SUSTAIN_MS: f64 = 45.0;
+pub const LEGATO_CANDIDATE_TOLERANCE_CENTS: f64 = 45.0;
+pub const LEGATO_SUSTAIN_MS: f64 = 40.0;
 pub const STABLE_WINDOW_START_MS: f64 = 40.0;
 pub const STABLE_WINDOW_END_MS: f64 = 20.0;
 pub const STABLE_WINDOW_MIN_SAMPLES: usize = 3;
@@ -776,7 +776,19 @@ impl MicOnsetDetector {
             .map(|prev| timestamp_us.saturating_sub(prev) >= refractory_us)
             .unwrap_or(true);
 
-        if flux > threshold && cooled_down && hop_rms >= self.config.pp_rms * 0.45 {
+        // In melodic mode, while a note is already sounding continuously, suppress
+        // spectral-flux re-triggers caused by pure frequency shifts (legato changes
+        // without an amplitude re-attack) so YIN pitch-driven legato detection handles
+        // the transition cleanly once the 2048-sample window settles on the new pitch.
+        let suppress_legato_flux = self.config.melodic_pitch_enabled
+            && self.is_active
+            && hop_rms <= self.active_onset_energy * 1.45;
+
+        if flux > threshold
+            && cooled_down
+            && hop_rms >= self.config.pp_rms * 0.45
+            && !suppress_legato_flux
+        {
             if self.pending_onset.is_some() {
                 self.finalize_pending_onset(out);
             } else if self.is_active {
