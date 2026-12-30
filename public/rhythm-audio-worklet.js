@@ -1328,6 +1328,11 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
         const canRetrigger =
           !inEchoGate && frame - this.lastOnsetFrame >= this.minRetriggerSamples;
 
+        const suppressLegatoFlux =
+          this.melodicPitchEnabled &&
+          this.noteActive &&
+          subRms <= this.activeOnsetPeak * 1.45;
+
         if (!this.noteActive && canRetrigger && flux > onsetThreshold && subRms > noiseFloor) {
           this.resetCandidateState();
           this.noteActive = true;
@@ -1345,7 +1350,8 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
           this.noteActive &&
           canRetrigger &&
           flux > onsetThreshold * 1.65 &&
-          subRms > this.activeOnsetPeak * 0.6
+          subRms > this.activeOnsetPeak * 0.6 &&
+          !suppressLegatoFlux
         ) {
           if (this.measuringDynamic && this.dynamicSampleCount > 0) {
             const winRms = Math.sqrt(this.dynamicSqSum / this.dynamicSampleCount);

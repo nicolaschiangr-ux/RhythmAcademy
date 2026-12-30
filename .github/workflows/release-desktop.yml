@@ -20,6 +20,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Log checked-out commit
+        shell: pwsh
+        run: git log -1 --oneline
+
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:

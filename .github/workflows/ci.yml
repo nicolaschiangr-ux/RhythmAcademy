@@ -46,6 +46,12 @@ jobs:
       - name: Build Teacher bundle
         run: npm run build:teacher
 
+      - name: Build Showcase bundle
+        run: npm run build:showcase
+
+      - name: Run pre-CI DSP & Tauri integrity verifier
+        run: node scripts/verify-pre-ci.mjs --skip-builds
+
   native-rust:
     runs-on: windows-latest
     steps:

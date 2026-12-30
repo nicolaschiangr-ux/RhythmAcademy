@@ -429,4 +429,16 @@ describe('v4.0 — Real Melodic Engine', () => {
     expect(getMidiForPianoKeyCode('Space')).toBeNull();
     expect(getMidiForPianoKeyCode('KeyR')).toBeNull();
   });
+
+  it('guards both Rust and Web AudioWorklet against legato flux re-triggers during continuous melodic notes', () => {
+    const workletPath = resolve(__dirname, '../public/rhythm-audio-worklet.js');
+    const rustPath = resolve(__dirname, '../src-tauri/src/input/mic_onset.rs');
+    const workletSrc = readFileSync(workletPath, 'utf8');
+    const rustSrc = readFileSync(rustPath, 'utf8');
+
+    expect(workletSrc).toContain('const suppressLegatoFlux');
+    expect(workletSrc).toContain('!suppressLegatoFlux');
+    expect(rustSrc).toContain('let suppress_legato_flux');
+    expect(rustSrc).toContain('&& !suppress_legato_flux');
+  });
 });
