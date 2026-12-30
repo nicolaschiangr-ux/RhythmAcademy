@@ -4,6 +4,21 @@ Todos los cambios notables de este proyecto se documentan aquí siguiendo [Keep 
 
 ## [Unreleased]
 
+## [4.1.0] — 2026-12-29
+### Agregado
+- **Academia Gamificada estilo Duolingo + ELO Musical (`src/components/gamification/AcademyPathView.tsx`, `src/gamification/eloAcademyStore.ts`, `src/contracts/v4GamificationTypes.ts`):**
+  - Vista de entrada unificada con **6 Cursos Guiados (24 nodos de misión en camino serpenteante)** cubriendo `7° Básico` → `IV° Medio` y `Núcleo TE`.
+  - Sistema real de **ELO Musical** (Global + 5 ejes de dominio: Ritmo, Afinación, Oído, Espacio 3D, Creación) con **6 Ligas** (`Bronce Acústico` a `Maestro Concertista`), Radar Pentagonal SVG, Sparkline de historial, coronas (`0..3`), XP/Nivel, Racha con **Escudos (`Streak Freeze`)**, calendario semanal y **Bóveda de 18 Logros** con porcentaje exacto (`0–100%`).
+- **Iconografía vectorial inspirada en TonalEnergy (`src/components/icons/TeIcons.tsx`):** 16 iconos SVG minimalistas propios (`TargetWheel`, `DailyRings`, `TuningDomes`, `MetronomePlus`, `PitchPipe`, `StaffPencil`, `StringPegs`, `SpectralPeak`, `HarmonicBars`, `EloCrest`, etc.).
+- **Estudio TE ampliado (`src/components/studio/TonalStudioView.tsx`, `src/studio/aecGenerator.ts`):**
+  - **Rueda Cromática Radial de 12 segmentos** en el Target Wheel Tuner.
+  - **TE String Tuner (`Cuerdas TE`)** para Violín, Viola, Violonchelo, Contrabajo y Guitarra DUA con referencia audible.
+  - **Auto Exercise Creator (`AEC`)** exportando MusicXML 4.0 real (Escalas con *Galamian Turn*, Intervalos con *2x Root* / *Return to Root* y *Lip Slurs*) listo para abrirse en `Partitura & Juez` (Verovio WASM).
+- **Ingeniería Sonora "Ear-Candy" & Fondo Sónico Reactivo:**
+  - `src/engine/earCandy.ts`: síntesis procedural audiófila Web Audio (marimba-celesta FM, campanas en **Temperamento Justo**, micro-reflexiones estéreo velvet y compresor suave) con modos `studio`/`subtle`/`off` y *auto-ducking* automático en captura de micrófono.
+  - `src/components/sonic/SonicReactiveBackdrop.tsx`: `<canvas>` minimalista a 60 fps (`requestAnimationFrame`) con ondas estacionarias y anillos acústicos reactivos al micrófono, pulso de metrónomo y sonidos de UI.
+- **Pruebas:** suite real `tests/v4-gamification-earcandy-aec.test.ts` (ELO, 18 logros, compilación MusicXML real del AEC y frecuencias puras de Ear-Candy).
+
 ## [4.0.0] — 2026-12-29
 ### Agregado
 - **Rama fork dedicada `fork/v4-iclg-studio`** (respaldo inmutable `main` en `v3.0.0`).

@@ -47,6 +47,23 @@ import {
   createDefaultStudioMutableConfig,
   parseAndApplyAgentDirective,
 } from '../../studio/pedagogicalFsm';
+import {
+  AEC_SCALE_PATTERNS,
+  buildAecMusicXML,
+  createDefaultAecConfig,
+  type AecDirection,
+  type AecExerciseConfig,
+  type AecExerciseType,
+  type AecScalePatternId,
+} from '../../studio/aecGenerator';
+import {
+  IconDailyRings,
+  IconSpectralPeak,
+  IconStaffPencil,
+  IconStringPegs,
+  IconTargetWheel,
+} from '../icons/TeIcons';
+import { earCandy } from '../../engine/earCandy';
 
 export interface TonalStudioViewProps {
   engine: IAudioEngine;
@@ -54,9 +71,65 @@ export interface TonalStudioViewProps {
   onRecordActivity: (category: ActivityMetricCategory, amount: number) => void;
   onStopExternalMetronome?: () => void;
   onUpdateGoalMinutes?: (minutes: number) => void;
+  initialTab?: StudioTab;
+  onLoadGeneratedMusicXml?: (xml: string, title: string) => void;
+  onStudioMilestone?: (event: 'just_temperament' | 'strings_check' | 'spectrum_freeze' | 'aec_generated' | 'sustain_sec', value?: number) => void;
 }
 
-type StudioTab = 'tuner' | 'spectral' | 'streaks';
+export type StudioTab = 'tuner' | 'strings' | 'aec' | 'spectral' | 'streaks';
+
+const STRING_INSTRUMENT_SETS: Record<
+  'violin' | 'viola' | 'cello' | 'bass' | 'guitar',
+  { label: string; strings: Array<{ name: string; midi: number }> }
+> = {
+  violin: {
+    label: 'Violín',
+    strings: [
+      { name: 'G3', midi: 55 },
+      { name: 'D4', midi: 62 },
+      { name: 'A4', midi: 69 },
+      { name: 'E5', midi: 76 },
+    ],
+  },
+  viola: {
+    label: 'Viola',
+    strings: [
+      { name: 'C3', midi: 48 },
+      { name: 'G3', midi: 55 },
+      { name: 'D4', midi: 62 },
+      { name: 'A4', midi: 69 },
+    ],
+  },
+  cello: {
+    label: 'Violonchelo',
+    strings: [
+      { name: 'C2', midi: 36 },
+      { name: 'G2', midi: 43 },
+      { name: 'D3', midi: 50 },
+      { name: 'A3', midi: 57 },
+    ],
+  },
+  bass: {
+    label: 'Contrabajo',
+    strings: [
+      { name: 'E1', midi: 28 },
+      { name: 'A1', midi: 33 },
+      { name: 'D2', midi: 38 },
+      { name: 'G2', midi: 43 },
+    ],
+  },
+  guitar: {
+    label: 'Guitarra DUA',
+    strings: [
+      { name: 'E2', midi: 40 },
+      { name: 'A2', midi: 45 },
+      { name: 'D3', midi: 50 },
+      { name: 'G3', midi: 55 },
+      { name: 'B3', midi: 59 },
+      { name: 'E4', midi: 64 },
+    ],
+  },
+};
 
 const INTERVAL_PRESETS = [
   { id: 'unison', label: 'Unísono', semitones: 0 },
@@ -96,8 +169,64 @@ export function TonalStudioView({
   onRecordActivity,
   onStopExternalMetronome,
   onUpdateGoalMinutes,
+  initialTab,
+  onLoadGeneratedMusicXml,
+  onStudioMilestone,
 }: TonalStudioViewProps) {
-  const [tab, setTab] = useState<StudioTab>('tuner');
+  const [tab, setTab] = useState<StudioTab>(initialTab ?? 'tuner');
+  const [stringFamily, setStringFamily] = useState<keyof typeof STRING_INSTRUMENT_SETS>('violin');
+  const [aecConfig, setAecConfig] = useState<AecExerciseConfig>(() => createDefaultAecConfig());
+  const aecCtxRef = useRef<AudioContext | null>(null);
+
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab]);
+
+  const aecResult = useMemo(() => buildAecMusicXML(aecConfig), [aecConfig]);
+
+  const playReferenceTone = useCallback(async (midi: number, durSec = 0.75) => {
+    if (!aecCtxRef.current) aecCtxRef.current = new AudioContext();
+    const ctx = aecCtxRef.current;
+    if (ctx.state === 'suspended') await ctx.resume();
+    const freq = computeTargetFrequencyHz(midi, {
+      ...configRef.current,
+      temperament: stringFamily === 'guitar' ? 'Equal' : 'OrchestralStrings',
+    });
+    const t0 = ctx.currentTime + 0.01;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = 'triangle';
+    o.frequency.value = freq;
+    g.gain.setValueAtTime(0.001, t0);
+    g.gain.exponentialRampToValueAtTime(0.24, t0 + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0008, t0 + durSec);
+    o.connect(g).connect(ctx.destination);
+    o.start(t0);
+    o.stop(t0 + durSec + 0.02);
+  }, [stringFamily]);
+
+  const handlePreviewAec = useCallback(async () => {
+    if (!aecCtxRef.current) aecCtxRef.current = new AudioContext();
+    const ctx = aecCtxRef.current;
+    if (ctx.state === 'suspended') await ctx.resume();
+    const beatSec = 60 / Math.max(40, aecConfig.bpm);
+    let cursor = ctx.currentTime + 0.03;
+    for (const n of aecResult.notes) {
+      const dur = n.durationQuarters * beatSec;
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'triangle';
+      o.frequency.value = 440 * Math.pow(2, (n.midi - 69) / 12);
+      g.gain.setValueAtTime(0.001, cursor);
+      g.gain.exponentialRampToValueAtTime(0.18, cursor + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0008, cursor + Math.max(0.08, dur * 0.92));
+      o.connect(g).connect(ctx.destination);
+      o.start(cursor);
+      o.stop(cursor + dur + 0.02);
+      cursor += dur;
+    }
+    earCandy.playToggle(true);
+  }, [aecConfig.bpm, aecResult.notes]);
   const [tunerStyle, setTunerStyle] = useState<'target' | 'bar'>('target');
   const [config, setConfig] = useState<TunerConfig>(() => createDefaultTunerConfig());
   const [micActive, setMicActive] = useState(false);
@@ -380,10 +509,13 @@ export function TonalStudioView({
     if (!spectrumFrozen && liveSpectrum) {
       setFrozenSpectrum(liveSpectrum);
       setSpectrumFrozen(true);
+      onStudioMilestone?.('spectrum_freeze');
+      earCandy.playToggle(true);
     } else {
       setSpectrumFrozen(false);
+      earCandy.playToggle(false);
     }
-  }, [spectrumFrozen, liveSpectrum]);
+  }, [spectrumFrozen, liveSpectrum, onStudioMilestone]);
 
   const handleToggleWaveformFreeze = useCallback(() => {
     const next = !waveformFrozen;
@@ -511,28 +643,67 @@ export function TonalStudioView({
             type="button"
             role="tab"
             aria-selected={tab === 'tuner'}
-            className={`seg-btn ${tab === 'tuner' ? 'active' : ''}`}
-            onClick={() => setTab('tuner')}
+            className={`seg-btn icon-tab-btn ${tab === 'tuner' ? 'active' : ''}`}
+            onClick={() => {
+              setTab('tuner');
+              earCandy.playNavSelect(0);
+            }}
           >
-            Afinador &amp; Drones TE
+            <IconTargetWheel size={15} />
+            <span>Afinador Wheel</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'strings'}
+            className={`seg-btn icon-tab-btn ${tab === 'strings' ? 'active' : ''}`}
+            onClick={() => {
+              setTab('strings');
+              onStudioMilestone?.('strings_check');
+              earCandy.playNavSelect(1);
+            }}
+          >
+            <IconStringPegs size={15} />
+            <span>Cuerdas TE</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'aec'}
+            className={`seg-btn icon-tab-btn ${tab === 'aec' ? 'active' : ''}`}
+            onClick={() => {
+              setTab('aec');
+              earCandy.playNavSelect(2);
+            }}
+          >
+            <IconStaffPencil size={15} />
+            <span>Creador AEC</span>
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={tab === 'spectral'}
-            className={`seg-btn ${tab === 'spectral' ? 'active' : ''}`}
-            onClick={() => setTab('spectral')}
+            className={`seg-btn icon-tab-btn ${tab === 'spectral' ? 'active' : ''}`}
+            onClick={() => {
+              setTab('spectral');
+              earCandy.playNavSelect(3);
+            }}
           >
-            Espectro &amp; Legato
+            <IconSpectralPeak size={15} />
+            <span>Espectro &amp; Legato</span>
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={tab === 'streaks'}
-            className={`seg-btn ${tab === 'streaks' ? 'active' : ''}`}
-            onClick={() => setTab('streaks')}
+            className={`seg-btn icon-tab-btn ${tab === 'streaks' ? 'active' : ''}`}
+            onClick={() => {
+              setTab('streaks');
+              earCandy.playNavSelect(4);
+            }}
           >
-            Hábitos (Streaks) &amp; FSM Neon
+            <IconDailyRings size={15} />
+            <span>Hábitos &amp; FSM</span>
           </button>
         </div>
 
@@ -631,33 +802,81 @@ export function TonalStudioView({
               )}
 
               {tunerStyle === 'target' ? (
-                <svg viewBox="0 0 260 240" className="target-tuner-svg" aria-label="Target Tuner">
+                <svg viewBox="0 0 280 260" className="target-tuner-svg" aria-label="Target Wheel Tuner">
+                  {/* Rueda cromática radial exterior de 12 segmentos */}
+                  {ENGLISH_NAMES.map((noteLbl, idx) => {
+                    const startDeg = idx * 30 - 105;
+                    const endDeg = startDeg + 27;
+                    const rIn = 86;
+                    const rOut = 114;
+                    const toRad = (deg: number) => (deg * Math.PI) / 180;
+                    const x1 = 140 + rOut * Math.cos(toRad(startDeg));
+                    const y1 = 130 + rOut * Math.sin(toRad(startDeg));
+                    const x2 = 140 + rOut * Math.cos(toRad(endDeg));
+                    const y2 = 130 + rOut * Math.sin(toRad(endDeg));
+                    const x3 = 140 + rIn * Math.cos(toRad(endDeg));
+                    const y3 = 130 + rIn * Math.sin(toRad(endDeg));
+                    const x4 = 140 + rIn * Math.cos(toRad(startDeg));
+                    const y4 = 130 + rIn * Math.sin(toRad(startDeg));
+                    const isDetected = currentPitch && (currentPitch.midi % 12) === idx;
+                    const midRad = toRad((startDeg + endDeg) / 2);
+                    const tx = 140 + ((rIn + rOut) / 2) * Math.cos(midRad);
+                    const ty = 130 + ((rIn + rOut) / 2) * Math.sin(midRad) + 3.5;
+                    return (
+                      <g key={`seg-${noteLbl}`}>
+                        <path
+                          d={`M ${x1} ${y1} A ${rOut} ${rOut} 0 0 1 ${x2} ${y2} L ${x3} ${y3} A ${rIn} ${rIn} 0 0 0 ${x4} ${y4} Z`}
+                          fill={
+                            isDetected
+                              ? currentPitch.is_in_tune
+                                ? '#dcfce7'
+                                : '#fef3c7'
+                              : idx % 2 === 0
+                                ? '#f3f4f6'
+                                : '#e5e7eb'
+                          }
+                          stroke={isDetected ? '#d97706' : '#ffffff'}
+                          strokeWidth={isDetected ? '2' : '1'}
+                        />
+                        <text
+                          x={tx}
+                          y={ty}
+                          textAnchor="middle"
+                          fontSize="9.5"
+                          fontWeight={isDetected ? '800' : '600'}
+                          fill={isDetected ? '#111111' : '#525252'}
+                        >
+                          {noteLbl}
+                        </text>
+                      </g>
+                    );
+                  })}
                   {/* Arcos de desviación (sharp arriba, flat abajo) */}
                   <path
-                    d="M 42 110 A 88 88 0 0 1 218 110"
+                    d="M 62 122 A 78 78 0 0 1 218 122"
                     fill="none"
                     stroke={pitchCents > 2 ? '#6d28d9' : '#e5e5e5'}
-                    strokeWidth={pitchCents > 2 ? '16' : '10'}
+                    strokeWidth={pitchCents > 2 ? '13' : '8'}
                     strokeLinecap="round"
                   />
                   <path
-                    d="M 42 130 A 88 88 0 0 0 218 130"
+                    d="M 62 138 A 78 78 0 0 0 218 138"
                     fill="none"
                     stroke={pitchCents < -2 ? '#b45309' : '#e5e5e5'}
-                    strokeWidth={pitchCents < -2 ? '16' : '10'}
+                    strokeWidth={pitchCents < -2 ? '13' : '8'}
                     strokeLinecap="round"
                   />
                   {/* Anillo base */}
-                  <circle cx="130" cy="120" r="64" fill="#fafafa" stroke="#d4d4d4" strokeWidth="1.5" />
+                  <circle cx="140" cy="130" r="60" fill="#fafafa" stroke="#d4d4d4" strokeWidth="1.5" />
                   {/* Emblema central sonriente / desconcertado */}
                   <g
-                    transform={`translate(130 120) scale(${targetBubbleScale.toFixed(2)})`}
+                    transform={`translate(140 130) scale(${targetBubbleScale.toFixed(2)})`}
                     style={{ transition: 'transform 120ms ease' }}
                   >
                     <circle
                       cx="0"
                       cy="0"
-                      r="42"
+                      r="40"
                       fill={
                         !currentPitch
                           ? '#f5f5f5'
@@ -668,13 +887,11 @@ export function TonalStudioView({
                       stroke={!currentPitch ? '#d4d4d4' : 'none'}
                       strokeWidth="1.5"
                     />
-                    {/* Ojos */}
-                    <circle cx="-13" cy="-10" r="4" fill={!currentPitch ? '#525252' : '#ffffff'} />
-                    <circle cx="13" cy="-10" r="4" fill={!currentPitch ? '#525252' : '#ffffff'} />
-                    {/* Boca */}
+                    <circle cx="-12" cy="-9" r="3.8" fill={!currentPitch ? '#525252' : '#ffffff'} />
+                    <circle cx="12" cy="-9" r="3.8" fill={!currentPitch ? '#525252' : '#ffffff'} />
                     {currentPitch?.is_in_tune ? (
                       <path
-                        d="M -18 8 Q 0 26 18 8"
+                        d="M -17 8 Q 0 25 17 8"
                         fill="none"
                         stroke="#ffffff"
                         strokeWidth="4"
@@ -682,7 +899,7 @@ export function TonalStudioView({
                       />
                     ) : currentPitch ? (
                       <path
-                        d="M -14 14 Q 0 4 14 14"
+                        d="M -13 13 Q 0 3 13 13"
                         fill="none"
                         stroke="#ffffff"
                         strokeWidth="3.5"
@@ -690,20 +907,20 @@ export function TonalStudioView({
                       />
                     ) : (
                       <line
-                        x1="-14"
-                        y1="12"
-                        x2="14"
-                        y2="12"
+                        x1="-13"
+                        y1="11"
+                        x2="13"
+                        y2="11"
                         stroke="#525252"
                         strokeWidth="3"
                         strokeLinecap="round"
                       />
                     )}
                   </g>
-                  <text x="130" y="20" textAnchor="middle" className="tuner-svg-axis">
+                  <text x="140" y="13" textAnchor="middle" className="tuner-svg-axis">
                     SHARP (+)
                   </text>
-                  <text x="130" y="232" textAnchor="middle" className="tuner-svg-axis">
+                  <text x="140" y="255" textAnchor="middle" className="tuner-svg-axis">
                     FLAT (−)
                   </text>
                 </svg>
@@ -1101,6 +1318,249 @@ export function TonalStudioView({
             {triadHint && <p className="studio-hint">Tríada detectada: <strong>{triadHint}</strong></p>}
           </section>
         </div>
+      )}
+
+      {/* ===================== TAB 1B: TE STRING TUNER ===================== */}
+      {tab === 'strings' && (
+        <section className="studio-card">
+          <div className="studio-card-head">
+            <div>
+              <h2 className="studio-title">TE String Tuner — Cuerdas Orquestales y DUA</h2>
+              <p className="studio-sub">
+                Quintas puras encadenadas desde LA (A={config.a4_hz} Hz) en cuerdas orquestales. Haz clic en una cuerda para escuchar el tono de referencia.
+              </p>
+            </div>
+            <div className="segmented">
+              {(Object.keys(STRING_INSTRUMENT_SETS) as Array<keyof typeof STRING_INSTRUMENT_SETS>).map((fam) => (
+                <button
+                  key={fam}
+                  type="button"
+                  className={`seg-btn ${stringFamily === fam ? 'active' : ''}`}
+                  onClick={() => {
+                    setStringFamily(fam);
+                    onStudioMilestone?.('strings_check');
+                    earCandy.playToggle(true);
+                  }}
+                >
+                  {STRING_INSTRUMENT_SETS[fam].label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="string-tuner-board">
+            {STRING_INSTRUMENT_SETS[stringFamily].strings.map((st, idx) => {
+              const isMatched = currentPitch && currentPitch.midi === st.midi;
+              const isInTune = Boolean(isMatched && currentPitch.is_in_tune);
+              const isSharp = Boolean(isMatched && currentPitch.cents_deviation > 2);
+              const targetHz = computeTargetFrequencyHz(st.midi, {
+                ...config,
+                temperament: stringFamily === 'guitar' ? 'Equal' : 'OrchestralStrings',
+              });
+              const thickness = Math.max(2, 6 - idx * 0.7);
+              return (
+                <button
+                  key={st.name}
+                  type="button"
+                  className={`string-lane ${isInTune ? 'in-tune' : isMatched ? (isSharp ? 'sharp' : 'flat') : ''}`}
+                  onClick={() => {
+                    void playReferenceTone(st.midi, 1.1);
+                    onStudioMilestone?.('strings_check');
+                  }}
+                >
+                  <strong className="string-name">{st.name}</strong>
+                  <span className="string-hz tabular">{targetHz.toFixed(1)} Hz</span>
+                  <div className="string-wire-wrap">
+                    <div className="string-wire" style={{ width: `${thickness}px` }} />
+                  </div>
+                  <span className="string-status tabular">
+                    {isMatched
+                      ? `${currentPitch.cents_deviation > 0 ? '+' : ''}${currentPitch.cents_deviation.toFixed(1)}c`
+                      : 'Clic: oír'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* ===================== TAB 1C: AUTO EXERCISE CREATOR (AEC) ===================== */}
+      {tab === 'aec' && (
+        <section className="studio-card">
+          <div className="studio-card-head">
+            <div>
+              <h2 className="studio-title">Auto Exercise Creator (AEC → MusicXML 4.0)</h2>
+              <p className="studio-sub">
+                Genera intervalos, escalas (con giro Galamian) o series armónicas / lip slurs y practícalos directamente en Verovio.
+              </p>
+            </div>
+            <div className="control-group">
+              <button type="button" className="btn-hairline" onClick={() => void handlePreviewAec()}>
+                ▶ Pre-escuchar
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  onStudioMilestone?.('aec_generated');
+                  earCandy.playCombo(3);
+                  onLoadGeneratedMusicXml?.(aecResult.musicXml, aecResult.title);
+                }}
+              >
+                Practicar en Partitura &amp; Juez →
+              </button>
+            </div>
+          </div>
+
+          <div className="studio-form-grid">
+            <label className="studio-field">
+              <span>Tipo de Ejercicio</span>
+              <select
+                className="select-editorial"
+                value={aecConfig.type}
+                onChange={(e) => setAecConfig((c) => ({ ...c, type: e.target.value as AecExerciseType }))}
+              >
+                <option value="scale">Escala / Arpegio</option>
+                <option value="interval">Intervalos</option>
+                <option value="harmonic_series">Serie Armónica (Lip Slurs)</option>
+              </select>
+            </label>
+
+            <label className="studio-field">
+              <span>Nota Fundamental</span>
+              <select
+                className="select-editorial"
+                value={aecConfig.rootMidi}
+                onChange={(e) => setAecConfig((c) => ({ ...c, rootMidi: Number(e.target.value) }))}
+              >
+                {[48, 50, 52, 53, 55, 57, 58, 60, 62, 64, 65, 67, 69].map((m) => (
+                  <option key={m} value={m}>
+                    {ENGLISH_NAMES[m % 12]}
+                    {Math.floor(m / 12) - 1}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="studio-field">
+              <span>Dirección</span>
+              <select
+                className="select-editorial"
+                value={aecConfig.direction}
+                onChange={(e) => setAecConfig((c) => ({ ...c, direction: e.target.value as AecDirection }))}
+              >
+                <option value="up">Ascendente (Up)</option>
+                <option value="down">Descendente (Down)</option>
+                <option value="up_down">Asc./Desc. (Up/Down)</option>
+                <option value="down_up">Desc./Asc. (Down/Up)</option>
+              </select>
+            </label>
+
+            <label className="studio-field">
+              <span>Tempo (BPM)</span>
+              <input
+                type="number"
+                min={40}
+                max={200}
+                className="input-editorial tabular"
+                value={aecConfig.bpm}
+                onChange={(e) =>
+                  setAecConfig((c) => ({ ...c, bpm: Math.max(40, Math.min(200, Number(e.target.value) || 96)) }))
+                }
+              />
+            </label>
+
+            {aecConfig.type === 'scale' && (
+              <label className="studio-field">
+                <span>Patrón de Escala / Acorde</span>
+                <select
+                  className="select-editorial"
+                  value={aecConfig.scalePattern}
+                  onChange={(e) =>
+                    setAecConfig((c) => ({ ...c, scalePattern: e.target.value as AecScalePatternId }))
+                  }
+                >
+                  {(Object.keys(AEC_SCALE_PATTERNS) as AecScalePatternId[]).map((k) => (
+                    <option key={k} value={k}>
+                      {AEC_SCALE_PATTERNS[k].label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            {aecConfig.type === 'interval' && (
+              <label className="studio-field">
+                <span>Semitonos del Intervalo</span>
+                <select
+                  className="select-editorial"
+                  value={aecConfig.intervalSemitones}
+                  onChange={(e) => setAecConfig((c) => ({ ...c, intervalSemitones: Number(e.target.value) }))}
+                >
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((s) => (
+                    <option key={s} value={s}>
+                      {s} semitonos
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            {aecConfig.type === 'harmonic_series' && (
+              <label className="studio-field">
+                <span>Parcial Máximo ({aecConfig.maxHarmonicPartial})</span>
+                <input
+                  type="range"
+                  min={3}
+                  max={8}
+                  value={aecConfig.maxHarmonicPartial}
+                  onChange={(e) => setAecConfig((c) => ({ ...c, maxHarmonicPartial: Number(e.target.value) }))}
+                />
+              </label>
+            )}
+          </div>
+
+          <div className="studio-toggles-row">
+            <label className="checkbox-editorial">
+              <input
+                type="checkbox"
+                checked={aecConfig.doubleRootLength}
+                onChange={(e) => setAecConfig((c) => ({ ...c, doubleRootLength: e.target.checked }))}
+              />
+              <span>2x Root Length</span>
+            </label>
+            <label className="checkbox-editorial">
+              <input
+                type="checkbox"
+                checked={aecConfig.returnToRoot}
+                onChange={(e) => setAecConfig((c) => ({ ...c, returnToRoot: e.target.checked }))}
+              />
+              <span>Return to Root</span>
+            </label>
+            {aecConfig.type === 'scale' && (
+              <label className="checkbox-editorial">
+                <input
+                  type="checkbox"
+                  checked={aecConfig.galamianTurn}
+                  onChange={(e) => setAecConfig((c) => ({ ...c, galamianTurn: e.target.checked }))}
+                />
+                <span>Galamian Turn</span>
+              </label>
+            )}
+          </div>
+
+          <div className="aec-preview-strip tabular">
+            <strong>{aecResult.title}</strong>
+            <div className="studio-chip-row" style={{ marginTop: 8 }}>
+              {aecResult.notes.map((n, idx) => (
+                <span key={`${n.midi}-${idx}`} className="status-pill status-neutral">
+                  {n.label} ({n.durationQuarters}♩)
+                </span>
+              ))}
+            </div>
+          </div>
+        </section>
       )}
 
       {/* ===================== TAB 2: SPECTRAL & LEGATO ===================== */}

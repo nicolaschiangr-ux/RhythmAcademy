@@ -96,8 +96,29 @@ import type {
 import { StudentPortal } from './components/StudentPortal';
 import { CertificationModal } from './components/CertificationModal';
 import { TeacherDashboard } from './components/TeacherDashboard';
-import { TonalStudioView } from './components/studio/TonalStudioView';
+import { TonalStudioView, type StudioTab } from './components/studio/TonalStudioView';
 import { MicroAppsPortfolioView } from './components/portfolio/MicroAppsPortfolioView';
+import { AcademyPathView } from './components/gamification/AcademyPathView';
+import { SonicReactiveBackdrop } from './components/sonic/SonicReactiveBackdrop';
+import {
+  IconAcademyPath,
+  IconDailyRings,
+  IconEarCandy,
+  IconSoundWave,
+  IconStaffPencil,
+  IconTargetWheel,
+} from './components/icons/TeIcons';
+import { earCandy, type EarCandyMode } from './engine/earCandy';
+import {
+  loadGamificationState,
+  recordMissionOrPerformanceResult,
+  saveGamificationState,
+} from './gamification/eloAcademyStore';
+import { loadPortfolioState } from './portfolio/portfolioStore';
+import type {
+  AcademyGamificationState,
+  AcademyMissionNode,
+} from './contracts/v4GamificationTypes';
 import {
   buildPracticeStreakPayload,
   loadStreaksState,
@@ -350,12 +371,149 @@ export default function App() {
   const [calibrationOpen, setCalibrationOpen] = useState<boolean>(false);
   const [report, setReport] = useState<PedagogicalReport | null>(null);
 
-  // v4.0.0: TonalEnergy Studio & Practice Streaks state
-  const [workspaceMode, setWorkspaceMode] = useState<'score' | 'studio' | 'portfolio'>('score');
+  // v4.1.0: Gamified ELO Academy, Sonic Backdrop & Ear-Candy state
+  const buildRoleEarly = useMemo(() => getAppRole(), []);
+  const [workspaceMode, setWorkspaceMode] = useState<'academy' | 'score' | 'studio' | 'portfolio'>(
+    () => (buildRoleEarly === 'student' ? 'score' : 'academy')
+  );
+  const [studioInitialTab, setStudioInitialTab] = useState<StudioTab>('tuner');
+  const [gamification, setGamification] = useState<AcademyGamificationState>(() =>
+    loadGamificationState()
+  );
+  const [activeMission, setActiveMission] = useState<AcademyMissionNode | null>(null);
+  const [celebrationToast, setCelebrationToast] = useState<string | null>(null);
+  const [earCandyMode, setEarCandyMode] = useState<EarCandyMode>(() => earCandy.getMode());
+  const [backdropEnabled, setBackdropEnabled] = useState<boolean>(true);
+  const [backdropMicRms, setBackdropMicRms] = useState<number>(0);
+  const [beatTickCounter, setBeatTickCounter] = useState<number>(0);
   const [streaksState, setStreaksState] = useState<PersistedStreaksState>(() =>
     loadStreaksState()
   );
   const practiceSessionStartAudioSecRef = useRef<number | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setCelebrationToast(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!celebrationToast) return;
+    const t = window.setTimeout(() => setCelebrationToast(null), 4800);
+    return () => window.clearTimeout(t);
+  }, [celebrationToast]);
+
+  useEffect(() => {
+    earCandy.setMicDucking(inputSource === 'microphone' && isPlaying);
+  }, [inputSource, isPlaying]);
+
+  useEffect(() => {
+    const unsubMic = engine.onMicLevel((s) => setBackdropMicRms(s.rms));
+    const unsubBeatBackdrop = engine.onBeat(() => setBeatTickCounter((c) => c + 1));
+    return () => {
+      unsubMic();
+      unsubBeatBackdrop();
+    };
+  }, [engine]);
+
+  const handleCycleEarCandy = () => {
+    const order: EarCandyMode[] = ['studio', 'subtle', 'off'];
+    const next = order[(order.indexOf(earCandyMode) + 1) % order.length];
+    earCandy.setMode(next);
+    setEarCandyMode(next);
+    if (next !== 'off') earCandy.playToggle(true);
+  };
+
+  const handleCompleteMissionOrScore = useCallback(
+    (scorePct: number, label: string, domainOverride?: AcademyMissionNode['domain']) => {
+      const targetNode = activeMission;
+      const domain = domainOverride ?? targetNode?.domain ?? 'rhythm';
+      const challengeElo = targetNode?.challengeElo ?? 1120;
+      setGamification((prev) => {
+        const outcome = recordMissionOrPerformanceResult(prev, {
+          nodeId: targetNode?.id,
+          domain,
+          challengeElo,
+          scorePct,
+          label,
+          streakDays: streakPayload.current_streak_days,
+          xpBase: targetNode?.xpReward ?? 45,
+        });
+        saveGamificationState(outcome.state);
+        if (outcome.rankedUp) {
+          earCandy.playEloRankUp();
+          showToast(
+            `¡Ascenso a ${outcome.newLeague.title}! ${outcome.eloDelta >= 0 ? '+' : ''}${outcome.eloDelta} ELO · +${outcome.xpGained} XP`
+          );
+        } else if (outcome.newCrowns > 0) {
+          earCandy.playCrownAward(outcome.newCrowns as 1 | 2 | 3);
+          showToast(
+            `¡${outcome.newCrowns} Corona${outcome.newCrowns > 1 ? 's' : ''}! ${outcome.eloDelta >= 0 ? '+' : ''}${outcome.eloDelta} ELO · +${outcome.xpGained} XP`
+          );
+        } else {
+          earCandy.playGentleNudge();
+          showToast(`Práctica registrada (${Math.round(scorePct)}%). +${outcome.xpGained} XP`);
+        }
+        return outcome.state;
+      });
+      if (targetNode) setActiveMission(null);
+    },
+    [activeMission, showToast]
+  );
+
+  const handleLaunchMission = useCallback((node: AcademyMissionNode) => {
+    setActiveMission(node);
+    const t = node.target;
+    if (t.workspace === 'score') {
+      setSelectedScoreId(t.scoreId);
+      if (t.melodic !== undefined) setMelodicMode(t.melodic);
+      if (t.mutePreset) setMutePreset(t.mutePreset);
+      setWorkspaceMode('score');
+    } else if (t.workspace === 'studio') {
+      setStudioInitialTab(t.studioTab);
+      setWorkspaceMode('studio');
+    } else {
+      setWorkspaceMode('portfolio');
+    }
+  }, []);
+
+  const handleStudioMilestone = useCallback(
+    (
+      ev: 'just_temperament' | 'strings_check' | 'spectrum_freeze' | 'aec_generated' | 'sustain_sec',
+      value = 1
+    ) => {
+      setGamification((prev) => {
+        const next: AcademyGamificationState = {
+          ...prev,
+          aecExercisesGenerated:
+            ev === 'aec_generated' ? prev.aecExercisesGenerated + 1 : prev.aecExercisesGenerated,
+          stringTunerChecks:
+            ev === 'strings_check' ? prev.stringTunerChecks + 1 : prev.stringTunerChecks,
+          bestInTuneSustainSec:
+            ev === 'sustain_sec'
+              ? Math.max(prev.bestInTuneSustainSec, value)
+              : prev.bestInTuneSustainSec,
+        };
+        saveGamificationState(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleLoadAecMusicXml = useCallback((xml: string, _title: string) => {
+    try {
+      const compiled = compileMusicXML(xml);
+      setSelectedScoreId('');
+      setActivePackItemId(null);
+      setScoreIr(compiled);
+      setRawXml(xml);
+      setScoreError(null);
+      setMelodicMode(true);
+      setWorkspaceMode('score');
+      earCandy.playAchievementUnlock();
+    } catch (err) {
+      setScoreError(err instanceof Error ? err.message : 'Error al compilar ejercicio AEC.');
+    }
+  }, []);
 
   const recordStudioActivity = useCallback(
     (category: ActivityMetricCategory, amount: number) => {
@@ -578,6 +736,10 @@ export default function App() {
         if (openReport) {
           recordReportToHistory(finalReport, activeScoreRef.current?.metadata.title || 'Sesión');
           setReport(finalReport);
+          handleCompleteMissionOrScore(
+            finalReport.total_score,
+            activeScoreRef.current?.metadata.title || 'Sesión'
+          );
         }
       }
     },
@@ -1385,6 +1547,22 @@ export default function App() {
 
   return (
     <div className={`app-shell ${classroomMode ? 'classroom-mode' : ''}`}>
+      <SonicReactiveBackdrop
+        enabled={backdropEnabled}
+        micRms={backdropMicRms}
+        pitchHz={livePitch?.frequencyHz ?? null}
+        pitchCents={livePitch?.centsOff ?? null}
+        isInTune={Boolean(livePitch && Math.abs(livePitch.centsOff) <= 12)}
+        beatTick={beatTickCounter}
+        beatAccent={activeBeatInfo.accent}
+      />
+
+      {celebrationToast && (
+        <div className="celebration-toast tabular" role="status">
+          {celebrationToast}
+        </div>
+      )}
+
       {/* Top editorial header */}
       <header className="top-bar">
         <div className="brand-group">
@@ -1431,30 +1609,78 @@ export default function App() {
             <div className="segmented" role="group" aria-label="Espacio de trabajo">
               <button
                 type="button"
-                className={`seg-btn ${workspaceMode === 'score' ? 'active' : ''}`}
+                className={`seg-btn icon-tab-btn ${workspaceMode === 'academy' ? 'active' : ''}`}
                 disabled={isPlaying}
-                onClick={() => setWorkspaceMode('score')}
+                onClick={() => {
+                  setWorkspaceMode('academy');
+                  earCandy.playNavSelect(0);
+                }}
               >
-                Partitura &amp; Juez
+                <IconAcademyPath size={15} />
+                <span>Academia &amp; ELO</span>
               </button>
               <button
                 type="button"
-                className={`seg-btn ${workspaceMode === 'studio' ? 'active' : ''}`}
+                className={`seg-btn icon-tab-btn ${workspaceMode === 'score' ? 'active' : ''}`}
                 disabled={isPlaying}
-                onClick={() => setWorkspaceMode('studio')}
+                onClick={() => {
+                  setWorkspaceMode('score');
+                  earCandy.playNavSelect(1);
+                }}
               >
-                Estudio TE &amp; Análisis
+                <IconStaffPencil size={15} />
+                <span>Partitura &amp; Juez</span>
               </button>
               <button
                 type="button"
-                className={`seg-btn ${workspaceMode === 'portfolio' ? 'active' : ''}`}
+                className={`seg-btn icon-tab-btn ${workspaceMode === 'studio' ? 'active' : ''}`}
                 disabled={isPlaying}
-                onClick={() => setWorkspaceMode('portfolio')}
+                onClick={() => {
+                  setWorkspaceMode('studio');
+                  earCandy.playNavSelect(2);
+                }}
               >
-                Portafolio Micro-Apps
+                <IconTargetWheel size={15} />
+                <span>Estudio TE</span>
+              </button>
+              <button
+                type="button"
+                className={`seg-btn icon-tab-btn ${workspaceMode === 'portfolio' ? 'active' : ''}`}
+                disabled={isPlaying}
+                onClick={() => {
+                  setWorkspaceMode('portfolio');
+                  earCandy.playNavSelect(3);
+                }}
+              >
+                <IconDailyRings size={15} />
+                <span>Portafolio</span>
               </button>
             </div>
           )}
+
+          <button
+            type="button"
+            className="btn-hairline btn-sm icon-tab-btn"
+            onClick={handleCycleEarCandy}
+            title="Modo de sonido UI Ear-Candy (Studio / Sutil / Off)"
+          >
+            <IconEarCandy size={14} />
+            <span>{earCandyMode === 'studio' ? 'Audio' : earCandyMode === 'subtle' ? 'Sutil' : 'Mute'}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`btn-hairline btn-sm icon-tab-btn ${backdropEnabled ? 'active-toggle' : ''}`}
+            onClick={() => {
+              const next = !backdropEnabled;
+              setBackdropEnabled(next);
+              earCandy.playToggle(next);
+            }}
+            title="Activar/Desactivar fondo minimalista sónico reactivo"
+          >
+            <IconSoundWave size={14} />
+            <span>Onda</span>
+          </button>
 
           {buildRole === 'hybrid' && (
             <div className="segmented role-switcher" role="group" aria-label="Vista de rol">
@@ -1558,10 +1784,50 @@ export default function App() {
         </div>
       </header>
 
-      {workspaceMode === 'portfolio' ? (
+      {activeMission && workspaceMode !== 'academy' && (
+        <div className="active-mission-banner tabular">
+          <span>
+            <strong>Misión activa: {activeMission.title}</strong> · {activeMission.target.goalHint}
+          </span>
+          <div className="control-group">
+            {activeMission.target.workspace !== 'score' && (
+              <button
+                type="button"
+                className="btn-primary btn-sm"
+                onClick={() =>
+                  handleCompleteMissionOrScore(90, activeMission.title, activeMission.domain)
+                }
+              >
+                ✓ Completar Misión (+{activeMission.xpReward} XP)
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn-hairline btn-sm"
+              onClick={() => setActiveMission(null)}
+            >
+              Ocultar
+            </button>
+          </div>
+        </div>
+      )}
+
+      {workspaceMode === 'academy' ? (
+        <main className="workspace-main">
+          <AcademyPathView
+            gamification={gamification}
+            streakPayload={streakPayload}
+            portfolio={loadPortfolioState()}
+            onLaunchMission={handleLaunchMission}
+          />
+        </main>
+      ) : workspaceMode === 'portfolio' ? (
         <main className="workspace-main">
           <MicroAppsPortfolioView
-            onOpenStudioTuner={() => setWorkspaceMode('studio')}
+            onOpenStudioTuner={() => {
+              setStudioInitialTab('tuner');
+              setWorkspaceMode('studio');
+            }}
           />
         </main>
       ) : workspaceMode === 'studio' ? (
@@ -1569,7 +1835,10 @@ export default function App() {
           <TonalStudioView
             engine={engine}
             streakPayload={streakPayload}
+            initialTab={studioInitialTab}
             onRecordActivity={recordStudioActivity}
+            onLoadGeneratedMusicXml={handleLoadAecMusicXml}
+            onStudioMilestone={handleStudioMilestone}
             onStopExternalMetronome={() => {
               if (isPlayingRef.current) {
                 void handleStop(false);
