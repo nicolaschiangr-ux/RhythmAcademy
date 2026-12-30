@@ -93,6 +93,19 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def normalize_lf_bytes(data: bytes) -> bytes:
+    return data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+
+def sha256_text_file(path: Path) -> str:
+    return sha256_bytes(normalize_lf_bytes(path.read_bytes()))
+
+
+def write_text_lf(path: Path, text: str) -> None:
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    path.write_bytes(normalized.encode("utf-8"))
+
+
 def compute_source_hash(meta_entry: dict, source_path: Path, lp_version: str) -> str:
     hasher = hashlib.sha256()
     canonical_ly = source_path.read_text(encoding="utf-8").replace("\r\n", "\n").encode("utf-8")
@@ -455,7 +468,7 @@ def build_manifest(meta_entry: dict, svg_path: Path, midi_path: Path, lp_version
     )
     tempo_map = build_tempo_map_entries(midi_info["tempo_changes"], total_q)
     initial_bpm = tempo_map[0]["bpm_start"]
-    svg_bytes = svg_path.read_bytes()
+    svg_bytes = normalize_lf_bytes(svg_path.read_bytes())
     midi_bytes = midi_path.read_bytes()
 
     return {
@@ -552,7 +565,7 @@ def compile_single_score(lp_bin: Path, meta_entry: dict, source_path: Path, out_
         if not midi_candidates:
             raise RuntimeError(f"LilyPond produced no MIDI for {meta_entry['id']}")
 
-        shutil.copyfile(svg_candidates[0], out_svg)
+        out_svg.write_bytes(normalize_lf_bytes(svg_candidates[0].read_bytes()))
         shutil.copyfile(midi_candidates[0], out_midi)
 
 
@@ -585,7 +598,7 @@ def verify_existing_score(meta_entry: dict) -> dict:
             f"{score_id}: 1:1 data-ra-id mismatch (only_svg={only_svg}, only_manifest={only_man})"
         )
 
-    if sha256_bytes(svg_path.read_bytes()) != manifest["assets"]["svg_sha256"]:
+    if sha256_text_file(svg_path) != manifest["assets"]["svg_sha256"]:
         raise ValueError(f"{score_id}: SVG SHA-256 mismatch")
     if sha256_bytes(midi_path.read_bytes()) != manifest["assets"]["midi_sha256"]:
         raise ValueError(f"{score_id}: MIDI SHA-256 mismatch")
@@ -630,7 +643,7 @@ def write_catalog(manifests: list[dict], lp_version: str) -> None:
             for m in ordered
         ],
     }
-    CATALOG_PATH.write_text(json.dumps(catalog, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_text_lf(CATALOG_PATH, json.dumps(catalog, indent=2, ensure_ascii=False) + "\n")
 
 
 def main() -> int:
@@ -696,9 +709,11 @@ def main() -> int:
             if not args.force and out_svg.is_file() and out_midi.is_file() and out_manifest.is_file():
                 try:
                     existing = json.loads(out_manifest.read_text(encoding="utf-8"))
+                    svg_raw_bytes = out_svg.read_bytes()
                     if (
-                        existing.get("source_hash_sha256") == source_hash
-                        and existing.get("assets", {}).get("svg_sha256") == sha256_bytes(out_svg.read_bytes())
+                        b"\r\n" not in svg_raw_bytes
+                        and existing.get("source_hash_sha256") == source_hash
+                        and existing.get("assets", {}).get("svg_sha256") == sha256_text_file(out_svg)
                         and existing.get("assets", {}).get("midi_sha256") == sha256_bytes(out_midi.read_bytes())
                     ):
                         cache_hit = True
@@ -711,7 +726,7 @@ def main() -> int:
             if not cache_hit:
                 compile_single_score(lp_bin, meta, source_path, out_svg, out_midi)
                 manifest = build_manifest(meta, out_svg, out_midi, lp_version, source_hash)
-                out_manifest.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                write_text_lf(out_manifest, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
                 manifests.append(manifest)
                 built_count += 1
                 print(

@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DOMParser } from '@xmldom/xmldom';
@@ -228,5 +230,30 @@ describe('LilyPond 2.26.0 AOT Pilot Bank — Integrity, 1:1 DOM Mapping & Licens
     collectForbiddenBinaries(resolve(ROOT_DIR, 'assets'), hits);
     collectForbiddenBinaries(resolve(ROOT_DIR, 'public'), hits);
     expect(hits, `Forbidden binaries found: ${hits.join(', ')}`).toEqual([]);
+  });
+
+  it('stores all 9 SVGs, manifests, and catalog.json with pure LF endings and passes CI --check without LilyPond', () => {
+    expect(readFileSync(CATALOG_PATH).includes(Buffer.from('\r\n'))).toBe(false);
+
+    for (const entry of catalog.scores) {
+      const svgBytes = readFileSync(resolve(ROOT_DIR, entry.svg_file));
+      const manifestBytes = readFileSync(resolve(ROOT_DIR, entry.manifest_file));
+      expect(svgBytes.includes(Buffer.from('\r\n')), `${entry.id}.svg contains CRLF`).toBe(false);
+      expect(manifestBytes.includes(Buffer.from('\r\n')), `${entry.id}.ra-manifest.json contains CRLF`).toBe(false);
+
+      const manifest = JSON.parse(manifestBytes.toString('utf8')) as Manifest;
+      const svgSha = createHash('sha256').update(svgBytes).digest('hex');
+      expect(svgSha, `${entry.id} raw SVG SHA-256 mismatch`).toBe(manifest.assets.svg_sha256);
+    }
+
+    // Simulate Linux CI environment without LILYPOND_BIN
+    const cleanEnv = { ...process.env };
+    delete cleanEnv.LILYPOND_BIN;
+    const output = execFileSync(
+      'python',
+      [resolve(ROOT_DIR, 'scripts/build_lilypond_assets.py'), '--check'],
+      { cwd: ROOT_DIR, env: cleanEnv, encoding: 'utf8' }
+    );
+    expect(output).toContain(`VERIFIED: ${catalog.score_count}/${catalog.score_count}`);
   });
 });
