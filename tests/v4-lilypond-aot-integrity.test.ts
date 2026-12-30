@@ -104,9 +104,9 @@ function collectForbiddenBinaries(dir: string, out: string[]): void {
 describe('LilyPond 2.26.0 AOT Pilot Bank — Integrity, 1:1 DOM Mapping & License Hygiene', () => {
   const catalog = JSON.parse(readFileSync(CATALOG_PATH, 'utf8')) as Catalog;
 
-  it('ships at least 6 compiled AOT scores with valid metadata', () => {
+  it('ships 9 compiled AOT scores with valid metadata', () => {
     expect(catalog.lilypond_version).toBe('2.26.0');
-    expect(catalog.score_count).toBeGreaterThanOrEqual(6);
+    expect(catalog.score_count).toBe(9);
     expect(catalog.scores.length).toBe(catalog.score_count);
   });
 
@@ -175,7 +175,7 @@ describe('LilyPond 2.26.0 AOT Pilot Bank — Integrity, 1:1 DOM Mapping & Licens
     }
   });
 
-  it('enforces 2027 curriculum rules on the 6 compiled pilot scores', () => {
+  it('enforces 2027 curriculum rules on all 9 compiled AOT scores', () => {
     const loadManifest = (id: string) =>
       JSON.parse(readFileSync(resolve(COMPILED_DIR, `${id}.ra-manifest.json`), 'utf8')) as Manifest;
 
@@ -203,6 +203,23 @@ describe('LilyPond 2.26.0 AOT Pilot Bank — Integrity, 1:1 DOM Mapping & Licens
 
     const s6 = loadManifest('06_1m_2m_chart_funcional_stop');
     expect(s6.events.some((e) => e.is_rest)).toBe(true);
+
+    // Phase 3 scores (07, 08, 09)
+    const s7 = loadManifest('07_8b_t2_lead_sheet_modal');
+    expect(s7.pedagogy.forbids_6_8).toBe(true);
+    expect(s7.midi_verification.max_onset_diff_ms).toBeLessThanOrEqual(0.001);
+    expect(s7.events.some((e) => e.pitch?.midi === 71)).toBe(true); // B natural (6th in D dorian)
+
+    const s8 = loadManifest('08_2m_t2_contraste_ab_modal');
+    expect(s8.midi_verification.max_onset_diff_ms).toBeLessThanOrEqual(0.001);
+    expect(s8.events.some((e) => e.is_rest)).toBe(true); // STOP break
+    expect(s8.events.some((e) => e.pitch?.midi === 70)).toBe(true); // Bb (bVII)
+    expect(s8.events.some((e) => e.pitch?.midi === 68)).toBe(true); // Ab (iv)
+
+    const s9 = loadManifest('09_3m_4m_microritmo_swing');
+    expect(s9.midi_verification.max_onset_diff_ms).toBeLessThanOrEqual(0.001);
+    // Explicit swing 2:1 emits exact triplet rationals with denominator divisible by 3
+    expect(s9.events.some((e) => e.duration_quarter_rational[1] % 3 === 0)).toBe(true);
   });
 
   it('keeps zero GPLv3/AGPLv3 LilyPond or Ghostscript binaries inside repo assets/tauri', () => {

@@ -152,5 +152,16 @@ describe('Fase 1 Pedagogical Core — ES/EN Glossary (58/58), 7-Axis Elo & Plan 
     expect(g8t23?.title).not.toContain('Temperamento Justo');
     expect(g8t23?.description).not.toContain('Temperamento Justo');
     expect(g8t23?.description).not.toContain('análisis de parciales');
+
+    // All 9 LilyPond 2027 AOT scores must be linked from Academy mission nodes
+    const linkedScoreIds = new Set<string>();
+    for (const course of ACADEMY_COURSES) {
+      for (const node of course.nodes) {
+        if (node.target.workspace === 'score' && node.target.scoreId.startsWith('lp:')) {
+          linkedScoreIds.add(node.target.scoreId);
+        }
+      }
+    }
+    expect(linkedScoreIds.size).toBe(9);
   });
 });

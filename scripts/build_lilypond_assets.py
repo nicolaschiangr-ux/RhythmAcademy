@@ -30,12 +30,6 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
-try:
-    import mido
-except ImportError as exc:  # pragma: no cover
-    print(f"ERROR: 'mido' is required to run build_lilypond_assets.py ({exc})", file=sys.stderr)
-    sys.exit(2)
-
 REPO_ROOT = Path(__file__).resolve().parent.parent
 LILYPOND_DIR = REPO_ROOT / "assets" / "lilypond"
 INCLUDES_DIR = LILYPOND_DIR / "includes"
@@ -154,6 +148,11 @@ def default_grouping_and_accents(num: int, den: int) -> tuple[list[int], list[st
 
 
 def parse_midi_timeline(midi_path: Path) -> dict:
+    try:
+        import mido
+    except ImportError as exc:  # pragma: no cover
+        raise RuntimeError(f"'mido' is required when compiling LilyPond assets ({exc})") from exc
+
     mid = mido.MidiFile(str(midi_path))
     tpb = mid.ticks_per_beat
 

@@ -24,7 +24,7 @@ describe('v4.1.0 — Calibrated 7-Axis Elo Academy, Ear-Candy DSP & AEC MusicXML
     expect(ACADEMY_COURSES.length).toBe(8);
     expect(ELO_DOMAIN_ORDER.length).toBe(7);
     const totalNodes = ACADEMY_COURSES.reduce((sum, c) => sum + c.nodes.length, 0);
-    expect(totalNodes).toBe(29);
+    expect(totalNodes).toBe(31);
 
     // Sober mastery bands (preserving league IDs)
     expect(getEloLeague(1000)).toMatchObject({ id: 'bronce', title: 'Fundamentos' });
