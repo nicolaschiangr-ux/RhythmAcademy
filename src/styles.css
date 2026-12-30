@@ -5,12 +5,14 @@
   --ink-muted: #5c5c5c;
   --line: #e5e5e5;
   --line-strong: #d4d4d4;
-  --green: #15803d;
-  --green-soft: rgba(21, 128, 61, 0.1);
-  --amber: #b45309;
-  --amber-soft: rgba(180, 83, 9, 0.1);
-  --red: #b91c1c;
-  --red-soft: rgba(185, 28, 28, 0.1);
+  --green: #0e6027;
+  --green-soft: rgba(14, 96, 39, 0.12);
+  --amber: #005a8d;
+  --amber-soft: rgba(0, 90, 141, 0.12);
+  --red: #b24600;
+  --red-soft: rgba(178, 70, 0, 0.12);
+  --select-violet: #5b21b6;
+  --select-violet-soft: rgba(91, 33, 182, 0.12);
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
     'Helvetica Neue', Arial, sans-serif;
   --font-serif: 'Georgia', 'Times New Roman', serif;
@@ -773,40 +775,114 @@ button:disabled {
   background: #111111;
 }
 
-/* Live SVG SMuFL judgment coloring */
-.score-svg-container [data-judgment='green'],
-.score-svg-container [data-judgment='green'] path,
-.score-svg-container [data-judgment='green'] use,
-.score-svg-container [data-judgment='green'] rect,
-.score-svg-container [data-judgment='green'] ellipse {
+/* Live SVG SMuFL judgment coloring — strictly scoped to Verovio coordinates */
+.score-svg-container.score-svg-verovio [data-judgment='green'],
+.score-svg-container.score-svg-verovio [data-judgment='green'] path,
+.score-svg-container.score-svg-verovio [data-judgment='green'] use,
+.score-svg-container.score-svg-verovio [data-judgment='green'] rect,
+.score-svg-container.score-svg-verovio [data-judgment='green'] ellipse {
   fill: var(--green) !important;
   stroke: var(--green) !important;
 }
 
-.score-svg-container [data-judgment='yellow'],
-.score-svg-container [data-judgment='yellow'] path,
-.score-svg-container [data-judgment='yellow'] use,
-.score-svg-container [data-judgment='yellow'] rect,
-.score-svg-container [data-judgment='yellow'] ellipse {
+.score-svg-container.score-svg-verovio [data-judgment='yellow'],
+.score-svg-container.score-svg-verovio [data-judgment='yellow'] path,
+.score-svg-container.score-svg-verovio [data-judgment='yellow'] use,
+.score-svg-container.score-svg-verovio [data-judgment='yellow'] rect,
+.score-svg-container.score-svg-verovio [data-judgment='yellow'] ellipse {
   fill: var(--amber) !important;
   stroke: var(--amber) !important;
 }
 
-.score-svg-container [data-judgment='red'],
-.score-svg-container [data-judgment='red'] path,
-.score-svg-container [data-judgment='red'] use,
-.score-svg-container [data-judgment='red'] rect,
-.score-svg-container [data-judgment='red'] ellipse {
+.score-svg-container.score-svg-verovio [data-judgment='red'],
+.score-svg-container.score-svg-verovio [data-judgment='red'] path,
+.score-svg-container.score-svg-verovio [data-judgment='red'] use,
+.score-svg-container.score-svg-verovio [data-judgment='red'] rect,
+.score-svg-container.score-svg-verovio [data-judgment='red'] ellipse {
   fill: var(--red) !important;
   stroke: var(--red) !important;
 }
 
-.score-svg-container [data-wait-active='true'],
-.score-svg-container [data-wait-active='true'] path,
-.score-svg-container [data-wait-active='true'] use,
-.score-svg-container [data-wait-active='true'] ellipse {
+.score-svg-container.score-svg-verovio [data-wait-active='true'],
+.score-svg-container.score-svg-verovio [data-wait-active='true'] path,
+.score-svg-container.score-svg-verovio [data-wait-active='true'] use,
+.score-svg-container.score-svg-verovio [data-wait-active='true'] ellipse {
   stroke: #111111 !important;
   stroke-width: 14px;
+}
+
+/* =========================================================================
+ * GNU LilyPond 2.26.0 SVG — Isolated editorial styling (WCAG 2.1 AA/AAA)
+ * Protects Emmentaler/Feta glyph ink (#111111) and avoids Verovio's 14px
+ * coordinate-space bleed. Uses non-scaling strokes and redundant encoding.
+ * ========================================================================= */
+.score-svg-lilypond {
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.score-svg-lilypond svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.score-svg-lilypond [data-ra-id] {
+  cursor: pointer;
+  outline: none;
+}
+
+.score-svg-lilypond [data-ra-id]:focus-visible {
+  outline: 2px solid var(--select-violet);
+  outline-offset: 2px;
+}
+
+.score-svg-lilypond [data-wait-active='true'] {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.score-svg-lilypond [data-judgment='green'] {
+  fill-opacity: 0.92;
+  outline: 1.5px solid var(--green);
+  outline-offset: 1px;
+  background: var(--green-soft);
+  vector-effect: non-scaling-stroke;
+}
+
+.score-svg-lilypond [data-judgment='yellow'] {
+  outline: 1.5px dashed var(--amber);
+  outline-offset: 1px;
+  background: var(--amber-soft);
+  vector-effect: non-scaling-stroke;
+}
+
+.score-svg-lilypond [data-judgment='red'] {
+  outline: 1.5px dotted var(--red);
+  outline-offset: 1px;
+  background: var(--red-soft);
+  vector-effect: non-scaling-stroke;
+}
+
+.score-svg-lilypond .ra-selected {
+  outline: 1.5px solid var(--select-violet);
+  outline-offset: 2px;
+  background: var(--select-violet-soft);
+  vector-effect: non-scaling-stroke;
+}
+
+.score-svg-lilypond .ra-heatmap-bar {
+  stroke-width: 3px;
+  vector-effect: non-scaling-stroke;
+}
+
+/* Modo Atril Limpio: preserves pure Emmentaler/Feta reading during sight-reading */
+.score-svg-lilypond.ra-clean-stand [data-judgment],
+.score-svg-lilypond.ra-clean-stand .ra-heatmap-bar {
+  outline: none !important;
+  background: transparent !important;
 }
 
 /* Live active note & syllable highlight during playback */
@@ -2767,7 +2843,7 @@ kbd {
 
 .volume-bracket-fill {
   width: 100%;
-  background: #0284c7;
+  background: #005a8d;
   transition: height 60ms linear;
 }
 
@@ -3516,9 +3592,9 @@ kbd {
 }
 
 .hero-pill.freeze {
-  color: #0284c7;
-  border-color: rgba(2, 132, 199, 0.35);
-  background: rgba(224, 242, 254, 0.55);
+  color: #005a8d;
+  border-color: rgba(0, 90, 141, 0.35);
+  background: rgba(0, 90, 141, 0.08);
 }
 
 .hero-pill.crowns {

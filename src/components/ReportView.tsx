@@ -48,9 +48,9 @@ const STRUCTURAL_LABELS: Record<StructuralErrorType, string> = {
 };
 
 const STATUS_COLORS: Record<VisualFeedbackStatus, string> = {
-  green: '#15803D',
-  yellow: '#B45309',
-  red: '#B91C1C',
+  green: '#0E6027',
+  yellow: '#005A8D',
+  red: '#B24600',
 };
 
 function sanitizeFilename(name: string): string {
@@ -146,7 +146,7 @@ function TimingScatterPlot({
         y1={accTop}
         x2={padLeft + plotW}
         y2={accTop}
-        stroke="#B91C1C"
+        stroke="#B24600"
         strokeOpacity="0.35"
         strokeDasharray="4 4"
       />
@@ -155,7 +155,7 @@ function TimingScatterPlot({
         y1={accBot}
         x2={padLeft + plotW}
         y2={accBot}
-        stroke="#B91C1C"
+        stroke="#B24600"
         strokeOpacity="0.35"
         strokeDasharray="4 4"
       />

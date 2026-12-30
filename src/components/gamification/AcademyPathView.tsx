@@ -38,11 +38,11 @@ const DOMAIN_ORDER: EloDomainAxis[] = [
 ];
 
 const RING_SPECS = [
-  { key: 'practice_time', label: 'Práctica', color: '#ca8a04', r: 52 },
-  { key: 'metronome', label: 'Metrónomo', color: '#1d4ed8', r: 43 },
-  { key: 'recorder', label: 'Tomas', color: '#b91c1c', r: 34 },
-  { key: 'analysis', label: 'Análisis', color: '#6d28d9', r: 25 },
-  { key: 'te_sounds', label: 'Sonidos TE', color: '#0284c7', r: 16 },
+  { key: 'practice_time', label: 'Práctica', color: '#5c5c5c', r: 52 },
+  { key: 'metronome', label: 'Metrónomo', color: '#005a8d', r: 43 },
+  { key: 'recorder', label: 'Tomas', color: '#b24600', r: 34 },
+  { key: 'analysis', label: 'Análisis', color: '#5b21b6', r: 25 },
+  { key: 'te_sounds', label: 'Sonidos TE', color: '#0e6027', r: 16 },
 ] as const;
 
 const DAY_LABELS = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
@@ -322,7 +322,7 @@ export function AcademyPathView({
                 <strong>{gamification.globalElo}</strong>
               </div>
               <svg viewBox="0 0 220 52" className="sparkline-svg">
-                <path d={sparkPath} fill="none" stroke="#15803d" strokeWidth="2" strokeLinecap="round" />
+                <path d={sparkPath} fill="none" stroke="#0e6027" strokeWidth="2" strokeLinecap="round" />
               </svg>
             </div>
           </section>
@@ -424,7 +424,7 @@ export function AcademyPathView({
                       className="portfolio-progress-fill"
                       style={{
                         width: `${ach.progressPct}%`,
-                        background: ach.unlocked ? '#15803d' : '#1d4ed8',
+                        background: ach.unlocked ? '#0e6027' : '#005a8d',
                       }}
                     />
                   </div>

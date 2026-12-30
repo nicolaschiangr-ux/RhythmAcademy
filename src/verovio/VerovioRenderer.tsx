@@ -892,7 +892,7 @@ export const VerovioRenderer = forwardRef<VerovioRendererHandle, VerovioRenderer
         {svgMarkup && (
           <div className={`score-svg-stage ${zoomMode !== 'fit' ? 'is-zoomed' : ''}`}>
             <div
-              className="score-svg-container"
+              className="score-svg-container score-svg-verovio"
               style={zoomMode !== 'fit' ? { width: `${zoomMode}%`, minWidth: `${zoomMode}%` } : undefined}
             >
               <div
