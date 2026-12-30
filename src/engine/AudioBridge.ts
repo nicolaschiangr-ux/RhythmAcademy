@@ -179,6 +179,7 @@ export interface IAudioEngine {
   setTwoHandMode(enabled: boolean): void;
   isTwoHandMode(): boolean;
   setMelodicPitchEnabled(enabled: boolean): void;
+  setMelodicKeyboardActive(enabled: boolean): void;
   setEchoGateMs(ms: number): void;
   setMetronome(muted: boolean, gain?: number): void;
   previewClick(accent?: AccentWeight): void;
@@ -189,8 +190,8 @@ export interface IAudioEngine {
   stopMic(): Promise<void>;
   setMicCalibration(cal: MicCalibration): Promise<void>;
   getMicCalibration(): MicCalibration;
-  getCalibrationOffsetMs(): number;
-  setCalibrationOffsetMs(offsetMs: number): Promise<void>;
+  getCalibrationOffsetMs(source?: InputSource): number;
+  setCalibrationOffsetMs(offsetMs: number, source?: InputSource): Promise<void>;
   setCalibrationDeviceType(deviceType: CalibrationDeviceType): void;
   getCalibrationDeviceType(): CalibrationDeviceType;
   getLastCalibrationResult(): CalibrationResultV2 | null;
@@ -210,7 +211,10 @@ export interface IAudioEngine {
   dispose(): void;
 }
 
+export type CalibrationOffsetsBySource = Record<InputSource, number>;
+
 const STORAGE_LATENCY_KEY = 'rhythm_academy_latency_offset_ms';
+const STORAGE_LATENCY_OFFSETS_KEY = 'rhythm_academy_latency_offsets_v2';
 const STORAGE_MIC_CAL_KEY = 'rhythm_academy_mic_calibration';
 const STORAGE_DEVICE_TYPE_KEY = 'rhythm_academy_calibration_device_type';
 const STORAGE_LAST_CAL_RESULT_KEY = 'rhythm_academy_last_calibration_v2';
@@ -269,6 +273,80 @@ export function loadStoredLatencyOffset(): number {
 
 export function saveStoredLatencyOffset(offsetMs: number): void {
   safeLocalStorageSet(STORAGE_LATENCY_KEY, String(Math.round(offsetMs * 10) / 10));
+}
+
+export function resolveInputSourceForDeviceType(
+  deviceType: CalibrationDeviceType,
+  fallback: InputSource = 'keyboard'
+): InputSource {
+  switch (deviceType) {
+    case 'mic':
+      return 'microphone';
+    case 'usb_midi':
+      return 'midi';
+    case 'usb_keyboard':
+      return 'keyboard';
+    default:
+      return fallback;
+  }
+}
+
+export function loadStoredLatencyOffsets(): CalibrationOffsetsBySource {
+  const defaults: CalibrationOffsetsBySource = {
+    keyboard: 0,
+    midi: 0,
+    microphone: 0,
+  };
+  const rawMap = safeLocalStorageGet(STORAGE_LATENCY_OFFSETS_KEY);
+  if (rawMap) {
+    try {
+      const parsed = JSON.parse(rawMap) as Partial<CalibrationOffsetsBySource>;
+      if (parsed && typeof parsed === 'object') {
+        return {
+          keyboard:
+            typeof parsed.keyboard === 'number' && Number.isFinite(parsed.keyboard)
+              ? parsed.keyboard
+              : 0,
+          midi:
+            typeof parsed.midi === 'number' && Number.isFinite(parsed.midi)
+              ? parsed.midi
+              : 0,
+          microphone:
+            typeof parsed.microphone === 'number' && Number.isFinite(parsed.microphone)
+              ? parsed.microphone
+              : 0,
+        };
+      }
+    } catch {
+      // Fall through to legacy migration
+    }
+  }
+
+  // One-time migration from legacy single global offset:
+  // If the stored result came from acoustic loopback / mic, apply it ONLY to microphone
+  // so Teclado PC and MIDI are never biased by speaker-to-mic delay.
+  const legacyOffset = loadStoredLatencyOffset();
+  if (legacyOffset !== 0) {
+    const lastCal = loadStoredCalibrationResult();
+    if (lastCal?.mode === 'loopback' || lastCal?.device_type === 'mic') {
+      defaults.microphone = legacyOffset;
+    } else if (lastCal?.device_type === 'usb_midi') {
+      defaults.midi = legacyOffset;
+    } else {
+      defaults.keyboard = legacyOffset;
+    }
+  }
+  return defaults;
+}
+
+export function saveStoredLatencyOffsets(offsets: CalibrationOffsetsBySource): void {
+  const rounded: CalibrationOffsetsBySource = {
+    keyboard: Math.round((Number.isFinite(offsets.keyboard) ? offsets.keyboard : 0) * 10) / 10,
+    midi: Math.round((Number.isFinite(offsets.midi) ? offsets.midi : 0) * 10) / 10,
+    microphone:
+      Math.round((Number.isFinite(offsets.microphone) ? offsets.microphone : 0) * 10) / 10,
+  };
+  safeLocalStorageSet(STORAGE_LATENCY_OFFSETS_KEY, JSON.stringify(rounded));
 }
 
 export function loadStoredDeviceType(): CalibrationDeviceType {
@@ -807,9 +885,10 @@ class WebAudioEngine implements IAudioEngine {
   private inputSource: InputSource = 'keyboard';
   private twoHandMode = false;
   private melodicPitchEnabled = false;
+  private melodicKeyboardActive = false;
   private echoGateMs = DEFAULT_ECHO_GATE_MS;
 
-  private calibrationOffsetMs = loadStoredLatencyOffset();
+  private calibrationOffsets: CalibrationOffsetsBySource = loadStoredLatencyOffsets();
   private calibrationDeviceType: CalibrationDeviceType = loadStoredDeviceType();
   private lastCalibrationResult: CalibrationResultV2 | null = loadStoredCalibrationResult();
   private teacherLocked = loadStoredTeacherLock();
@@ -1065,8 +1144,11 @@ class WebAudioEngine implements IAudioEngine {
         this.lastCalibrationResult = result;
         saveStoredCalibrationResult(result);
         if (result.quality === 'valid' && !this.teacherLocked) {
-          this.calibrationOffsetMs = Math.round(result.offset_ms * 10) / 10;
-          saveStoredLatencyOffset(this.calibrationOffsetMs);
+          this.calibrationOffsets = {
+            ...this.calibrationOffsets,
+            microphone: Math.round(result.offset_ms * 10) / 10,
+          };
+          saveStoredLatencyOffsets(this.calibrationOffsets);
         }
         pending.resolve(result);
         break;
@@ -1077,12 +1159,14 @@ class WebAudioEngine implements IAudioEngine {
     }
   }
 
-  private mapAudioMsToSessionMs(rawAudioTimeMs: number): number {
+  private mapAudioMsToSessionMs(rawAudioTimeMs: number, source?: InputSource): number {
     if (this.waitModePaused) {
       return Math.max(0, (this.waitModeAnchorScoreMs - this.loopStartScoreMs) / this.speedFactor);
     }
+    const activeSource = source ?? this.inputSource;
+    const offsetMs = this.calibrationOffsets[activeSource] ?? 0;
     const scoreStartAudioMs = (this.sessionStartAudioSec + this.countInDurationSec) * 1000;
-    const elapsedRealMs = rawAudioTimeMs - this.calibrationOffsetMs - scoreStartAudioMs;
+    const elapsedRealMs = rawAudioTimeMs - offsetMs - scoreStartAudioMs;
     if (this.loopEnabled && this.loopSpanRealMs > 0 && elapsedRealMs >= 0) {
       return elapsedRealMs % this.loopSpanRealMs;
     }
@@ -1118,6 +1202,7 @@ class WebAudioEngine implements IAudioEngine {
 
     // If latency calibration modal is running, ignore here (modal handles via tapCalibration)
     if (this.calibratingLatency) return;
+    if (this.melodicKeyboardActive && (e.code === 'KeyF' || e.code === 'KeyJ')) return;
     if (this.inputSource !== 'keyboard' || !this.isPlaying) return;
 
     const rawAudioMs = this.projectEventTimeStampToAudioMs(e.timeStamp);
@@ -1484,6 +1569,10 @@ class WebAudioEngine implements IAudioEngine {
     });
   }
 
+  setMelodicKeyboardActive(enabled: boolean): void {
+    this.melodicKeyboardActive = Boolean(enabled);
+  }
+
   setEchoGateMs(ms: number): void {
     this.echoGateMs = Math.max(0, Math.min(120, Number.isFinite(ms) ? ms : DEFAULT_ECHO_GATE_MS));
     this.workletNode?.port.postMessage({
@@ -1545,7 +1634,8 @@ class WebAudioEngine implements IAudioEngine {
     }
 
     if (!this.isPlaying) return;
-    const sessionTimestampMs = this.mapAudioMsToSessionMs(rawAudioMs);
+    // Virtual piano notes (mouse/touch/PC keys) never pass through microphone acoustic loopback.
+    const sessionTimestampMs = this.mapAudioMsToSessionMs(rawAudioMs, 'keyboard');
     const event: UserInputEvent = {
       timestamp_ms: sessionTimestampMs,
       type,
@@ -1664,16 +1754,24 @@ class WebAudioEngine implements IAudioEngine {
     return { ...this.micCalibration };
   }
 
-  getCalibrationOffsetMs(): number {
-    return this.calibrationOffsetMs;
+  getCalibrationOffsetMs(source?: InputSource): number {
+    return this.calibrationOffsets[source ?? this.inputSource] ?? 0;
   }
 
-  async setCalibrationOffsetMs(offsetMs: number): Promise<void> {
+  async setCalibrationOffsetMs(offsetMs: number, source?: InputSource): Promise<void> {
     if (this.teacherLocked) {
       return;
     }
-    this.calibrationOffsetMs = Math.round(offsetMs * 10) / 10;
-    saveStoredLatencyOffset(this.calibrationOffsetMs);
+    const target = source ?? this.inputSource;
+    const rounded = Math.round((Number.isFinite(offsetMs) ? offsetMs : 0) * 10) / 10;
+    this.calibrationOffsets = {
+      ...this.calibrationOffsets,
+      [target]: rounded,
+    };
+    saveStoredLatencyOffsets(this.calibrationOffsets);
+    if (target === this.inputSource) {
+      saveStoredLatencyOffset(rounded);
+    }
   }
 
   setCalibrationDeviceType(deviceType: CalibrationDeviceType): void {
@@ -1736,7 +1834,7 @@ class WebAudioEngine implements IAudioEngine {
     if (!micOk || !this.ctx || !this.workletNode) {
       const failed: CalibrationResultV2 = {
         mode: 'loopback',
-        offset_ms: this.calibrationOffsetMs,
+        offset_ms: this.calibrationOffsets.microphone,
         mad_ms: 0,
         iqr_ms: 0,
         std_dev_ms: 0,
@@ -1843,8 +1941,16 @@ class WebAudioEngine implements IAudioEngine {
 
       // Guardrail: NEVER overwrite saved offset if unstable (MAD/SD > 18 ms) or locked by teacher
       if (result.quality !== 'unstable' && !this.teacherLocked) {
-        this.calibrationOffsetMs = result.offset_ms;
-        saveStoredLatencyOffset(this.calibrationOffsetMs);
+        const target = resolveInputSourceForDeviceType(
+          this.calibrationDeviceType,
+          this.inputSource
+        );
+        const rounded = Math.round(result.offset_ms * 10) / 10;
+        this.calibrationOffsets = {
+          ...this.calibrationOffsets,
+          [target]: rounded,
+        };
+        saveStoredLatencyOffsets(this.calibrationOffsets);
       }
     }
 
@@ -1937,9 +2043,10 @@ class TauriAudioEngine implements IAudioEngine {
   private inputSource: InputSource = 'keyboard';
   private twoHandMode = false;
   private melodicPitchEnabled = false;
+  private melodicKeyboardActive = false;
   private echoGateMs = DEFAULT_ECHO_GATE_MS;
 
-  private calibrationOffsetMs = loadStoredLatencyOffset();
+  private calibrationOffsets: CalibrationOffsetsBySource = loadStoredLatencyOffsets();
   private calibrationDeviceType: CalibrationDeviceType = loadStoredDeviceType();
   private lastCalibrationResult: CalibrationResultV2 | null = loadStoredCalibrationResult();
   private teacherLocked = loadStoredTeacherLock();
@@ -2032,7 +2139,13 @@ class TauriAudioEngine implements IAudioEngine {
         device_type?: CalibrationDeviceType;
       }>('audio_get_calibration');
       if (stored && typeof stored.latency_offset_ms === 'number') {
-        this.calibrationOffsetMs = stored.latency_offset_ms;
+        const target = stored.device_type
+          ? resolveInputSourceForDeviceType(stored.device_type, 'keyboard')
+          : 'keyboard';
+        this.calibrationOffsets = {
+          ...this.calibrationOffsets,
+          [target]: stored.latency_offset_ms,
+        };
       }
       if (typeof stored?.locked_by_teacher === 'boolean') {
         this.teacherLocked = stored.locked_by_teacher;
@@ -2073,6 +2186,7 @@ class TauriAudioEngine implements IAudioEngine {
       return;
     }
     if (e.code === 'Space') e.preventDefault();
+    if (this.melodicKeyboardActive && (e.code === 'KeyF' || e.code === 'KeyJ')) return;
     if (this.calibratingLatency || !this.isPlaying || this.inputSource !== 'keyboard') return;
 
     void invoke('audio_record_key_event', {
@@ -2383,6 +2497,10 @@ class TauriAudioEngine implements IAudioEngine {
     );
   }
 
+  setMelodicKeyboardActive(enabled: boolean): void {
+    this.melodicKeyboardActive = Boolean(enabled);
+  }
+
   setEchoGateMs(ms: number): void {
     this.echoGateMs = Math.max(0, Math.min(120, Number.isFinite(ms) ? ms : DEFAULT_ECHO_GATE_MS));
     void invoke('audio_set_echo_gate_ms', { ms: this.echoGateMs }).catch(() => undefined);
@@ -2472,17 +2590,25 @@ class TauriAudioEngine implements IAudioEngine {
     return { ...this.micCalibration };
   }
 
-  getCalibrationOffsetMs(): number {
-    return this.calibrationOffsetMs;
+  getCalibrationOffsetMs(source?: InputSource): number {
+    return this.calibrationOffsets[source ?? this.inputSource] ?? 0;
   }
 
-  async setCalibrationOffsetMs(offsetMs: number): Promise<void> {
+  async setCalibrationOffsetMs(offsetMs: number, source?: InputSource): Promise<void> {
     if (this.teacherLocked) return;
-    this.calibrationOffsetMs = Math.round(offsetMs * 10) / 10;
-    saveStoredLatencyOffset(this.calibrationOffsetMs);
+    const target = source ?? this.inputSource;
+    const rounded = Math.round((Number.isFinite(offsetMs) ? offsetMs : 0) * 10) / 10;
+    this.calibrationOffsets = {
+      ...this.calibrationOffsets,
+      [target]: rounded,
+    };
+    saveStoredLatencyOffsets(this.calibrationOffsets);
+    if (target === this.inputSource) {
+      saveStoredLatencyOffset(rounded);
+    }
     await invoke('audio_set_calibration', {
       payload: {
-        latency_offset_ms: this.calibrationOffsetMs,
+        latency_offset_ms: rounded,
         mic_pp_rms: this.micCalibration.ppRms,
         mic_ff_rms: this.micCalibration.ffRms,
         device_type: this.calibrationDeviceType,
@@ -2541,14 +2667,17 @@ class TauriAudioEngine implements IAudioEngine {
       this.lastCalibrationResult = result;
       saveStoredCalibrationResult(result);
       if (result.quality === 'valid' && !this.teacherLocked) {
-        this.calibrationOffsetMs = Math.round(result.offset_ms * 10) / 10;
-        saveStoredLatencyOffset(this.calibrationOffsetMs);
+        this.calibrationOffsets = {
+          ...this.calibrationOffsets,
+          microphone: Math.round(result.offset_ms * 10) / 10,
+        };
+        saveStoredLatencyOffsets(this.calibrationOffsets);
       }
       return result;
     } catch {
       const fallback: CalibrationResultV2 = {
         mode: 'loopback',
-        offset_ms: this.calibrationOffsetMs,
+        offset_ms: this.calibrationOffsets.microphone,
         mad_ms: 0,
         iqr_ms: 0,
         std_dev_ms: 0,
@@ -2596,8 +2725,15 @@ class TauriAudioEngine implements IAudioEngine {
       this.lastCalibrationResult = result;
       saveStoredCalibrationResult(result);
       if (result.quality !== 'unstable' && !this.teacherLocked) {
-        this.calibrationOffsetMs = result.offset_ms;
-        saveStoredLatencyOffset(this.calibrationOffsetMs);
+        const target = resolveInputSourceForDeviceType(
+          this.calibrationDeviceType,
+          this.inputSource
+        );
+        this.calibrationOffsets = {
+          ...this.calibrationOffsets,
+          [target]: Math.round(result.offset_ms * 10) / 10,
+        };
+        saveStoredLatencyOffsets(this.calibrationOffsets);
       }
     }
 

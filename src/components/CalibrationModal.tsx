@@ -4,10 +4,12 @@ import {
   CALIBRATION_TARGET_TAPS,
   DEVICE_LATENCY_BOUNDS,
   evaluateHumanCalibration,
+  resolveInputSourceForDeviceType,
   type CalibrationDeviceType,
   type CalibrationResultV2,
   type CalibrationStatus,
   type IAudioEngine,
+  type InputSource,
   type MicCalibration,
 } from '../engine/AudioBridge';
 import type { TeacherPreset } from '../contracts/v2Types';
@@ -38,6 +40,12 @@ const DEVICE_OPTIONS: CalibrationDeviceType[] = [
   'bluetooth',
 ];
 
+const SOURCE_LABELS: Record<InputSource, string> = {
+  keyboard: 'Teclado PC',
+  midi: 'MIDI',
+  microphone: 'Micrófono',
+};
+
 function formatSignedMs(val: number | null | undefined): string {
   if (val === null || val === undefined || !Number.isFinite(val)) return '—';
   return `${val > 0 ? '+' : ''}${val.toFixed(1)} ms`;
@@ -63,6 +71,7 @@ export function CalibrationModal({
 
   // Shared offset / quality state
   const [deviceType, setDeviceType] = useState<CalibrationDeviceType>('usb_keyboard');
+  const [offsetSource, setOffsetSource] = useState<InputSource>('microphone');
   const [savedOffsetMs, setSavedOffsetMs] = useState<number>(0);
   const [draftOffsetMs, setDraftOffsetMs] = useState<number>(0);
   const [activeResult, setActiveResult] = useState<CalibrationResultV2 | null>(null);
@@ -100,10 +109,19 @@ export function CalibrationModal({
 
   useEffect(() => {
     if (!open) return;
-    const currentOffset = engine.getCalibrationOffsetMs();
+    const initialDevice = engine.getCalibrationDeviceType();
+    const initialTab: ModalTab =
+      engine.getInputSource() === 'microphone' ? 'loopback' : 'audio_only';
+    const initialSource: InputSource =
+      initialTab === 'loopback'
+        ? 'microphone'
+        : resolveInputSourceForDeviceType(initialDevice, engine.getInputSource());
+    const currentOffset = engine.getCalibrationOffsetMs(initialSource);
+    setTab(initialTab);
+    setOffsetSource(initialSource);
     setSavedOffsetMs(currentOffset);
     setDraftOffsetMs(currentOffset);
-    setDeviceType(engine.getCalibrationDeviceType());
+    setDeviceType(initialDevice);
     setActiveResult(engine.getLastCalibrationResult());
 
     const storedMic = engine.getMicCalibration();
@@ -253,9 +271,30 @@ export function CalibrationModal({
     setPresets(deleteTeacherPreset(id));
   };
 
+  const handleTabSwitch = (nextTab: ModalTab) => {
+    if (calibrating && nextTab !== 'audio_only') {
+      void handleStopCalibration();
+    }
+    setTab(nextTab);
+    const nextSource: InputSource =
+      nextTab === 'audio_only'
+        ? resolveInputSourceForDeviceType(deviceType, engine.getInputSource())
+        : 'microphone';
+    setOffsetSource(nextSource);
+    const nextOffset = engine.getCalibrationOffsetMs(nextSource);
+    setSavedOffsetMs(nextOffset);
+    setDraftOffsetMs(nextOffset);
+    setActiveResult(null);
+  };
+
   const handleDeviceTypeChange = (next: CalibrationDeviceType) => {
     setDeviceType(next);
     engine.setCalibrationDeviceType(next);
+    const nextSource = resolveInputSourceForDeviceType(next, engine.getInputSource());
+    setOffsetSource(nextSource);
+    const nextOffset = engine.getCalibrationOffsetMs(nextSource);
+    setSavedOffsetMs(nextOffset);
+    setDraftOffsetMs(nextOffset);
     if (status.rawErrorsMs.length > CALIBRATION_DISCARD_TAPS) {
       const reeval = evaluateHumanCalibration(status.rawErrorsMs, next, {
         discardCount: CALIBRATION_DISCARD_TAPS,
@@ -402,13 +441,13 @@ export function CalibrationModal({
       ppRms: Math.max(0.0005, ppRms),
       ffRms: Math.max(ppRms + 0.001, ffRms),
     };
-    await engine.setCalibrationOffsetMs(draftOffsetMs);
+    await engine.setCalibrationOffsetMs(draftOffsetMs, offsetSource);
     await engine.setMicCalibration(safeMic);
     if (micActive && engine.getInputSource() !== 'microphone') {
       await engine.stopMic();
       setMicActive(false);
     }
-    onSaved(draftOffsetMs, safeMic);
+    onSaved(engine.getCalibrationOffsetMs(), safeMic);
     onClose();
   };
 
@@ -488,27 +527,21 @@ export function CalibrationModal({
           <button
             type="button"
             className={`modal-tab ${tab === 'loopback' ? 'active' : ''}`}
-            onClick={() => {
-              if (calibrating) void handleStopCalibration();
-              setTab('loopback');
-            }}
+            onClick={() => handleTabSwitch('loopback')}
           >
-            Loopback Acústico (Sin sesgo humano)
+            Loopback Acústico (Micrófono)
           </button>
           <button
             type="button"
             className={`modal-tab ${tab === 'audio_only' ? 'active' : ''}`}
-            onClick={() => setTab('audio_only')}
+            onClick={() => handleTabSwitch('audio_only')}
           >
-            Solo Oído (Teclado USB / MIDI)
+            Solo Oído (Teclado PC / MIDI)
           </button>
           <button
             type="button"
             className={`modal-tab ${tab === 'microphone' ? 'active' : ''}`}
-            onClick={() => {
-              if (calibrating) void handleStopCalibration();
-              setTab('microphone');
-            }}
+            onClick={() => handleTabSwitch('microphone')}
           >
             Micrófono (pp / ff)
           </button>
@@ -553,6 +586,11 @@ export function CalibrationModal({
                 captura simultáneamente por el micrófono mediante correlación cruzada sub-sample.
                 Mide la latencia física real del equipo <strong>sin tiempo de reacción humano</strong>.
               </p>
+              <div className="inline-note">
+                <strong>Aislamiento por entrada:</strong> este offset se aplica únicamente a{' '}
+                <strong>Micrófono</strong>. No afecta la latencia de <strong>Teclado PC</strong> ni{' '}
+                <strong>MIDI</strong>.
+              </div>
 
               {loopbackError && <div className="cal-error">{loopbackError}</div>}
 
@@ -724,7 +762,9 @@ export function CalibrationModal({
               </div>
 
               <div className="cal-manual-row">
-                <label htmlFor="manual-offset-input">Offset activo (ms)</label>
+                <label htmlFor="manual-offset-input">
+                  Offset activo — <strong>{SOURCE_LABELS[offsetSource]}</strong> (ms)
+                </label>
                 <input
                   id="manual-offset-input"
                   type="number"
@@ -734,8 +774,20 @@ export function CalibrationModal({
                   onChange={(e) => setDraftOffsetMs(Number(e.target.value) || 0)}
                   className="input-editorial tabular"
                 />
+                <button
+                  type="button"
+                  className="btn-hairline btn-sm"
+                  disabled={locked || draftOffsetMs === 0}
+                  onClick={() => {
+                    setDraftOffsetMs(0);
+                    setActiveResult(null);
+                  }}
+                >
+                  Restablecer a 0 ms
+                </button>
                 <span className="cal-hint">
-                  Valor positivo compensa retardo del dispositivo de entrada.
+                  Offset independiente por entrada. Positivo compensa retardo de{' '}
+                  {SOURCE_LABELS[offsetSource]}.
                 </span>
               </div>
 

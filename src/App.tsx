@@ -532,6 +532,19 @@ export default function App() {
     engine.setMelodicPitchEnabled(melodicMode && hasMelodicPitch);
   }, [engine, melodicMode, hasMelodicPitch]);
 
+  const melodicPianoKeyboardActive =
+    melodicMode &&
+    hasMelodicPitch &&
+    showVirtualKeyboard &&
+    !calibrationOpen &&
+    !packModalOpen &&
+    !teacherDashboardOpen &&
+    !certificationOpen;
+
+  useEffect(() => {
+    engine.setMelodicKeyboardActive(melodicPianoKeyboardActive);
+  }, [engine, melodicPianoKeyboardActive]);
+
   useEffect(() => {
     return () => {
       engine.dispose();
@@ -1098,6 +1111,7 @@ export default function App() {
     setInputSource(source);
     setEvaluateDynamics(source !== 'keyboard');
     await engine.setInputSource(source);
+    setLatencyOffsetMs(engine.getCalibrationOffsetMs(source));
 
     if (source === 'midi') {
       const ports = await engine.listMidiPorts();
@@ -2188,6 +2202,7 @@ export default function App() {
               <VirtualPianoKeyboard
                 onNoteOn={handleVirtualNoteOn}
                 onNoteOff={handleVirtualNoteOff}
+                keyboardEnabled={melodicPianoKeyboardActive}
               />
             )}
           </div>
@@ -2198,7 +2213,12 @@ export default function App() {
 
       <footer className="status-footer">
         <span>
-          {twoHandMode ? (
+          {melodicMode && hasMelodicPitch && showVirtualKeyboard ? (
+            <>
+              <kbd>A</kbd>–<kbd>K</kbd> blancas (Do4–Do5) · <kbd>W E T Y U</kbd> sostenidos ·{' '}
+              <kbd>R</kbd> reiniciar · <kbd>Esc</kbd> detener
+            </>
+          ) : twoHandMode ? (
             <>
               <kbd>F</kbd> Mano Izq (Voz 2) · <kbd>J</kbd> Mano Der (Voz 1) · <kbd>R</kbd> reiniciar ·{' '}
               <kbd>Esc</kbd> detener

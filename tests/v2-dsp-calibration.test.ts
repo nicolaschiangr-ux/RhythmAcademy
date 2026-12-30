@@ -5,6 +5,12 @@ import {
 } from '../src/engine/dsp/loopbackCorrelation';
 import { evaluateHumanCalibration } from '../src/engine/dsp/calibrationStats';
 import { detectPitchYIN } from '../src/engine/dsp/yinPitch';
+import {
+  loadStoredLatencyOffsets,
+  resolveInputSourceForDeviceType,
+  saveStoredCalibrationResult,
+  saveStoredLatencyOffset,
+} from '../src/engine/AudioBridge';
 
 function seededNoise(seed: number): () => number {
   let s = seed >>> 0;
@@ -133,6 +139,77 @@ describe('dsp-calibration v2 — Loopback, Human Calibration Stats & YIN Pitch',
           Math.abs(detected!.centsOff),
           `${n.label}@${sr} cents=${detected!.centsOff}`
         ).toBeLessThan(5);
+      }
+    }
+  });
+
+  it('isolates calibration offsets per input source and migrates legacy loopback offset only to microphone', () => {
+    expect(resolveInputSourceForDeviceType('mic')).toBe('microphone');
+    expect(resolveInputSourceForDeviceType('usb_midi')).toBe('midi');
+    expect(resolveInputSourceForDeviceType('usb_keyboard')).toBe('keyboard');
+    expect(resolveInputSourceForDeviceType('bluetooth', 'midi')).toBe('midi');
+
+    const store = new Map<string, string>();
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => (store.has(k) ? (store.get(k) ?? null) : null),
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+      },
+    };
+
+    try {
+      saveStoredLatencyOffset(110);
+      saveStoredCalibrationResult({
+        mode: 'loopback',
+        offset_ms: 110,
+        mad_ms: 1,
+        iqr_ms: 2,
+        std_dev_ms: 1.5,
+        sample_count: 8,
+        device_type: 'mic',
+        quality: 'valid',
+        warning: null,
+        locked_by_teacher: false,
+      });
+
+      expect(loadStoredLatencyOffsets()).toEqual({
+        keyboard: 0,
+        midi: 0,
+        microphone: 110,
+      });
+
+      // Reset and test legacy MIDI migration
+      store.clear();
+      saveStoredLatencyOffset(22);
+      saveStoredCalibrationResult({
+        mode: 'audio_only',
+        offset_ms: 22,
+        mad_ms: 2,
+        iqr_ms: 3,
+        std_dev_ms: 2.5,
+        sample_count: 12,
+        device_type: 'usb_midi',
+        quality: 'valid',
+        warning: null,
+        locked_by_teacher: false,
+      });
+
+      expect(loadStoredLatencyOffsets()).toEqual({
+        keyboard: 0,
+        midi: 22,
+        microphone: 0,
+      });
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
       }
     }
   });

@@ -12,6 +12,7 @@ import {
   type UserInputEvent,
 } from '@rhythm-academy/judge-core';
 import { detectMelodicEventsFromBuffer } from '../src/engine/dsp/yinPitch';
+import { getMidiForPianoKeyCode } from '../src/components/VirtualPianoKeyboard';
 
 const TWO_PART_CLARINET_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <score-partwise version="4.0">
@@ -409,5 +410,23 @@ describe('v4.0 — Real Melodic Engine', () => {
     expect(byXmlId.get('ch_e')?.timing_offset_ms).toBe(9);
     expect(byXmlId.get('ch_g')?.actual_midi).toBe(67);
     expect(byXmlId.get('ch_g')?.timing_offset_ms).toBe(3);
+  });
+
+  it('maps PC keyboard keys A–K and W/E/T/Y/U to Do4–Do5 on VirtualPianoKeyboard', () => {
+    expect(getMidiForPianoKeyCode('KeyA')).toBe(60); // Do4
+    expect(getMidiForPianoKeyCode('KeyW')).toBe(61); // Do#4
+    expect(getMidiForPianoKeyCode('KeyS')).toBe(62); // Re4
+    expect(getMidiForPianoKeyCode('KeyE')).toBe(63); // Re#4
+    expect(getMidiForPianoKeyCode('KeyD')).toBe(64); // Mi4
+    expect(getMidiForPianoKeyCode('KeyF')).toBe(65); // Fa4
+    expect(getMidiForPianoKeyCode('KeyT')).toBe(66); // Fa#4
+    expect(getMidiForPianoKeyCode('KeyG')).toBe(67); // Sol4
+    expect(getMidiForPianoKeyCode('KeyY')).toBe(68); // Sol#4
+    expect(getMidiForPianoKeyCode('KeyH')).toBe(69); // La4
+    expect(getMidiForPianoKeyCode('KeyU')).toBe(70); // La#4
+    expect(getMidiForPianoKeyCode('KeyJ')).toBe(71); // Si4
+    expect(getMidiForPianoKeyCode('KeyK')).toBe(72); // Do5
+    expect(getMidiForPianoKeyCode('Space')).toBeNull();
+    expect(getMidiForPianoKeyCode('KeyR')).toBeNull();
   });
 });

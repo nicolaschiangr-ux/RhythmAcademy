@@ -2854,6 +2854,38 @@ kbd {
   border-color: #15803d;
 }
 
+.piano-key-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.piano-key-kbd {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 4px;
+  line-height: 1.2;
+  border-radius: 3px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-muted);
+}
+
+.piano-key-kbd.black {
+  font-size: 8.5px;
+  padding: 1px 3px;
+  border-color: rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.piano-key-white.pressed .piano-key-kbd {
+  border-color: rgba(21, 128, 61, 0.45);
+  color: #15803d;
+  background: rgba(255, 255, 255, 0.75);
+}
+
 @media (max-width: 720px) {
   .melodic-tuning-bar {
     grid-template-columns: 1fr;
