@@ -75,23 +75,31 @@ export function AcademyPathView({
     Math.min(100, Math.round(((gamification.totalXp - currentLevelFloor) / Math.max(1, nextLevelFloor - currentLevelFloor)) * 100))
   );
 
-  // Heptagonal Radar SVG points (7 orthogonal Elo/IRT axes, 800..1800 -> radius 12..68)
-  const radarCenter = 96;
-  const radarMaxR = 62;
+  // Heptagonal Radar SVG points (7 orthogonal Elo/IRT axes with generous horizontal margin)
+  const radarCenterX = 136;
+  const radarCenterY = 110;
+  const radarMaxR = 56;
   const radarPoints = DOMAIN_ORDER.map((axis, idx) => {
     const angle = (Math.PI * 2 * idx) / DOMAIN_ORDER.length - Math.PI / 2;
+    const cosA = Math.cos(angle);
+    const sinA = Math.sin(angle);
     const elo = gamification.domainElo[axis] ?? 1000;
     const uncertainty = gamification.domainUncertainty?.[axis] ?? 120;
     const norm = Math.max(0.18, Math.min(1, (elo - 800) / 1000));
+    const textAnchor: 'start' | 'middle' | 'end' =
+      cosA > 0.25 ? 'start' : cosA < -0.25 ? 'end' : 'middle';
+    const labelOffsetX = cosA > 0.25 ? 10 : cosA < -0.25 ? -10 : 0;
+    const labelOffsetY = sinA > 0.6 ? 18 : sinA < -0.6 ? -16 : 0;
     return {
       axis,
       label: ELO_DOMAIN_LABELS[axis],
       elo,
       uncertainty,
-      x: radarCenter + Math.cos(angle) * radarMaxR * norm,
-      y: radarCenter + Math.sin(angle) * radarMaxR * norm,
-      lx: radarCenter + Math.cos(angle) * (radarMaxR + 22),
-      ly: radarCenter + Math.sin(angle) * (radarMaxR + 22),
+      textAnchor,
+      x: radarCenterX + cosA * radarMaxR * norm,
+      y: radarCenterY + sinA * radarMaxR * norm,
+      lx: radarCenterX + cosA * radarMaxR + labelOffsetX,
+      ly: radarCenterY + sinA * radarMaxR + labelOffsetY,
     };
   });
 
@@ -284,11 +292,11 @@ export function AcademyPathView({
           {/* Radar ELO 7 Ejes (Plan Maestro 2027) */}
           <section className="studio-card">
             <h3 className="studio-section-title">Perfil de Competencia (7 Ejes)</h3>
-            <svg viewBox="0 0 192 192" className="elo-radar-svg" aria-label="Radar heptagonal de 7 ejes Elo/IRT">
+            <svg viewBox="0 0 272 220" className="elo-radar-svg" aria-label="Radar heptagonal de 7 ejes Elo/IRT">
               {[0.35, 0.65, 1.0].map((lvl) => {
                 const poly = DOMAIN_ORDER.map((_, i) => {
                   const a = (Math.PI * 2 * i) / DOMAIN_ORDER.length - Math.PI / 2;
-                  return `${(radarCenter + Math.cos(a) * radarMaxR * lvl).toFixed(1)},${(radarCenter + Math.sin(a) * radarMaxR * lvl).toFixed(1)}`;
+                  return `${(radarCenterX + Math.cos(a) * radarMaxR * lvl).toFixed(1)},${(radarCenterY + Math.sin(a) * radarMaxR * lvl).toFixed(1)}`;
                 }).join(' ');
                 return (
                   <polygon key={lvl} points={poly} fill="none" stroke="#e5e5e5" strokeWidth="1" />
@@ -303,10 +311,10 @@ export function AcademyPathView({
               {radarPoints.map((p) => (
                 <g key={p.axis}>
                   <circle cx={p.x} cy={p.y} r="3.5" fill="#111111" />
-                  <text x={p.lx} y={p.ly} textAnchor="middle" fontSize="8.2" fontWeight="700" fill="#111111">
+                  <text x={p.lx} y={p.ly} textAnchor={p.textAnchor} fontSize="10" fontWeight="700" fill="#111111">
                     {p.label}
                   </text>
-                  <text x={p.lx} y={p.ly + 9.5} textAnchor="middle" fontSize="7.4" fill="#5c5c5c">
+                  <text x={p.lx} y={p.ly + 11.5} textAnchor={p.textAnchor} fontSize="9" fill="#5c5c5c">
                     {p.elo} ±{p.uncertainty}
                   </text>
                 </g>
