@@ -127,6 +127,7 @@ export interface SessionSchedule {
   twoHandMode?: boolean;
   melodicPitchEnabled?: boolean;
   echoGateMs?: number;
+  activeVoices?: string[];
 }
 
 export interface ClockSnapshot {
@@ -216,6 +217,13 @@ export interface IAudioEngine {
   onAnalysisWindow(cb: (payload: AnalysisWindowPayload) => void): () => void;
   setDroneFrequencies(frequenciesHz: number[], gain?: number): void;
   setBluetoothKeepAlive(enabled: boolean): void;
+  emitVirtualInput(params: {
+    type: 'onset' | 'release';
+    midiNote?: number;
+    voice?: string;
+    velocityNorm?: number;
+  }): void;
+  playPreviewNote(midiNote: number, velocityNorm?: number): void;
   dispose(): void;
 }
 
@@ -485,16 +493,35 @@ export function resolveLoopBoundsMs(
 }
 
 /**
+ * Filters a ScoreIR by active voice IDs (for independent Mute/Solo per voice)
+ * while preserving the strict `ScoreIR v1.1` contract.
+ */
+export function filterScoreForVoices(
+  score: ScoreIR,
+  activeVoices?: string[]
+): ScoreIR {
+  if (!activeVoices || activeVoices.length === 0) {
+    return score;
+  }
+  const allow = new Set(activeVoices);
+  const events = score.events.filter((ev) => allow.has(ev.voice || '1'));
+  return {
+    ...score,
+    events,
+  };
+}
+
+/**
  * Projects a ScoreIR by `1 / speedFactor` (and shifts to `loopStartMs = 0`)
  * so that physical millisecond timing windows inside judge-core remain exact
- * at any practice tempo (0.40x .. 1.20x).
+ * at any practice tempo (0.40x .. 1.25x).
  */
 export function projectScoreForSpeed(
   score: ScoreIR,
   speedFactor: number,
   loop?: LoopRange
 ): ScoreIR {
-  const safeSpeed = Math.max(0.4, Math.min(1.2, speedFactor));
+  const safeSpeed = Math.max(0.4, Math.min(1.25, speedFactor));
   const invSpeed = 1 / safeSpeed;
   const loopBounds = loop?.enabled
     ? resolveLoopBoundsMs(score, loop)
@@ -534,7 +561,7 @@ export function buildMetronomeSchedule(
   loopEndScoreMs: number;
   loopSpanRealMs: number;
 } {
-  const safeSpeed = Math.max(0.4, Math.min(1.2, speedFactor));
+  const safeSpeed = Math.max(0.4, Math.min(1.25, speedFactor));
   const invSpeed = 1 / safeSpeed;
   const totalQ = score.total_beats_rational[0] / score.total_beats_rational[1];
   const { startMs: loopStartScoreMs, endMs: loopEndScoreMs } = resolveLoopBoundsMs(score, loop);
@@ -749,18 +776,25 @@ export function buildMetronomeSchedule(
 export function buildReferenceSchedule(
   score: ScoreIR,
   speedFactor: number,
-  loop?: LoopRange
+  loop?: LoopRange,
+  activeVoices?: string[]
 ): ReferenceNoteEvent[] {
-  const safeSpeed = Math.max(0.4, Math.min(1.2, speedFactor));
+  const safeSpeed = Math.max(0.4, Math.min(1.25, speedFactor));
   const invSpeed = 1 / safeSpeed;
   const loopBounds = loop?.enabled
     ? resolveLoopBoundsMs(score, loop)
     : { startMs: 0, endMs: score.total_duration_ms };
   const shiftMs = loopBounds.startMs;
+  const voiceAllow =
+    activeVoices && activeVoices.length > 0 ? new Set(activeVoices) : null;
 
   const out: ReferenceNoteEvent[] = [];
   for (const ev of score.events) {
     if (ev.is_rest) continue;
+    const evVoice = ev.voice || '1';
+    if (voiceAllow && !voiceAllow.has(evVoice)) {
+      continue;
+    }
     if (loop?.enabled) {
       if (ev.onset_ms < loopBounds.startMs - 2 || ev.onset_ms >= loopBounds.endMs - 2) {
         continue;
@@ -1201,7 +1235,7 @@ class WebAudioEngine implements IAudioEngine {
       throw new Error('AudioWorklet no inicializado');
     }
 
-    this.speedFactor = Math.max(0.4, Math.min(1.2, schedule.speedFactor));
+    this.speedFactor = Math.max(0.4, Math.min(1.25, schedule.speedFactor));
     this.loopEnabled = schedule.loop.enabled;
     this.metronomeMuted = schedule.metronomeMuted;
     if (typeof schedule.metronomeGain === 'number') {
@@ -1285,8 +1319,8 @@ class WebAudioEngine implements IAudioEngine {
       throw new Error('AudioWorklet no inicializado');
     }
 
-    this.speedFactor = Math.max(0.4, Math.min(1.2, schedule.speedFactor));
-    this.loopEnabled = false;
+    this.speedFactor = Math.max(0.4, Math.min(1.25, schedule.speedFactor));
+    this.loopEnabled = schedule.loop.enabled;
     this.metronomeMuted = schedule.metronomeMuted;
     if (typeof schedule.metronomeGain === 'number') {
       this.metronomeGain = schedule.metronomeGain;
@@ -1297,12 +1331,16 @@ class WebAudioEngine implements IAudioEngine {
       schedule.countInBeats,
       this.speedFactor,
       schedule.loop,
-      { subdivisionMode: schedule.subdivisionMode ?? schedule.subdivision }
+      {
+        subdivisionMode: schedule.subdivisionMode ?? schedule.subdivision,
+        muteBars: schedule.muteBars,
+      }
     );
     const referenceEvents = buildReferenceSchedule(
       schedule.score,
       this.speedFactor,
-      schedule.loop
+      schedule.loop,
+      schedule.activeVoices
     );
 
     this.countInDurationSec = built.countInDurationSec;
@@ -1332,7 +1370,7 @@ class WebAudioEngine implements IAudioEngine {
       scoreEvents: built.scoreEvents,
       referenceEvents,
       countInDurationSec: built.countInDurationSec,
-      loopEnabled: false,
+      loopEnabled: this.loopEnabled,
       loopDurationSec: built.loopSpanRealMs / 1000,
       metronomeMuted: this.metronomeMuted,
       metronomeGain: this.metronomeGain,
@@ -1900,6 +1938,76 @@ class WebAudioEngine implements IAudioEngine {
     });
   }
 
+  emitVirtualInput(params: {
+    type: 'onset' | 'release';
+    midiNote?: number;
+    voice?: string;
+    velocityNorm?: number;
+  }): void {
+    if (!this.isPlaying) return;
+    const rawAudioMs = this.getPreciseAudioTimeMs();
+    const sessionTimestampMs = this.mapAudioMsToSessionMs(rawAudioMs);
+    const hasMidi = typeof params.midiNote === 'number' && Number.isFinite(params.midiNote);
+    const vel =
+      params.type === 'onset'
+        ? Math.max(0.05, Math.min(1, params.velocityNorm ?? 0.78))
+        : 0;
+    const event: UserInputEvent = {
+      timestamp_ms: sessionTimestampMs,
+      type: params.type,
+      velocity_norm: vel,
+      source: hasMidi ? 'midi' : 'keyboard',
+      ...(hasMidi ? { midi_note: Math.round(params.midiNote!) } : {}),
+      ...(params.voice ? { voice: params.voice } : {}),
+    };
+    if (params.type === 'onset' && hasMidi) {
+      event.pitch_hz = 440 * Math.pow(2, (Math.round(params.midiNote!) - 69) / 12);
+      event.pitch_cents_off = 0;
+    }
+    this.inputListeners.forEach((cb) => cb(event));
+  }
+
+  playPreviewNote(midiNote: number, velocityNorm = 0.78): void {
+    if (typeof window === 'undefined') return;
+    if (!this.ctx) {
+      this.ctx = new AudioContext({ latencyHint: 'interactive' });
+    }
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const freq = 440 * Math.pow(2, (midiNote - 69) / 12);
+    const vel = Math.max(0.05, Math.min(1, velocityNorm));
+
+    // Clean metallophone tone: fundamental sine + metallic overtone 2.76x
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(0.0001, now);
+    master.gain.linearRampToValueAtTime(0.24 * vel, now + 0.004);
+    master.gain.exponentialRampToValueAtTime(0.0001, now + 0.65);
+
+    const osc1 = ctx.createOscillator();
+    osc1.type = 'sine';
+    osc1.frequency.setValueAtTime(freq, now);
+
+    const osc2 = ctx.createOscillator();
+    const g2 = ctx.createGain();
+    osc2.type = 'sine';
+    osc2.frequency.setValueAtTime(freq * 2.76, now);
+    g2.gain.setValueAtTime(0.18, now);
+    g2.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+
+    osc1.connect(master);
+    osc2.connect(g2);
+    g2.connect(master);
+    master.connect(ctx.destination);
+
+    osc1.start(now);
+    osc2.start(now);
+    osc1.stop(now + 0.68);
+    osc2.stop(now + 0.18);
+  }
+
   dispose(): void {
     this.isPlaying = false;
     this.waitModePaused = false;
@@ -2228,7 +2336,7 @@ class TauriAudioEngine implements IAudioEngine {
 
   async startSession(schedule: SessionSchedule): Promise<SessionTimingBounds> {
     await this.init();
-    this.speedFactor = Math.max(0.4, Math.min(1.2, schedule.speedFactor));
+    this.speedFactor = Math.max(0.4, Math.min(1.25, schedule.speedFactor));
     this.loopEnabled = schedule.loop.enabled;
     if (typeof schedule.twoHandMode === 'boolean') {
       this.setTwoHandMode(schedule.twoHandMode);
@@ -2310,15 +2418,24 @@ class TauriAudioEngine implements IAudioEngine {
 
   async startReferencePlayback(schedule: SessionSchedule): Promise<SessionTimingBounds> {
     await this.init();
-    this.speedFactor = Math.max(0.4, Math.min(1.2, schedule.speedFactor));
+    this.speedFactor = Math.max(0.4, Math.min(1.25, schedule.speedFactor));
+    this.loopEnabled = schedule.loop.enabled;
     const built = buildMetronomeSchedule(
       schedule.score,
       schedule.countInBeats,
       this.speedFactor,
       schedule.loop,
-      { subdivisionMode: schedule.subdivisionMode ?? schedule.subdivision }
+      {
+        subdivisionMode: schedule.subdivisionMode ?? schedule.subdivision,
+        muteBars: schedule.muteBars,
+      }
     );
-    const refEvents = buildReferenceSchedule(schedule.score, this.speedFactor, schedule.loop);
+    const refEvents = buildReferenceSchedule(
+      schedule.score,
+      this.speedFactor,
+      schedule.loop,
+      schedule.activeVoices
+    );
 
     this.countInDurationRealMs = built.countInDurationSec * 1000;
     this.countInBeatsTotal = built.countInEvents.length;
@@ -2814,6 +2931,39 @@ class TauriAudioEngine implements IAudioEngine {
       .init()
       .then(() => we.setBluetoothKeepAlive(enabled))
       .catch(() => undefined);
+  }
+
+  emitVirtualInput(params: {
+    type: 'onset' | 'release';
+    midiNote?: number;
+    voice?: string;
+    velocityNorm?: number;
+  }): void {
+    if (!this.isPlaying) return;
+    const snap = this.getClockSnapshot();
+    const hasMidi = typeof params.midiNote === 'number' && Number.isFinite(params.midiNote);
+    const vel =
+      params.type === 'onset'
+        ? Math.max(0.05, Math.min(1, params.velocityNorm ?? 0.78))
+        : 0;
+    const event: UserInputEvent = {
+      timestamp_ms: snap.sessionRealTimeMs,
+      type: params.type,
+      velocity_norm: vel,
+      source: hasMidi ? 'midi' : 'keyboard',
+      ...(hasMidi ? { midi_note: Math.round(params.midiNote!) } : {}),
+      ...(params.voice ? { voice: params.voice } : {}),
+    };
+    if (params.type === 'onset' && hasMidi) {
+      event.pitch_hz = 440 * Math.pow(2, (Math.round(params.midiNote!) - 69) / 12);
+      event.pitch_cents_off = 0;
+    }
+    this.inputListeners.forEach((cb) => cb(event));
+  }
+
+  playPreviewNote(midiNote: number, velocityNorm = 0.78): void {
+    const we = this.ensureStudioWebEngine();
+    we.playPreviewNote(midiNote, velocityNorm);
   }
 
   dispose(): void {

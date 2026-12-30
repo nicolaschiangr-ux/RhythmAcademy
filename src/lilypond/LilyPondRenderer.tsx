@@ -9,6 +9,7 @@ import {
 } from 'react';
 import type { EventJudgment, VisualFeedbackStatus } from '@rhythm-academy/judge-core';
 import type { VerovioRendererHandle } from '../verovio/VerovioRenderer';
+import type { LoopRange } from '../engine/AudioBridge';
 import { scorePctToChileanGrade } from '../gamification/eloAcademyStore';
 import { formatChileanGrade } from './lilypondCatalog';
 import type { LilyPondScoreEntry, RaManifestEvent } from './types';
@@ -30,6 +31,14 @@ interface SystemBand {
   bottomY: number;
 }
 
+interface LoopBandRect {
+  key: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface LilyPondRendererProps {
   entry: LilyPondScoreEntry;
   isPlaying: boolean;
@@ -41,10 +50,24 @@ export interface LilyPondRendererProps {
   chileanGradeEnabled: boolean;
   onToggleChileanGrade: (next: boolean) => void;
   lastScorePct?: number | null;
+  speedFactor: number;
+  onSpeedFactorChange: (next: number) => void;
+  loopEnabled: boolean;
+  loopStartMeasure: number;
+  loopEndMeasure: number;
+  availableMeasures: number[];
+  onLoopChange: (next: LoopRange) => void;
+  mutedVoices: string[];
+  soloVoice: string | null;
+  onToggleMuteVoice: (voice: string) => void;
+  onToggleSoloVoice: (voice: string) => void;
+  gapClickEnabled: boolean;
+  onToggleGapClick: (next: boolean) => void;
   className?: string;
 }
 
 const ZOOM_STEPS = [100, 125, 150, 175, 200] as const;
+const REHEARSAL_SPEED_PRESETS = [0.5, 0.75, 1.0, 1.25] as const;
 
 function escapeAttrValue(value: string): string {
   if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
@@ -86,6 +109,19 @@ function computeSystemBands(svgRoot: SVGSVGElement, svgRect: DOMRect): SystemBan
   }));
 }
 
+function resolveEffectiveVoiceSet(
+  voices: string[],
+  mutedVoices: string[],
+  soloVoice: string | null
+): Set<string> {
+  if (soloVoice && voices.includes(soloVoice)) {
+    return new Set([soloVoice]);
+  }
+  const mutedSet = new Set(mutedVoices);
+  const active = voices.filter((v) => !mutedSet.has(v));
+  return new Set(active);
+}
+
 export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRendererProps>(
   function LilyPondRenderer(
     {
@@ -99,6 +135,19 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
       chileanGradeEnabled,
       onToggleChileanGrade,
       lastScorePct,
+      speedFactor,
+      onSpeedFactorChange,
+      loopEnabled,
+      loopStartMeasure,
+      loopEndMeasure,
+      availableMeasures,
+      onLoopChange,
+      mutedVoices,
+      soloVoice,
+      onToggleMuteVoice,
+      onToggleSoloVoice,
+      gapClickEnabled,
+      onToggleGapClick,
       className,
     },
     ref
@@ -118,7 +167,16 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
     const [activeHalos, setActiveHalos] = useState<
       Array<{ raId: string; x: number; y: number; width: number; height: number }>
     >([]);
+    const [loopBands, setLoopBands] = useState<LoopBandRect[]>([]);
+    const [loopPickArmed, setLoopPickArmed] = useState<boolean>(false);
+    const [loopPickStart, setLoopPickStart] = useState<number | null>(null);
     const [mappedCount, setMappedCount] = useState<number>(0);
+
+    const voices = entry.manifest.score_meta.voices;
+    const effectiveVoices = useMemo(
+      () => resolveEffectiveVoiceSet(voices, mutedVoices, soloVoice),
+      [voices, mutedVoices, soloVoice]
+    );
 
     const eventById = useMemo(() => {
       const map = new Map<string, RaManifestEvent>();
@@ -127,6 +185,46 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
       }
       return map;
     }, [entry.manifest.events]);
+
+    const recomputeLoopBands = useCallback(() => {
+      if (!loopEnabled || anchorsRef.current.length === 0) {
+        setLoopBands([]);
+        return;
+      }
+      const lo = Math.min(loopStartMeasure, loopEndMeasure);
+      const hi = Math.max(loopStartMeasure, loopEndMeasure);
+      const bySystem = new Map<number, { minX: number; maxX: number; topY: number; bottomY: number }>();
+
+      for (const a of anchorsRef.current) {
+        if (a.event.measure < lo || a.event.measure > hi) continue;
+        const cur = bySystem.get(a.systemIndex);
+        if (!cur) {
+          bySystem.set(a.systemIndex, {
+            minX: a.x - 6,
+            maxX: a.x + a.width + 10,
+            topY: a.topY,
+            bottomY: a.bottomY,
+          });
+        } else {
+          cur.minX = Math.min(cur.minX, a.x - 6);
+          cur.maxX = Math.max(cur.maxX, a.x + a.width + 10);
+          cur.topY = Math.min(cur.topY, a.topY);
+          cur.bottomY = Math.max(cur.bottomY, a.bottomY);
+        }
+      }
+
+      const rects: LoopBandRect[] = [];
+      bySystem.forEach((b, sysIdx) => {
+        rects.push({
+          key: `loop-sys-${sysIdx}`,
+          x: Math.max(0, b.minX),
+          y: b.topY,
+          width: Math.max(18, b.maxX - b.minX),
+          height: Math.max(36, b.bottomY - b.topY),
+        });
+      });
+      setLoopBands(rects);
+    }, [loopEnabled, loopStartMeasure, loopEndMeasure]);
 
     const measureAnchors = useCallback(() => {
       const svgRoot = svgHostRef.current?.querySelector('svg');
@@ -181,7 +279,23 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
       );
       anchorsRef.current = measured;
       setMappedCount(measured.length);
-    }, [entry.manifest.events]);
+      recomputeLoopBands();
+    }, [entry.manifest.events, recomputeLoopBands]);
+
+    // Apply data-ra-muted attribute to silenced voice glyphs inside SVG
+    useEffect(() => {
+      const svgRoot = svgHostRef.current?.querySelector('svg');
+      if (!svgRoot) return;
+      const nodes = svgRoot.querySelectorAll('[data-ra-id]');
+      nodes.forEach((node) => {
+        const v = node.getAttribute('data-ra-voice') || '1';
+        if (voices.length >= 2 && !effectiveVoices.has(v)) {
+          node.setAttribute('data-ra-muted', 'true');
+        } else {
+          node.removeAttribute('data-ra-muted');
+        }
+      });
+    }, [entry.id, voices.length, effectiveVoices]);
 
     // Reset state & bind SVG click inspection whenever the active score changes
     useEffect(() => {
@@ -191,12 +305,19 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
       selectedIdRef.current = null;
       setSelectedEvent(null);
       setActiveHalos([]);
+      setLoopPickArmed(false);
+      setLoopPickStart(null);
 
       const frame = requestAnimationFrame(() => {
         measureAnchors();
       });
       return () => cancelAnimationFrame(frame);
     }, [entry.id, measureAnchors]);
+
+    // Recompute loop overlay when loop bounds change
+    useEffect(() => {
+      recomputeLoopBands();
+    }, [recomputeLoopBands]);
 
     // Re-measure anchor boxes on zoom or container resize
     useEffect(() => {
@@ -222,14 +343,12 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
       const svgRoot = svgHostRef.current?.querySelector('svg');
       if (!svgRoot) return;
 
-      // Remove stale active marks
       activeIdsRef.current.forEach((oldId) => {
         if (!nextIds.has(oldId)) {
           const el = findRaElement(svgRoot, oldId);
           el?.removeAttribute('data-ra-active');
         }
       });
-      // Add new active marks
       nextIds.forEach((id) => {
         if (!activeIdsRef.current.has(id)) {
           const el = findRaElement(svgRoot, id);
@@ -283,7 +402,7 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
           clearDomJudgments();
         },
         goToPage: () => {
-          // Pilot AOT bank renders crisp single-page landscape SVG
+          // AOT bank renders crisp single-page landscape SVG
         },
         setActiveEventIds: (eventIds: string[]) => {
           const svgRoot = svgHostRef.current?.querySelector('svg');
@@ -368,11 +487,12 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
           playhead.style.opacity = '0';
         }
 
-        // Diffed data-ra-id active event highlighting
+        // Diffed data-ra-id active event highlighting (omits muted voices)
         if (isPlaying && scoreTimeMs >= -8) {
           const nextActive = new Set<string>();
           for (const ev of entry.manifest.events) {
             if (ev.is_grace) continue;
+            if (voices.length >= 2 && !effectiveVoices.has(ev.voice || '1')) continue;
             if (scoreTimeMs >= ev.onset_ms - 10 && scoreTimeMs <= ev.release_ms + 30) {
               nextActive.add(ev.data_ra_id);
             }
@@ -409,13 +529,36 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
       return () => {
         if (rafId) cancelAnimationFrame(rafId);
       };
-    }, [isPlaying, getScoreTimeMs, onFrameTick, entry.manifest.events, applyActiveHighlights]);
+    }, [isPlaying, getScoreTimeMs, onFrameTick, entry.manifest.events, voices.length, effectiveVoices, applyActiveHighlights]);
 
     const handleSvgClick = (event: React.MouseEvent<HTMLDivElement>) => {
       const target = event.target as Element | null;
       const raNode = target?.closest?.('[data-ra-id]') ?? null;
       const svgRoot = svgHostRef.current?.querySelector('svg');
       if (!svgRoot) return;
+
+      // Clickable A-B measure loop selection directly on SVG
+      if (loopPickArmed && raNode) {
+        const raId = raNode.getAttribute('data-ra-id');
+        const clickedEv = raId ? eventById.get(raId) : null;
+        if (clickedEv) {
+          if (loopPickStart === null) {
+            setLoopPickStart(clickedEv.measure);
+            onLoopChange({
+              enabled: true,
+              startMeasure: clickedEv.measure,
+              endMeasure: Math.max(clickedEv.measure, loopEndMeasure),
+            });
+          } else {
+            const start = Math.min(loopPickStart, clickedEv.measure);
+            const end = Math.max(loopPickStart, clickedEv.measure);
+            onLoopChange({ enabled: true, startMeasure: start, endMeasure: end });
+            setLoopPickStart(null);
+            setLoopPickArmed(false);
+          }
+        }
+        return;
+      }
 
       if (selectedIdRef.current) {
         const prevEl = findRaElement(svgRoot, selectedIdRef.current);
@@ -442,6 +585,9 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
 
     const previewGrade =
       typeof lastScorePct === 'number' ? scorePctToChileanGrade(lastScorePct, 0.6) : null;
+    const effectiveBpm = Math.round(entry.manifest.score_meta.initial_bpm * speedFactor);
+    const minMeasure = availableMeasures[0] ?? 1;
+    const maxMeasure = availableMeasures[availableMeasures.length - 1] ?? entry.manifest.score_meta.total_measures;
 
     return (
       <div className={`score-sheet-wrapper lilypond-wrapper ${className ?? ''}`}>
@@ -528,6 +674,165 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
           </div>
         </div>
 
+        {/* Phase 3 Zero-Drift Rehearsal Controls Bar */}
+        <div className="ra-rehearsal-bar" role="group" aria-label="Controles de ensayo zero-drift">
+          <div className="ra-rehearsal-group">
+            <span className="ra-rehearsal-label">Tempo</span>
+            <input
+              type="range"
+              aria-label="Tempo de ensayo (50% a 125%)"
+              className="slider-editorial ra-speed-slider"
+              min={0.5}
+              max={1.25}
+              step={0.05}
+              disabled={isPlaying}
+              value={Math.max(0.5, Math.min(1.25, speedFactor))}
+              onChange={(e) => onSpeedFactorChange(Number(e.target.value))}
+            />
+            <span className="ra-rehearsal-readout tabular">
+              {Math.round(speedFactor * 100)}% · ♩={effectiveBpm}
+            </span>
+            <div className="speed-presets">
+              {REHEARSAL_SPEED_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  disabled={isPlaying}
+                  className={`chip-btn tabular ${Math.abs(speedFactor - preset) < 0.01 ? 'active' : ''}`}
+                  onClick={() => onSpeedFactorChange(preset)}
+                >
+                  {Math.round(preset * 100)}%
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="ra-rehearsal-group">
+            <button
+              type="button"
+              disabled={isPlaying}
+              className={`chip-btn ${loopEnabled ? 'active' : ''}`}
+              aria-pressed={loopEnabled}
+              onClick={() =>
+                onLoopChange({
+                  enabled: !loopEnabled,
+                  startMeasure: Math.min(loopStartMeasure, loopEndMeasure) || minMeasure,
+                  endMeasure: Math.max(loopStartMeasure, loopEndMeasure) || maxMeasure,
+                })
+              }
+            >
+              Bucle A–B
+            </button>
+            <select
+              aria-label="Compás inicial A"
+              className="select-editorial select-compact tabular"
+              disabled={isPlaying}
+              value={loopStartMeasure}
+              onChange={(e) => {
+                const nextStart = Number(e.target.value);
+                onLoopChange({
+                  enabled: true,
+                  startMeasure: nextStart,
+                  endMeasure: Math.max(nextStart, loopEndMeasure),
+                });
+              }}
+            >
+              {availableMeasures.map((m) => (
+                <option key={`lp-a-${m}`} value={m}>
+                  A: C.{m}
+                </option>
+              ))}
+            </select>
+            <span className="range-sep">–</span>
+            <select
+              aria-label="Compás final B"
+              className="select-editorial select-compact tabular"
+              disabled={isPlaying}
+              value={loopEndMeasure}
+              onChange={(e) => {
+                const nextEnd = Number(e.target.value);
+                onLoopChange({
+                  enabled: true,
+                  startMeasure: Math.min(loopStartMeasure, nextEnd),
+                  endMeasure: nextEnd,
+                });
+              }}
+            >
+              {availableMeasures.map((m) => (
+                <option key={`lp-b-${m}`} value={m}>
+                  B: C.{m}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={isPlaying}
+              className={`chip-btn ${loopPickArmed ? 'active' : ''}`}
+              aria-pressed={loopPickArmed}
+              title="Haz clic en 2 notas del SVG para fijar los compases A y B"
+              onClick={() => {
+                setLoopPickArmed((prev) => !prev);
+                setLoopPickStart(null);
+              }}
+            >
+              {loopPickArmed
+                ? loopPickStart === null
+                  ? 'Clic compás A…'
+                  : `A=C.${loopPickStart} · Clic B…`
+                : 'Marcar A–B en SVG'}
+            </button>
+          </div>
+
+          <div className="ra-rehearsal-group">
+            <button
+              type="button"
+              disabled={isPlaying}
+              className={`chip-btn ${gapClickEnabled ? 'active' : ''}`}
+              aria-pressed={gapClickEnabled}
+              title="Alterna 1 compás con clic y 1 compás en silencio para entrenar pulso interno (PulsoLab)"
+              onClick={() => onToggleGapClick(!gapClickEnabled)}
+            >
+              Gap-Click (1+1)
+            </button>
+          </div>
+
+          {voices.length >= 2 && (
+            <div className="ra-rehearsal-group ra-voice-controls" aria-label="Control por voz Mute y Solo">
+              <span className="ra-rehearsal-label">Voces</span>
+              {voices.map((v) => {
+                const isMuted = mutedVoices.includes(v);
+                const isSolo = soloVoice === v;
+                const audible = effectiveVoices.has(v);
+                return (
+                  <div key={v} className={`ra-voice-pill ${audible ? '' : 'is-silenced'}`}>
+                    <span>Voz {v}</span>
+                    <button
+                      type="button"
+                      disabled={isPlaying}
+                      className={`ra-ms-btn ${isMuted ? 'active-mute' : ''}`}
+                      aria-pressed={isMuted}
+                      title={`Silenciar Voz ${v}`}
+                      onClick={() => onToggleMuteVoice(v)}
+                    >
+                      M
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isPlaying}
+                      className={`ra-ms-btn ${isSolo ? 'active-solo' : ''}`}
+                      aria-pressed={isSolo}
+                      title={`Solo Voz ${v}`}
+                      onClick={() => onToggleSoloVoice(v)}
+                    >
+                      S
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
         {(untimedTrainingMode || chileanGradeEnabled) && (
           <div className="ra-pedagogy-strip">
             {untimedTrainingMode && (
@@ -558,11 +863,27 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
         <div className={`score-svg-stage ${zoomMode !== 'fit' ? 'is-zoomed' : ''}`}>
           <div
             ref={svgContainerRef}
-            className={`score-svg-container score-svg-lilypond ${cleanStandMode ? 'ra-clean-stand' : ''}`}
+            className={`score-svg-container score-svg-lilypond ${cleanStandMode ? 'ra-clean-stand' : ''} ${loopPickArmed ? 'ra-loop-pick-mode' : ''}`}
             style={zoomMode !== 'fit' ? { width: `${zoomMode}%`, minWidth: `${zoomMode}%` } : undefined}
             onClick={handleSvgClick}
           >
             <div ref={svgHostRef} dangerouslySetInnerHTML={{ __html: entry.svgMarkup }} />
+
+            {loopBands.length > 0 && (
+              <div className="ra-loop-layer" aria-hidden="true">
+                {loopBands.map((band) => (
+                  <div
+                    key={band.key}
+                    className="ra-loop-band"
+                    style={{
+                      transform: `translate3d(${band.x.toFixed(1)}px, ${band.y.toFixed(1)}px, 0)`,
+                      width: `${band.width.toFixed(1)}px`,
+                      height: `${band.height.toFixed(1)}px`,
+                    }}
+                  />
+                ))}
+              </div>
+            )}
 
             <div className="ra-halo-layer" aria-hidden="true">
               {activeHalos.map((halo) => (

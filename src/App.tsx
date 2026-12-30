@@ -31,6 +31,7 @@ import {
   type LoopRange,
   type MicCalibration,
   type MidiPortInfo,
+  filterScoreForVoices,
 } from './engine/AudioBridge';
 import type {
   CurriculumIndexItem,
@@ -204,13 +205,15 @@ const LIBRARY_OPTIONS: LibraryScoreOption[] = ALL_SCORES.map((s) => ({
 }));
 
 const PROFILES: DifficultyProfile[] = ['Estudiante', 'Académico', 'Conservatorio'];
-const SPEED_PRESETS = [0.5, 0.75, 1.0, 1.2];
+const SPEED_PRESETS = [0.5, 0.75, 1.0, 1.25];
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 
-type MutePresetKey = 'off' | '2_2' | '4_2' | 'random';
+type MutePresetKey = 'off' | '1_1' | '2_2' | '4_2' | 'random';
 
 function buildMuteBarsConfig(preset: MutePresetKey): MuteBarsConfig {
   switch (preset) {
+    case '1_1':
+      return { mode: 'periodic', playBars: 1, muteBars: 1 };
     case '2_2':
       return { mode: 'periodic', playBars: 2, muteBars: 2 };
     case '4_2':
@@ -333,6 +336,8 @@ export default function App() {
   const [practiceMode, setPracticeMode] = useState<PracticeMode>('a_tempo');
   const [subdivisionMode, setSubdivisionMode] = useState<SubdivisionMode>('off');
   const [mutePreset, setMutePreset] = useState<MutePresetKey>('off');
+  const [mutedVoices, setMutedVoices] = useState<string[]>([]);
+  const [soloVoice, setSoloVoice] = useState<string | null>(null);
   const [twoHandMode, setTwoHandMode] = useState<boolean>(false);
   const [melodicMode, setMelodicMode] = useState<boolean>(false);
   const [inputSource, setInputSource] = useState<InputSource>('keyboard');
@@ -631,6 +636,27 @@ export default function App() {
   const packLocked = activePack?.role_mode === 'assessment';
   const hasMelodicPitch = Boolean(scoreIr?.has_melodic_pitch);
 
+  const activeVoices = useMemo(() => {
+    const allVoices = scoreIr?.voices ?? [];
+    if (allVoices.length < 2) return undefined;
+    if (soloVoice && allVoices.includes(soloVoice)) return [soloVoice];
+    if (mutedVoices.length === 0) return undefined;
+    const muted = new Set(mutedVoices);
+    return allVoices.filter((v) => !muted.has(v));
+  }, [scoreIr, mutedVoices, soloVoice]);
+
+  const handleToggleMuteVoice = useCallback((voice: string) => {
+    setSoloVoice((prev) => (prev === voice ? null : prev));
+    setMutedVoices((prev) =>
+      prev.includes(voice) ? prev.filter((v) => v !== voice) : [...prev, voice]
+    );
+  }, []);
+
+  const handleToggleSoloVoice = useCallback((voice: string) => {
+    setSoloVoice((prev) => (prev === voice ? null : voice));
+    setMutedVoices((prev) => prev.filter((v) => v !== voice));
+  }, []);
+
   const availableMeasures = useMemo(
     () => (scoreIr ? getAvailableMeasures(scoreIr) : []),
     [scoreIr]
@@ -673,6 +699,8 @@ export default function App() {
     setReport(null);
     setWaitStatus(null);
     setLivePitch(null);
+    setMutedVoices([]);
+    setSoloVoice(null);
     setLiveBadge({ text: '— ms', status: 'neutral', detail: 'LISTO' });
     rendererRef.current?.clearJudgments();
 
@@ -937,10 +965,11 @@ export default function App() {
       endMeasure: Math.max(loopStartMeasure, loopEndMeasure),
     };
 
-    const scaledScore = projectScoreForSpeed(scoreIr, speedFactor, loop);
+    const filteredForVoices = filterScoreForVoices(scoreIr, activeVoices);
+    const scaledScore = projectScoreForSpeed(filteredForVoices, speedFactor, loop);
 
     if (practiceMode === 'wait_mode') {
-      const groups = buildWaitStepGroups(scoreIr);
+      const groups = buildWaitStepGroups(filteredForVoices);
       waitGroupsRef.current = groups;
       waitGroupIdxRef.current = 0;
       waitCompletedIdsRef.current.clear();
@@ -981,6 +1010,7 @@ export default function App() {
       muteBars: buildMuteBarsConfig(mutePreset),
       twoHandMode,
       melodicPitchEnabled: melodicMode && hasMelodicPitch,
+      activeVoices,
     });
 
     sessionEndRealMsRef.current = loop.enabled
@@ -1004,8 +1034,10 @@ export default function App() {
     practiceMode,
     subdivisionMode,
     mutePreset,
+    activeVoices,
     engine,
     metronomeMuted,
+    countInEnabled,
   ]);
 
   const handleListenExample = useCallback(async () => {
@@ -1039,9 +1071,10 @@ export default function App() {
       loop,
       metronomeMuted,
       subdivisionMode,
-      muteBars: buildMuteBarsConfig('off'),
+      muteBars: buildMuteBarsConfig(mutePreset),
       twoHandMode,
       melodicPitchEnabled: hasMelodicPitch,
+      activeVoices,
     });
 
     sessionEndRealMsRef.current =
@@ -1063,6 +1096,8 @@ export default function App() {
     speedFactor,
     metronomeMuted,
     subdivisionMode,
+    mutePreset,
+    activeVoices,
     twoHandMode,
     hasMelodicPitch,
     engine,
@@ -2106,7 +2141,7 @@ export default function App() {
                         id="speed-range"
                         type="range"
                         min={0.4}
-                        max={1.2}
+                        max={1.25}
                         step={0.05}
                         value={speedFactor}
                         disabled={isPlaying || packLocked}
@@ -2169,6 +2204,7 @@ export default function App() {
                             onChange={(e) => setMutePreset(e.target.value as MutePresetKey)}
                           >
                             <option value="off">Off</option>
+                            <option value="1_1">1+1 (Gap-Click)</option>
                             <option value="2_2">2+2</option>
                             <option value="4_2">4+2</option>
                             <option value="random">Aleatorio</option>
@@ -2485,6 +2521,23 @@ export default function App() {
               chileanGradeEnabled={chileanGradeEnabled}
               onToggleChileanGrade={setChileanGradeEnabled}
               lastScorePct={lastScorePct}
+              speedFactor={speedFactor}
+              onSpeedFactorChange={setSpeedFactor}
+              loopEnabled={loopEnabled}
+              loopStartMeasure={loopStartMeasure}
+              loopEndMeasure={loopEndMeasure}
+              availableMeasures={availableMeasures}
+              onLoopChange={(next) => {
+                setLoopEnabled(next.enabled);
+                setLoopStartMeasure(next.startMeasure);
+                setLoopEndMeasure(next.endMeasure);
+              }}
+              mutedVoices={mutedVoices}
+              soloVoice={soloVoice}
+              onToggleMuteVoice={handleToggleMuteVoice}
+              onToggleSoloVoice={handleToggleSoloVoice}
+              gapClickEnabled={mutePreset === '1_1'}
+              onToggleGapClick={(next) => setMutePreset(next ? '1_1' : 'off')}
             />
           ) : (
             <VerovioRenderer
