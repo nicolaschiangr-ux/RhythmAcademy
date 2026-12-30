@@ -21,10 +21,10 @@ import { createInitialPortfolioState } from '../src/portfolio/portfolioStore';
 
 describe('v4.1.0 — Calibrated 7-Axis Elo Academy, Ear-Candy DSP & AEC MusicXML Generator', () => {
   it('computes honest Elo updates (no inflationary floor), 6 sober mastery bands, and all 18 milestones', () => {
-    expect(ACADEMY_COURSES.length).toBe(6);
+    expect(ACADEMY_COURSES.length).toBe(8);
     expect(ELO_DOMAIN_ORDER.length).toBe(7);
     const totalNodes = ACADEMY_COURSES.reduce((sum, c) => sum + c.nodes.length, 0);
-    expect(totalNodes).toBe(24);
+    expect(totalNodes).toBe(29);
 
     // Sober mastery bands (preserving league IDs)
     expect(getEloLeague(1000)).toMatchObject({ id: 'bronce', title: 'Fundamentos' });

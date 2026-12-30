@@ -65,6 +65,10 @@ export function AcademyPathView({
   );
 
   const totalCrowns = Object.values(gamification.nodeProgress).reduce((acc, n) => acc + n.crowns, 0);
+  const maxTotalCrowns = useMemo(
+    () => ACADEMY_COURSES.reduce((acc, c) => acc + c.nodes.length * 3, 0),
+    []
+  );
   const lastDelta = gamification.eloHistory[gamification.eloHistory.length - 1]?.delta ?? 0;
 
   // XP level bar progress
@@ -178,7 +182,7 @@ export function AcademyPathView({
           </div>
           <div className="hero-pill crowns">
             <IconCrown size={15} filled />
-            <strong>{totalCrowns}/72</strong>
+            <strong>{totalCrowns}/{maxTotalCrowns}</strong>
             <span>Coronas</span>
           </div>
           <button

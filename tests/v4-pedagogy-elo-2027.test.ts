@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ACADEMY_COURSES,
   COMPETENCY_2027_LABELS,
   COMPETENCY_2027_MAPPING,
   CURRICULUM_STAGES_2027,
@@ -124,5 +125,32 @@ describe('Fase 1 Pedagogical Core — ES/EN Glossary (58/58), 7-Axis Elo & Plan 
     expect(scorePctToChileanGrade(80)).toBe(5.5);
     expect(scorePctToChileanGrade(100)).toBe(7.0);
     expect(scorePctToChileanGrade(120)).toBe(7.0);
+  });
+
+  it('separates 7th grade T1-T3 and updates 8th grade T2-T3 to the real 2027 curriculum focus', () => {
+    const g7t1 = ACADEMY_COURSES.find((c) => c.levelTag === '7° Básico · T1');
+    const g7t2 = ACADEMY_COURSES.find((c) => c.levelTag === '7° Básico · T2');
+    const g7t3 = ACADEMY_COURSES.find((c) => c.levelTag === '7° Básico · T3');
+    expect(g7t1).toBeTruthy();
+    expect(g7t2).toBeTruthy();
+    expect(g7t3).toBeTruthy();
+    expect(g7t1?.description).toContain('2/4, 3/4 y 4/4');
+    expect(g7t1?.description.toLowerCase()).toContain('lectura 1a');
+    expect(g7t2?.description.toLowerCase()).toContain('pentatónica en 3 líneas');
+    expect(g7t2?.description).toContain('6/8');
+    expect(g7t3?.description).toContain('3:2');
+    expect(g7t3?.description).toContain('Clave de Sol');
+    expect(g7t3?.description).toContain('ABA');
+
+    const g8t23 = ACADEMY_COURSES.find((c) => c.levelTag === '8° Básico · T2–T3');
+    expect(g8t23).toBeTruthy();
+    expect(g8t23?.title).toContain('Anatomía de la Canción');
+    expect(g8t23?.title).toContain('Lead Sheets');
+    expect(g8t23?.description).toContain('dórico/mixolidio');
+    expect(g8t23?.description).toContain('I–V–vi–IV');
+    expect(g8t23?.description).toContain('2ª voz en 3as');
+    expect(g8t23?.title).not.toContain('Temperamento Justo');
+    expect(g8t23?.description).not.toContain('Temperamento Justo');
+    expect(g8t23?.description).not.toContain('análisis de parciales');
   });
 });
