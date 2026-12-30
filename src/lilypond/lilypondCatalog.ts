@@ -1,5 +1,11 @@
+import type { EventJudgment } from '@rhythm-academy/judge-core';
 import { gcd, type Rational, type ScoreEvent, type ScoreIR } from '@rhythm-academy/score-compiler';
-import type { LilyPondScoreEntry, RaScoreManifest } from './types';
+import type { EloDomainAxis } from '../contracts/v4GamificationTypes';
+import type { LilyPondScoreEntry, RaManifestEvent, RaScoreManifest } from './types';
+
+export type LilyPondFeedbackKind = 'exact' | 'early' | 'late' | 'wrong-pitch' | 'missed';
+export type DictationMaskPreset = 'odd' | 'even_measures' | 'cadence' | 'manual';
+export type AuditMarkKind = 'pulse' | 'pitch' | 'reading';
 
 const SVG_MODULES = import.meta.glob<string>('../../assets/lilypond/compiled/*.svg', {
   query: '?raw',
@@ -146,4 +152,88 @@ export function findLilyPondScoreById(optionId: string): LilyPondScoreEntry | nu
 
 export function formatChileanGrade(grade: number): string {
   return grade.toFixed(1).replace('.', ',');
+}
+
+/**
+ * Maps an EventJudgment into the 5 sober WCAG 2.1 visual states drawn on
+ * LilyPond `data-ra-id` glyphs.
+ */
+export function classifyLilyPondFeedback(judgment: EventJudgment): LilyPondFeedbackKind {
+  if (judgment.timing_rating === 'miss' || judgment.actual_onset_ms === null) {
+    return 'missed';
+  }
+  if (judgment.errors.includes('pitch') || judgment.pitch_passed === false) {
+    return 'wrong-pitch';
+  }
+  if (judgment.visual_status === 'green') {
+    return 'exact';
+  }
+  if (judgment.timing_offset_ms !== null && judgment.timing_offset_ms < 0) {
+    return 'early';
+  }
+  return 'late';
+}
+
+/**
+ * Resolves the orthogonal 7-axis Elo domain corresponding to a compiled
+ * LilyPond 2027 AOT score.
+ */
+export function resolveLilyPondEloDomain(entry: LilyPondScoreEntry): EloDomainAxis {
+  const id = entry.id;
+  if (id.startsWith('01_')) return 'pulse';
+  if (id.startsWith('02_')) return 'subdivision';
+  if (id.startsWith('03_')) return 'polyphony';
+  if (id.startsWith('04_')) return 'intonation';
+  if (id.startsWith('05_')) return 'polyphony';
+  if (id.startsWith('06_')) return 'sight_reading';
+  if (id.startsWith('07_')) return 'sight_reading';
+  if (id.startsWith('08_')) return 'dynamics';
+  if (id.startsWith('09_')) return 'subdivision';
+  return 'sight_reading';
+}
+
+/**
+ * Computes which `data-ra-id` note events should be masked in Diagnostic /
+ * Dictation mode without recompiling the `.ly` source.
+ */
+export function computeDictationMaskIds(
+  events: RaManifestEvent[],
+  preset: DictationMaskPreset
+): Set<string> {
+  const notes = events.filter((ev) => !ev.is_rest && !ev.is_grace);
+  const masked = new Set<string>();
+  if (preset === 'manual' || notes.length === 0) {
+    return masked;
+  }
+
+  if (preset === 'odd') {
+    notes.forEach((ev, idx) => {
+      if (idx % 2 === 1) {
+        masked.add(ev.data_ra_id);
+      }
+    });
+    return masked;
+  }
+
+  if (preset === 'even_measures') {
+    for (const ev of notes) {
+      if (ev.measure % 2 === 0) {
+        masked.add(ev.data_ra_id);
+      }
+    }
+    return masked;
+  }
+
+  if (preset === 'cadence') {
+    const maxMeasure = notes.reduce((acc, ev) => Math.max(acc, ev.measure), 1);
+    const startMeasure = Math.max(1, maxMeasure - 1);
+    for (const ev of notes) {
+      if (ev.measure >= startMeasure) {
+        masked.add(ev.data_ra_id);
+      }
+    }
+    return masked;
+  }
+
+  return masked;
 }

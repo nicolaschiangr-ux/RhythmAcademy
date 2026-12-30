@@ -2,6 +2,8 @@ import {
   PROFILE_WINDOWS,
   type PedagogicalReport,
 } from '@rhythm-academy/judge-core';
+import { scorePctToChileanGrade } from '../gamification/eloAcademyStore';
+import { formatChileanGrade } from '../lilypond/lilypondCatalog';
 import type { StudentSubmissionJSON } from '../contracts/v2Types';
 import type {
   SubmissionReceipt,
@@ -46,6 +48,7 @@ export function reportToJSON(
     student_name: meta?.studentName?.trim() ?? '',
     student_course: meta?.studentCourse?.trim() ?? '',
     speed_pct: meta?.speedFactor !== undefined ? Math.round(meta.speedFactor * 100) : 100,
+    chilean_grade_60: scorePctToChileanGrade(report.total_score, 0.6),
     report,
   };
   return JSON.stringify(payload, null, 2);
@@ -356,6 +359,7 @@ export function buildEditorialReportHTML(
     <div class="kpi">
       <div class="kpi-label">Puntaje Absoluto</div>
       <div class="kpi-val">${report.total_score.toFixed(1)}<span style="font-size:12px;color:#5C5C5C">/100</span></div>
+      <div style="font-size:11px;color:#5C5C5C;margin-top:2px;">Nota (60%): ${formatChileanGrade(scorePctToChileanGrade(report.total_score, 0.6))}</div>
     </div>
     <div class="kpi">
       <div class="kpi-label">Precisión Centrada</div>

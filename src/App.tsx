@@ -49,10 +49,12 @@ import {
   type VerovioRendererHandle,
 } from './verovio/VerovioRenderer';
 import { LilyPondRenderer } from './lilypond/LilyPondRenderer';
+import { VirtualMetallophone25 } from './lilypond/VirtualMetallophone25';
 import {
   LILYPOND_SCORES,
   findLilyPondScoreById,
   formatChileanGrade,
+  resolveLilyPondEloDomain,
 } from './lilypond/lilypondCatalog';
 import { scorePctToChileanGrade } from './gamification/eloAcademyStore';
 import type { LilyPondScoreEntry } from './lilypond/types';
@@ -315,6 +317,9 @@ export default function App() {
   const waitGroupIdxRef = useRef<number>(0);
   const waitCompletedIdsRef = useRef<Set<string>>(new Set());
   const waitPausedAtIdxRef = useRef<number>(-1);
+  const waitJudgmentsRef = useRef<EventJudgment[]>([]);
+  const waitWrongAttemptsRef = useRef<number>(0);
+  const waitHadErrorForEventRef = useRef<Set<string>>(new Set());
   const activeRefBadgeKeyRef = useRef<string>('');
   const activeScoreRef = useRef<ScoreIR | null>(null);
 
@@ -326,6 +331,18 @@ export default function App() {
   const [untimedTrainingMode, setUntimedTrainingMode] = useState<boolean>(true);
   const [chileanGradeEnabled, setChileanGradeEnabled] = useState<boolean>(false);
   const [lastScorePct, setLastScorePct] = useState<number | null>(null);
+  const [metallophoneOpen, setMetallophoneOpen] = useState<boolean>(false);
+  const [metallophoneKeyboardEnabled, setMetallophoneKeyboardEnabled] = useState<boolean>(false);
+  const [activeScoreMidis, setActiveScoreMidis] = useState<number[]>([]);
+  const [expectedWaitMidis, setExpectedWaitMidis] = useState<number[]>([]);
+  const [lastMetallophoneFeedback, setLastMetallophoneFeedback] = useState<{
+    midi: number;
+    status: 'exact' | 'attention' | 'error';
+  } | null>(null);
+  const [revealedMidiSignal, setRevealedMidiSignal] = useState<{
+    midi: number;
+    seq: number;
+  } | null>(null);
   const [scoreIr, setScoreIr] = useState<ScoreIR | null>(null);
   const [rawXml, setRawXml] = useState<string | null>(null);
   const [scoreError, setScoreError] = useState<string | null>(null);
@@ -406,6 +423,10 @@ export default function App() {
   const [streaksState, setStreaksState] = useState<PersistedStreaksState>(() =>
     loadStreaksState()
   );
+  const streakPayload = useMemo(
+    () => buildPracticeStreakPayload(streaksState),
+    [streaksState]
+  );
   const practiceSessionStartAudioSecRef = useRef<number | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -442,8 +463,13 @@ export default function App() {
   const handleCompleteMissionOrScore = useCallback(
     (scorePct: number, label: string, domainOverride?: AcademyMissionNode['domain']) => {
       const targetNode = activeMission;
-      const domain = domainOverride ?? targetNode?.domain ?? 'pulse';
+      const domain =
+        domainOverride ??
+        (activeLilyPondScore ? resolveLilyPondEloDomain(activeLilyPondScore) : null) ??
+        targetNode?.domain ??
+        'pulse';
       const challengeElo = targetNode?.challengeElo ?? 1120;
+      const gradeLabel = formatChileanGrade(scorePctToChileanGrade(scorePct, 0.6));
       setGamification((prev) => {
         const outcome = recordMissionOrPerformanceResult(prev, {
           nodeId: targetNode?.id,
@@ -458,22 +484,24 @@ export default function App() {
         if (outcome.rankedUp) {
           earCandy.playEloRankUp();
           showToast(
-            `¡Ascenso a ${outcome.newLeague.title}! ${outcome.eloDelta >= 0 ? '+' : ''}${outcome.eloDelta} ELO · +${outcome.xpGained} XP`
+            `¡Ascenso a ${outcome.newLeague.title}! Nota ${gradeLabel} · ${outcome.eloDelta >= 0 ? '+' : ''}${outcome.eloDelta} ELO · +${outcome.xpGained} XP`
           );
         } else if (outcome.newCrowns > 0) {
           earCandy.playCrownAward(outcome.newCrowns as 1 | 2 | 3);
           showToast(
-            `¡${outcome.newCrowns} Corona${outcome.newCrowns > 1 ? 's' : ''}! ${outcome.eloDelta >= 0 ? '+' : ''}${outcome.eloDelta} ELO · +${outcome.xpGained} XP`
+            `¡${outcome.newCrowns} Corona${outcome.newCrowns > 1 ? 's' : ''}! Nota ${gradeLabel} · ${outcome.eloDelta >= 0 ? '+' : ''}${outcome.eloDelta} ELO · +${outcome.xpGained} XP`
           );
         } else {
           earCandy.playGentleNudge();
-          showToast(`Práctica registrada (${Math.round(scorePct)}%). +${outcome.xpGained} XP`);
+          showToast(
+            `Práctica (${Math.round(scorePct)}% · Nota ${gradeLabel}). ${outcome.eloDelta >= 0 ? '+' : ''}${outcome.eloDelta} ELO · +${outcome.xpGained} XP`
+          );
         }
         return outcome.state;
       });
       if (targetNode) setActiveMission(null);
     },
-    [activeMission, showToast]
+    [activeMission, activeLilyPondScore, streakPayload.current_streak_days, showToast]
   );
 
   const handleLaunchMission = useCallback((node: AcademyMissionNode) => {
@@ -556,11 +584,6 @@ export default function App() {
       return next;
     });
   }, []);
-
-  const streakPayload = useMemo(
-    () => buildPracticeStreakPayload(streaksState),
-    [streaksState]
-  );
 
   // Phase 3: Classroom Cloud & Dual-Role state
   const buildRole = useMemo(() => getAppRole(), []);
@@ -701,6 +724,9 @@ export default function App() {
     setLivePitch(null);
     setMutedVoices([]);
     setSoloVoice(null);
+    setActiveScoreMidis([]);
+    setExpectedWaitMidis([]);
+    setLastMetallophoneFeedback(null);
     setLiveBadge({ text: '— ms', status: 'neutral', detail: 'LISTO' });
     rendererRef.current?.clearJudgments();
 
@@ -781,9 +807,11 @@ export default function App() {
       setCountInDisplay(0);
       setWaitStatus(null);
       setActiveBeatInfo({ index: -1, accent: 'weak' });
+      setExpectedWaitMidis([]);
       rendererRef.current?.setActiveEventIds([]);
 
-      if (judgeRef.current && !isReferenceRef.current) {
+      const wasRef = isReferenceRef.current;
+      if (judgeRef.current && !wasRef) {
         const finalReport = judgeRef.current.finalize();
         if (finalReport.events.length > 0) {
           rendererRef.current?.applyJudgments(finalReport.events);
@@ -794,12 +822,143 @@ export default function App() {
           setReport(finalReport);
           handleCompleteMissionOrScore(
             finalReport.total_score,
-            activeScoreRef.current?.metadata.title || 'Sesión'
+            activeScoreRef.current?.metadata.title || 'Sesión',
+            activeLilyPondScore ? resolveLilyPondEloDomain(activeLilyPondScore) : undefined
           );
         }
+      } else if (
+        openReport &&
+        !wasRef &&
+        waitGroupsRef.current.length > 0 &&
+        waitJudgmentsRef.current.length > 0
+      ) {
+        // Build pedagogical report from interactive untimed Wait Mode pass
+        const allExpected = waitGroupsRef.current.flatMap((g) => g.events);
+        const judgedById = new Map(waitJudgmentsRef.current.map((j) => [j.event_id, j]));
+        const eventsOut: EventJudgment[] = allExpected.map((ev) => {
+          const existing = judgedById.get(ev.id);
+          if (existing) return existing;
+          return {
+            event_id: ev.id,
+            xml_id: ev.xml_id,
+            tied_xml_ids: ev.tied_xml_ids ?? [],
+            measure: ev.measure,
+            unrolled_measure: ev.unrolled_measure,
+            expected_onset_ms: ev.onset_ms,
+            expected_release_ms: ev.release_ms,
+            expected_duration_ms: Math.max(10, ev.release_ms - ev.onset_ms),
+            actual_onset_ms: null,
+            actual_release_ms: null,
+            actual_duration_ms: null,
+            timing_offset_ms: null,
+            timing_rating: 'miss',
+            gate_ratio: null,
+            expected_gate_range: null,
+            articulations: ev.articulations,
+            articulation_passed: false,
+            expected_dynamic_level: ev.expected_dynamic.level,
+            expected_dynamic_norm: ev.expected_dynamic.norm,
+            expected_ramp: ev.expected_dynamic.ramp,
+            actual_velocity_norm: null,
+            dynamics_passed: true,
+            visual_status: 'red',
+            errors: ['timing'],
+            voice: ev.voice,
+            expected_midi: ev.pitch?.midi ?? null,
+          };
+        });
+        const totalEvents = Math.max(1, eventsOut.length);
+        const hitEvents = eventsOut.filter((e) => e.timing_rating !== 'miss').length;
+        const perfectEvents = eventsOut.filter((e) => e.visual_status === 'green').length;
+        const missedEvents = eventsOut.length - hitEvents;
+        const pitchErrors = eventsOut.filter((e) => e.errors.includes('pitch')).length;
+        const totalScore = Math.round(((perfectEvents + (hitEvents - perfectEvents) * 0.55) / totalEvents) * 1000) / 10;
+        const grade60 = formatChileanGrade(scorePctToChileanGrade(totalScore, 0.6));
+
+        const byMeasure = new Map<number, EventJudgment[]>();
+        for (const ev of eventsOut) {
+          const list = byMeasure.get(ev.unrolled_measure) ?? [];
+          list.push(ev);
+          byMeasure.set(ev.unrolled_measure, list);
+        }
+        const measureBreakdown = Array.from(byMeasure.entries())
+          .sort((a, b) => a[0] - b[0])
+          .map(([m, evs]) => {
+            const mHit = evs.filter((e) => e.timing_rating !== 'miss').length;
+            const mPerf = evs.filter((e) => e.visual_status === 'green').length;
+            return {
+              measure: m,
+              unrolled_measure: m,
+              total_events: evs.length,
+              hit_events: mHit,
+              perfect_events: mPerf,
+              accuracy_pct: Math.round((mHit / Math.max(1, evs.length)) * 100),
+              mean_offset_ms: 0,
+              ghost_notes: 0,
+            };
+          });
+
+        const untimedReport: PedagogicalReport = {
+          profile,
+          evaluate_dynamics: false,
+          total_events: eventsOut.length,
+          hit_events: hitEvents,
+          missed_events: missedEvents,
+          perfect_events: perfectEvents,
+          good_events: hitEvents - perfectEvents,
+          acceptable_events: 0,
+          total_score: totalScore,
+          centered_score: totalScore,
+          mean_offset_ms: 0,
+          std_dev_ms: 0,
+          pure_consistency_sd_ms: 0,
+          tendency: 'balanced',
+          measure_breakdown: measureBreakdown,
+          error_counts: {
+            timing: missedEvents,
+            articulation_duration: 0,
+            dynamics: 0,
+            ghost_note: 0,
+            pitch: pitchErrors,
+          },
+          events: eventsOut,
+          ghost_notes: [],
+          structural_errors: [],
+          voice_breakdown: {},
+          pitch_summary: hasMelodicPitch
+            ? {
+                evaluated_events: hitEvents,
+                pitch_hit_events: hitEvents - pitchErrors,
+                pitch_accuracy_pct:
+                  hitEvents > 0
+                    ? Math.round(((hitEvents - pitchErrors) / hitEvents) * 1000) / 10
+                    : 0,
+                mean_cents_error: 0,
+                abs_cents_error: 0,
+              }
+            : null,
+          diagnostic_summary: `Práctica guiada sin cronómetro: ${hitEvents}/${eventsOut.length} notas ejecutadas (${waitWrongAttemptsRef.current} reintento(s)). Nota equivalente (60%): ${grade60}.`,
+        };
+
+        rendererRef.current?.applyJudgments(eventsOut);
+        setLastScorePct(totalScore);
+        recordReportToHistory(untimedReport, activeScoreRef.current?.metadata.title || 'Sesión guiada');
+        setReport(untimedReport);
+        handleCompleteMissionOrScore(
+          totalScore,
+          activeScoreRef.current?.metadata.title || 'Sesión guiada',
+          activeLilyPondScore ? resolveLilyPondEloDomain(activeLilyPondScore) : undefined
+        );
       }
     },
-    [engine, recordReportToHistory]
+    [
+      engine,
+      profile,
+      hasMelodicPitch,
+      activeLilyPondScore,
+      recordReportToHistory,
+      handleCompleteMissionOrScore,
+    ]
   );
 
   // Wire live input, beat, pitch, and reference-end events
@@ -807,8 +966,11 @@ export default function App() {
     const unsubInput = engine.onInputEvent((ev) => {
       if (!isPlayingRef.current || isReferenceRef.current) return;
 
-      // Wait Mode step evaluation
-      if (practiceMode === 'wait_mode') {
+      // Wait Mode step evaluation (supports keyboard, MIDI, mic, and Virtual Metallophone 25)
+      const effectiveWaitMode =
+        practiceMode === 'wait_mode' ||
+        (Boolean(activeLilyPondScore) && untimedTrainingMode);
+      if (effectiveWaitMode) {
         if (ev.type !== 'onset') return;
         const groups = waitGroupsRef.current;
         const groupIdx = waitGroupIdxRef.current;
@@ -819,9 +981,14 @@ export default function App() {
         );
         if (pending.length === 0) return;
 
+        const shouldCheckPitch =
+          melodicMode &&
+          hasMelodicPitch &&
+          (ev.source !== 'keyboard' || ev.midi_note !== undefined);
+
         const res = evaluateWaitStep(pending, ev, {
-          twoHandMode,
-          evaluatePitch: melodicMode && hasMelodicPitch,
+          twoHandMode: ev.source === 'midi' && !twoHandMode ? false : twoHandMode,
+          evaluatePitch: shouldCheckPitch,
           pitchAcceptableCents: 50,
         });
 
@@ -829,34 +996,45 @@ export default function App() {
           waitCompletedIdsRef.current.add(res.matched_event_id);
           const matchedEv = pending.find((item) => item.id === res.matched_event_id);
           if (matchedEv) {
-            rendererRef.current?.applyJudgments([
-              {
-                event_id: matchedEv.id,
-                xml_id: matchedEv.xml_id,
-                tied_xml_ids: matchedEv.tied_xml_ids ?? [],
-                measure: matchedEv.measure,
-                unrolled_measure: matchedEv.unrolled_measure,
-                expected_onset_ms: matchedEv.onset_ms,
-                expected_release_ms: matchedEv.release_ms,
-                expected_duration_ms: matchedEv.release_ms - matchedEv.onset_ms,
-                actual_onset_ms: ev.timestamp_ms,
-                actual_release_ms: null,
-                actual_duration_ms: null,
-                timing_offset_ms: 0,
-                timing_rating: 'perfect',
-                gate_ratio: null,
-                expected_gate_range: null,
-                articulations: matchedEv.articulations,
-                articulation_passed: true,
-                expected_dynamic_level: matchedEv.expected_dynamic.level,
-                expected_dynamic_norm: matchedEv.expected_dynamic.norm,
-                expected_ramp: matchedEv.expected_dynamic.ramp,
-                actual_velocity_norm: ev.velocity_norm,
-                dynamics_passed: true,
-                visual_status: 'green',
-                errors: [],
-              },
-            ]);
+            const hadError = waitHadErrorForEventRef.current.has(matchedEv.id);
+            const judgment: EventJudgment = {
+              event_id: matchedEv.id,
+              xml_id: matchedEv.xml_id,
+              tied_xml_ids: matchedEv.tied_xml_ids ?? [],
+              measure: matchedEv.measure,
+              unrolled_measure: matchedEv.unrolled_measure,
+              expected_onset_ms: matchedEv.onset_ms,
+              expected_release_ms: matchedEv.release_ms,
+              expected_duration_ms: matchedEv.release_ms - matchedEv.onset_ms,
+              actual_onset_ms: ev.timestamp_ms,
+              actual_release_ms: null,
+              actual_duration_ms: null,
+              timing_offset_ms: 0,
+              timing_rating: hadError ? 'good' : 'perfect',
+              gate_ratio: null,
+              expected_gate_range: null,
+              articulations: matchedEv.articulations,
+              articulation_passed: true,
+              expected_dynamic_level: matchedEv.expected_dynamic.level,
+              expected_dynamic_norm: matchedEv.expected_dynamic.norm,
+              expected_ramp: matchedEv.expected_dynamic.ramp,
+              actual_velocity_norm: ev.velocity_norm,
+              dynamics_passed: true,
+              visual_status: hadError ? 'yellow' : 'green',
+              errors: hadError ? ['pitch'] : [],
+              voice: matchedEv.voice,
+              expected_midi: matchedEv.pitch?.midi ?? null,
+              actual_midi: ev.midi_note ?? null,
+              pitch_passed: !hadError,
+            };
+            waitJudgmentsRef.current.push(judgment);
+            rendererRef.current?.applyJudgments([judgment]);
+            if (ev.midi_note !== undefined) {
+              setLastMetallophoneFeedback({
+                midi: ev.midi_note,
+                status: hadError ? 'attention' : 'exact',
+              });
+            }
           }
 
           const allDone = currentGroup.events.every((item) =>
@@ -872,13 +1050,25 @@ export default function App() {
             rendererRef.current?.setActiveEventIds(
               nextGroup ? nextGroup.events.map((item) => item.id) : []
             );
+            setExpectedWaitMidis(
+              nextGroup
+                ? nextGroup.events
+                    .map((item) => item.pitch?.midi)
+                    .filter((m): m is number => typeof m === 'number')
+                : []
+            );
             if (!nextGroup) {
               setWaitStatus({ message: 'Obra completada paso a paso.', isError: false });
-              void handleStop(false);
+              void handleStop(Boolean(activeLilyPondScore));
             }
           } else {
             const rem = currentGroup.events.filter(
               (item) => !waitCompletedIdsRef.current.has(item.id)
+            );
+            setExpectedWaitMidis(
+              rem
+                .map((item) => item.pitch?.midi)
+                .filter((m): m is number => typeof m === 'number')
             );
             setWaitStatus({
               message: `Falta voz ${rem.map((r) => r.voice).join(', ')}`,
@@ -886,6 +1076,14 @@ export default function App() {
             });
           }
         } else {
+          waitWrongAttemptsRef.current += 1;
+          pending.forEach((p) => waitHadErrorForEventRef.current.add(p.id));
+          if (ev.midi_note !== undefined) {
+            setLastMetallophoneFeedback({
+              midi: ev.midi_note,
+              status: 'error',
+            });
+          }
           const reasonLabel =
             res.reason === 'wrong_voice'
               ? 'Voz equivocada (F Izq · J Der)'
@@ -943,7 +1141,17 @@ export default function App() {
       unsubPitch();
       unsubRefEnd();
     };
-  }, [engine, profile, practiceMode, twoHandMode, melodicMode, hasMelodicPitch, handleStop]);
+  }, [
+    engine,
+    profile,
+    practiceMode,
+    activeLilyPondScore,
+    untimedTrainingMode,
+    twoHandMode,
+    melodicMode,
+    hasMelodicPitch,
+    handleStop,
+  ]);
 
   const handleStart = useCallback(async () => {
     if (!scoreIr) return;
@@ -959,8 +1167,11 @@ export default function App() {
       detail: practiceMode === 'wait_mode' ? 'PASO A PASO' : 'CONTEO',
     });
 
+    const useUntimedWait =
+      practiceMode === 'wait_mode' ||
+      (Boolean(activeLilyPondScore) && untimedTrainingMode);
     const loop: LoopRange = {
-      enabled: practiceMode === 'a_tempo' && loopEnabled,
+      enabled: !useUntimedWait && loopEnabled,
       startMeasure: Math.min(loopStartMeasure, loopEndMeasure),
       endMeasure: Math.max(loopStartMeasure, loopEndMeasure),
     };
@@ -968,21 +1179,36 @@ export default function App() {
     const filteredForVoices = filterScoreForVoices(scoreIr, activeVoices);
     const scaledScore = projectScoreForSpeed(filteredForVoices, speedFactor, loop);
 
-    if (practiceMode === 'wait_mode') {
+    if (useUntimedWait) {
       const groups = buildWaitStepGroups(filteredForVoices);
       waitGroupsRef.current = groups;
       waitGroupIdxRef.current = 0;
       waitCompletedIdsRef.current.clear();
       waitPausedAtIdxRef.current = -1;
+      waitJudgmentsRef.current = [];
+      waitWrongAttemptsRef.current = 0;
+      waitHadErrorForEventRef.current.clear();
+      setLastMetallophoneFeedback(null);
       judgeRef.current = null;
       if (groups.length > 0) {
         rendererRef.current?.setActiveEventIds(groups[0].events.map((e) => e.id));
+        setExpectedWaitMidis(
+          groups[0].events
+            .map((e) => e.pitch?.midi)
+            .filter((m): m is number => typeof m === 'number')
+        );
         setWaitStatus({
           message: `Toca el primer paso (${groups[0].events.map((e) => (e.pitch ? midiToNoteLabel(e.pitch.midi) : `Voz ${e.voice}`)).join(' + ')})`,
           isError: false,
         });
       }
+      if (activeLilyPondScore && hasMelodicPitch) {
+        setMetallophoneOpen(true);
+      }
     } else {
+      waitGroupsRef.current = [];
+      waitJudgmentsRef.current = [];
+      setExpectedWaitMidis([]);
       const judge = createLiveJudge(scaledScore, {
         profile,
         evaluateDynamics,
@@ -996,7 +1222,7 @@ export default function App() {
 
     activeLoopIterRef.current = 0;
     const countInBeats =
-      practiceMode === 'wait_mode' || !countInEnabled
+      useUntimedWait || !countInEnabled
         ? 0
         : computeCountInBeats(scoreIr);
 
@@ -1005,7 +1231,7 @@ export default function App() {
       speedFactor,
       countInBeats,
       loop,
-      metronomeMuted: practiceMode === 'wait_mode' ? true : metronomeMuted,
+      metronomeMuted: useUntimedWait ? true : metronomeMuted,
       subdivisionMode,
       muteBars: buildMuteBarsConfig(mutePreset),
       twoHandMode,
@@ -1032,6 +1258,8 @@ export default function App() {
     melodicMode,
     hasMelodicPitch,
     practiceMode,
+    activeLilyPondScore,
+    untimedTrainingMode,
     subdivisionMode,
     mutePreset,
     activeVoices,
@@ -1167,7 +1395,10 @@ export default function App() {
       }
 
       // Wait Mode clock freeze at next expected event group
-      if (practiceMode === 'wait_mode') {
+      const effectiveWaitMode =
+        practiceMode === 'wait_mode' ||
+        (Boolean(activeLilyPondScore) && untimedTrainingMode);
+      if (effectiveWaitMode) {
         const groups = waitGroupsRef.current;
         const idx = waitGroupIdxRef.current;
         if (idx < groups.length) {
@@ -1176,6 +1407,11 @@ export default function App() {
             waitPausedAtIdxRef.current = idx;
             engine.setWaitModePaused(true, target.onsetMs);
             rendererRef.current?.setActiveEventIds(target.events.map((e) => e.id));
+            setExpectedWaitMidis(
+              target.events
+                .map((e) => e.pitch?.midi)
+                .filter((m): m is number => typeof m === 'number')
+            );
             setWaitStatus({
               message: `Esperando: ${target.events.map((e) => (e.pitch ? midiToNoteLabel(e.pitch.midi) : `Voz ${e.voice}`)).join(' + ')}`,
               isError: false,
@@ -1207,7 +1443,16 @@ export default function App() {
         void handleStop(true);
       }
     },
-    [engine, loopEnabled, profile, practiceMode, handleStop, countInDisplay]
+    [
+      engine,
+      loopEnabled,
+      profile,
+      practiceMode,
+      activeLilyPondScore,
+      untimedTrainingMode,
+      handleStop,
+      countInDisplay,
+    ]
   );
 
   // Global keyboard shortcuts (R reset, Esc stop/close)
@@ -2509,36 +2754,73 @@ export default function App() {
           )}
 
           {activeLilyPondScore ? (
-            <LilyPondRenderer
-              ref={rendererRef}
-              entry={activeLilyPondScore}
-              isPlaying={isPlaying}
-              getScoreTimeMs={getScoreTimeMs}
-              onFrameTick={handleFrameTick}
-              classroomMode={classroomMode}
-              untimedTrainingMode={untimedTrainingMode}
-              onToggleUntimedTraining={setUntimedTrainingMode}
-              chileanGradeEnabled={chileanGradeEnabled}
-              onToggleChileanGrade={setChileanGradeEnabled}
-              lastScorePct={lastScorePct}
-              speedFactor={speedFactor}
-              onSpeedFactorChange={setSpeedFactor}
-              loopEnabled={loopEnabled}
-              loopStartMeasure={loopStartMeasure}
-              loopEndMeasure={loopEndMeasure}
-              availableMeasures={availableMeasures}
-              onLoopChange={(next) => {
-                setLoopEnabled(next.enabled);
-                setLoopStartMeasure(next.startMeasure);
-                setLoopEndMeasure(next.endMeasure);
-              }}
-              mutedVoices={mutedVoices}
-              soloVoice={soloVoice}
-              onToggleMuteVoice={handleToggleMuteVoice}
-              onToggleSoloVoice={handleToggleSoloVoice}
-              gapClickEnabled={mutePreset === '1_1'}
-              onToggleGapClick={(next) => setMutePreset(next ? '1_1' : 'off')}
-            />
+            <>
+              <LilyPondRenderer
+                ref={rendererRef}
+                entry={activeLilyPondScore}
+                isPlaying={isPlaying}
+                getScoreTimeMs={getScoreTimeMs}
+                onFrameTick={handleFrameTick}
+                classroomMode={classroomMode}
+                untimedTrainingMode={untimedTrainingMode}
+                onToggleUntimedTraining={setUntimedTrainingMode}
+                chileanGradeEnabled={chileanGradeEnabled}
+                onToggleChileanGrade={setChileanGradeEnabled}
+                lastScorePct={lastScorePct}
+                speedFactor={speedFactor}
+                onSpeedFactorChange={setSpeedFactor}
+                loopEnabled={loopEnabled}
+                loopStartMeasure={loopStartMeasure}
+                loopEndMeasure={loopEndMeasure}
+                availableMeasures={availableMeasures}
+                onLoopChange={(next) => {
+                  setLoopEnabled(next.enabled);
+                  setLoopStartMeasure(next.startMeasure);
+                  setLoopEndMeasure(next.endMeasure);
+                }}
+                mutedVoices={mutedVoices}
+                soloVoice={soloVoice}
+                onToggleMuteVoice={handleToggleMuteVoice}
+                onToggleSoloVoice={handleToggleSoloVoice}
+                gapClickEnabled={mutePreset === '1_1'}
+                onToggleGapClick={(next) => setMutePreset(next ? '1_1' : 'off')}
+                onActiveMidisChange={setActiveScoreMidis}
+                revealedMidiSignal={revealedMidiSignal}
+              />
+              <VirtualMetallophone25
+                open={metallophoneOpen}
+                onToggleOpen={setMetallophoneOpen}
+                activeMidis={activeScoreMidis}
+                expectedMidis={expectedWaitMidis}
+                lastHitFeedback={lastMetallophoneFeedback}
+                keyboardEnabled={metallophoneKeyboardEnabled}
+                onToggleKeyboard={setMetallophoneKeyboardEnabled}
+                onStrikeMidi={(midi) => {
+                  engine.playPreviewNote(midi, 0.8);
+                  setRevealedMidiSignal((prev) => ({
+                    midi,
+                    seq: (prev?.seq ?? 0) + 1,
+                  }));
+                  if (isPlayingRef.current && !isReferenceRef.current) {
+                    engine.emitVirtualInput({
+                      type: 'onset',
+                      midiNote: midi,
+                      voice: soloVoice ?? '1',
+                      velocityNorm: 0.8,
+                    });
+                  }
+                }}
+                onReleaseMidi={(midi) => {
+                  if (isPlayingRef.current && !isReferenceRef.current) {
+                    engine.emitVirtualInput({
+                      type: 'release',
+                      midiNote: midi,
+                      voice: soloVoice ?? '1',
+                    });
+                  }
+                }}
+              />
+            </>
           ) : (
             <VerovioRenderer
               ref={rendererRef}
@@ -2631,7 +2913,7 @@ export default function App() {
           studentName={studentCloudSession.studentName || studentProfile.studentName}
           studentCourse={studentCourseView?.course.name || studentProfile.studentCourse}
           hideRawExports={!capabilities.canExportRawFiles}
-          initialChileanGradeScale={chileanGradeEnabled}
+          initialChileanGradeScale={chileanGradeEnabled || Boolean(activeLilyPondScore)}
           untimedTrainingMode={untimedTrainingMode}
           onCertifySubmission={
             activeRoleView === 'student' && activeCloudAssignment && studentCourseView

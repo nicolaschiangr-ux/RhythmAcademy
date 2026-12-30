@@ -11,7 +11,14 @@ import type { EventJudgment, VisualFeedbackStatus } from '@rhythm-academy/judge-
 import type { VerovioRendererHandle } from '../verovio/VerovioRenderer';
 import type { LoopRange } from '../engine/AudioBridge';
 import { scorePctToChileanGrade } from '../gamification/eloAcademyStore';
-import { formatChileanGrade } from './lilypondCatalog';
+import {
+  classifyLilyPondFeedback,
+  computeDictationMaskIds,
+  formatChileanGrade,
+  type AuditMarkKind,
+  type DictationMaskPreset,
+  type LilyPondFeedbackKind,
+} from './lilypondCatalog';
 import type { LilyPondScoreEntry, RaManifestEvent } from './types';
 
 interface RaAnchorBox {
@@ -39,6 +46,31 @@ interface LoopBandRect {
   height: number;
 }
 
+interface FeedbackChipItem {
+  raId: string;
+  kind: LilyPondFeedbackKind;
+  x: number;
+  y: number;
+  symbol: string;
+}
+
+interface MaskedSlotItem {
+  raId: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  midi: number | null;
+}
+
+interface AuditBadgeItem {
+  raId: string;
+  kind: AuditMarkKind;
+  x: number;
+  y: number;
+  letter: string;
+}
+
 export interface LilyPondRendererProps {
   entry: LilyPondScoreEntry;
   isPlaying: boolean;
@@ -63,11 +95,30 @@ export interface LilyPondRendererProps {
   onToggleSoloVoice: (voice: string) => void;
   gapClickEnabled: boolean;
   onToggleGapClick: (next: boolean) => void;
+  onActiveMidisChange?: (midis: number[]) => void;
+  revealedMidiSignal?: { midi: number; seq: number } | null;
   className?: string;
 }
 
 const ZOOM_STEPS = [100, 125, 150, 175, 200] as const;
 const REHEARSAL_SPEED_PRESETS = [0.5, 0.75, 1.0, 1.25] as const;
+
+const FEEDBACK_SYMBOL: Record<LilyPondFeedbackKind, string> = {
+  exact: '✓',
+  early: '←',
+  late: '→',
+  'wrong-pitch': '≠',
+  missed: '×',
+};
+
+const AUDIT_CYCLE: Array<AuditMarkKind | null> = [null, 'pulse', 'pitch', 'reading'];
+const AUDIT_LETTER: Record<AuditMarkKind, string> = {
+  pulse: 'P',
+  pitch: 'A',
+  reading: 'L',
+};
+
+type DiagnosticMode = 'off' | 'dictation' | 'audit';
 
 function escapeAttrValue(value: string): string {
   if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
@@ -85,7 +136,6 @@ function computeSystemBands(svgRoot: SVGSVGElement, svgRect: DOMRect): SystemBan
   const lines = svgRoot.querySelectorAll('line');
   lines.forEach((line) => {
     const r = line.getBoundingClientRect();
-    // Staff lines are wide and flat
     if (r.width >= svgRect.width * 0.25 && r.height <= 4) {
       horizYs.push(r.top - svgRect.top);
     }
@@ -95,7 +145,6 @@ function computeSystemBands(svgRoot: SVGSVGElement, svgRect: DOMRect): SystemBan
   const bands: SystemBand[] = [];
   for (const y of horizYs) {
     const last = bands[bands.length - 1];
-    // Cluster staff lines within 38 px into one staff/system band
     if (!last || y - last.bottomY > 38) {
       bands.push({ topY: y, bottomY: y });
     } else {
@@ -148,6 +197,8 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
       onToggleSoloVoice,
       gapClickEnabled,
       onToggleGapClick,
+      onActiveMidisChange,
+      revealedMidiSignal,
       className,
     },
     ref
@@ -159,7 +210,9 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
     const activeIdsRef = useRef<Set<string>>(new Set());
     const waitIdsRef = useRef<Set<string>>(new Set());
     const judgmentMapRef = useRef<Map<string, VisualFeedbackStatus>>(new Map());
+    const feedbackKindMapRef = useRef<Map<string, LilyPondFeedbackKind>>(new Map());
     const selectedIdRef = useRef<string | null>(null);
+    const lastActiveMidiSigRef = useRef<string>('');
 
     const [zoomMode, setZoomMode] = useState<'fit' | number>('fit');
     const [cleanStandMode, setCleanStandMode] = useState<boolean>(false);
@@ -168,9 +221,20 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
       Array<{ raId: string; x: number; y: number; width: number; height: number }>
     >([]);
     const [loopBands, setLoopBands] = useState<LoopBandRect[]>([]);
+    const [feedbackChips, setFeedbackChips] = useState<FeedbackChipItem[]>([]);
+    const [maskedSlots, setMaskedSlots] = useState<MaskedSlotItem[]>([]);
+    const [auditBadges, setAuditBadges] = useState<AuditBadgeItem[]>([]);
     const [loopPickArmed, setLoopPickArmed] = useState<boolean>(false);
     const [loopPickStart, setLoopPickStart] = useState<number | null>(null);
     const [mappedCount, setMappedCount] = useState<number>(0);
+
+    // Phase 3: Diagnostic / Dictation state (zero recompilation)
+    const [diagnosticOpen, setDiagnosticOpen] = useState<boolean>(false);
+    const [diagnosticMode, setDiagnosticMode] = useState<DiagnosticMode>('off');
+    const [dictationPreset, setDictationPreset] = useState<DictationMaskPreset>('odd');
+    const [maskedIds, setMaskedIds] = useState<Set<string>>(new Set());
+    const [initialMaskedCount, setInitialMaskedCount] = useState<number>(0);
+    const [auditMarks, setAuditMarks] = useState<Map<string, AuditMarkKind>>(new Map());
 
     const voices = entry.manifest.score_meta.voices;
     const effectiveVoices = useMemo(
@@ -186,45 +250,98 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
       return map;
     }, [entry.manifest.events]);
 
-    const recomputeLoopBands = useCallback(() => {
-      if (!loopEnabled || anchorsRef.current.length === 0) {
-        setLoopBands([]);
-        return;
-      }
-      const lo = Math.min(loopStartMeasure, loopEndMeasure);
-      const hi = Math.max(loopStartMeasure, loopEndMeasure);
-      const bySystem = new Map<number, { minX: number; maxX: number; topY: number; bottomY: number }>();
+    const syncOverlayPositions = useCallback(() => {
+      const anchors = anchorsRef.current;
 
-      for (const a of anchorsRef.current) {
-        if (a.event.measure < lo || a.event.measure > hi) continue;
-        const cur = bySystem.get(a.systemIndex);
-        if (!cur) {
-          bySystem.set(a.systemIndex, {
-            minX: a.x - 6,
-            maxX: a.x + a.width + 10,
-            topY: a.topY,
-            bottomY: a.bottomY,
+      // Loop bands
+      if (!loopEnabled || anchors.length === 0) {
+        setLoopBands([]);
+      } else {
+        const lo = Math.min(loopStartMeasure, loopEndMeasure);
+        const hi = Math.max(loopStartMeasure, loopEndMeasure);
+        const bySystem = new Map<number, { minX: number; maxX: number; topY: number; bottomY: number }>();
+        for (const a of anchors) {
+          if (a.event.measure < lo || a.event.measure > hi) continue;
+          const cur = bySystem.get(a.systemIndex);
+          if (!cur) {
+            bySystem.set(a.systemIndex, {
+              minX: a.x - 6,
+              maxX: a.x + a.width + 10,
+              topY: a.topY,
+              bottomY: a.bottomY,
+            });
+          } else {
+            cur.minX = Math.min(cur.minX, a.x - 6);
+            cur.maxX = Math.max(cur.maxX, a.x + a.width + 10);
+            cur.topY = Math.min(cur.topY, a.topY);
+            cur.bottomY = Math.max(cur.bottomY, a.bottomY);
+          }
+        }
+        const rects: LoopBandRect[] = [];
+        bySystem.forEach((b, sysIdx) => {
+          rects.push({
+            key: `loop-sys-${sysIdx}`,
+            x: Math.max(0, b.minX),
+            y: b.topY,
+            width: Math.max(18, b.maxX - b.minX),
+            height: Math.max(36, b.bottomY - b.topY),
           });
-        } else {
-          cur.minX = Math.min(cur.minX, a.x - 6);
-          cur.maxX = Math.max(cur.maxX, a.x + a.width + 10);
-          cur.topY = Math.min(cur.topY, a.topY);
-          cur.bottomY = Math.max(cur.bottomY, a.bottomY);
+        });
+        setLoopBands(rects);
+      }
+
+      // Feedback chips
+      const fbChips: FeedbackChipItem[] = [];
+      for (const a of anchors) {
+        const kind = feedbackKindMapRef.current.get(a.raId);
+        if (kind) {
+          fbChips.push({
+            raId: a.raId,
+            kind,
+            x: a.x + a.width / 2,
+            y: a.topY - 2,
+            symbol: FEEDBACK_SYMBOL[kind],
+          });
         }
       }
+      setFeedbackChips(fbChips);
 
-      const rects: LoopBandRect[] = [];
-      bySystem.forEach((b, sysIdx) => {
-        rects.push({
-          key: `loop-sys-${sysIdx}`,
-          x: Math.max(0, b.minX),
-          y: b.topY,
-          width: Math.max(18, b.maxX - b.minX),
-          height: Math.max(36, b.bottomY - b.topY),
-        });
-      });
-      setLoopBands(rects);
-    }, [loopEnabled, loopStartMeasure, loopEndMeasure]);
+      // Masked slots (Dictation)
+      const slots: MaskedSlotItem[] = [];
+      if (maskedIds.size > 0) {
+        for (const a of anchors) {
+          if (maskedIds.has(a.raId)) {
+            slots.push({
+              raId: a.raId,
+              x: a.x - 3,
+              y: a.y - 3,
+              width: Math.max(18, a.width + 6),
+              height: Math.max(18, a.height + 6),
+              midi: a.event.pitch?.midi ?? null,
+            });
+          }
+        }
+      }
+      setMaskedSlots(slots);
+
+      // Audit badges
+      const badges: AuditBadgeItem[] = [];
+      if (auditMarks.size > 0) {
+        for (const a of anchors) {
+          const kind = auditMarks.get(a.raId);
+          if (kind) {
+            badges.push({
+              raId: a.raId,
+              kind,
+              x: a.x + a.width / 2,
+              y: a.bottomY + 2,
+              letter: AUDIT_LETTER[kind],
+            });
+          }
+        }
+      }
+      setAuditBadges(badges);
+    }, [loopEnabled, loopStartMeasure, loopEndMeasure, maskedIds, auditMarks]);
 
     const measureAnchors = useCallback(() => {
       const svgRoot = svgHostRef.current?.querySelector('svg');
@@ -279,15 +396,14 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
       );
       anchorsRef.current = measured;
       setMappedCount(measured.length);
-      recomputeLoopBands();
-    }, [entry.manifest.events, recomputeLoopBands]);
+      syncOverlayPositions();
+    }, [entry.manifest.events, syncOverlayPositions]);
 
-    // Apply data-ra-muted attribute to silenced voice glyphs inside SVG
+    // Apply data-ra-muted attribute to silenced voice glyphs
     useEffect(() => {
       const svgRoot = svgHostRef.current?.querySelector('svg');
       if (!svgRoot) return;
-      const nodes = svgRoot.querySelectorAll('[data-ra-id]');
-      nodes.forEach((node) => {
+      svgRoot.querySelectorAll('[data-ra-id]').forEach((node) => {
         const v = node.getAttribute('data-ra-voice') || '1';
         if (voices.length >= 2 && !effectiveVoices.has(v)) {
           node.setAttribute('data-ra-muted', 'true');
@@ -297,16 +413,44 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
       });
     }, [entry.id, voices.length, effectiveVoices]);
 
-    // Reset state & bind SVG click inspection whenever the active score changes
+    // Apply data-ra-masked & data-ra-audit attributes directly on SVG DOM
+    useEffect(() => {
+      const svgRoot = svgHostRef.current?.querySelector('svg');
+      if (!svgRoot) return;
+      svgRoot.querySelectorAll('[data-ra-id]').forEach((node) => {
+        const raId = node.getAttribute('data-ra-id') || '';
+        if (maskedIds.has(raId)) {
+          node.setAttribute('data-ra-masked', 'true');
+        } else {
+          node.removeAttribute('data-ra-masked');
+        }
+        const audit = auditMarks.get(raId);
+        if (audit) {
+          node.setAttribute('data-ra-audit', audit);
+        } else {
+          node.removeAttribute('data-ra-audit');
+        }
+      });
+      syncOverlayPositions();
+    }, [entry.id, maskedIds, auditMarks, syncOverlayPositions]);
+
+    // Reset state whenever the active score changes
     useEffect(() => {
       activeIdsRef.current.clear();
       waitIdsRef.current.clear();
       judgmentMapRef.current.clear();
+      feedbackKindMapRef.current.clear();
       selectedIdRef.current = null;
+      lastActiveMidiSigRef.current = '';
       setSelectedEvent(null);
       setActiveHalos([]);
+      setFeedbackChips([]);
       setLoopPickArmed(false);
       setLoopPickStart(null);
+      setMaskedIds(new Set());
+      setInitialMaskedCount(0);
+      setAuditMarks(new Map());
+      setDiagnosticMode('off');
 
       const frame = requestAnimationFrame(() => {
         measureAnchors();
@@ -314,10 +458,24 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
       return () => cancelAnimationFrame(frame);
     }, [entry.id, measureAnchors]);
 
-    // Recompute loop overlay when loop bounds change
+    // Auto-reveal dictation slot when matching MIDI note is struck on Virtual Metallophone
     useEffect(() => {
-      recomputeLoopBands();
-    }, [recomputeLoopBands]);
+      if (!revealedMidiSignal || diagnosticMode !== 'dictation' || maskedIds.size === 0) return;
+      const matchId = anchorsRef.current.find(
+        (a) => maskedIds.has(a.raId) && a.event.pitch?.midi === revealedMidiSignal.midi
+      )?.raId;
+      if (!matchId) return;
+      setMaskedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(matchId);
+        return next;
+      });
+    }, [revealedMidiSignal, diagnosticMode, maskedIds]);
+
+    // Recompute overlays when loop or diagnostic bounds change
+    useEffect(() => {
+      syncOverlayPositions();
+    }, [syncOverlayPositions]);
 
     // Re-measure anchor boxes on zoom or container resize
     useEffect(() => {
@@ -339,48 +497,67 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
       };
     }, [zoomMode, classroomMode, measureAnchors]);
 
-    const applyActiveHighlights = useCallback((nextIds: Set<string>) => {
-      const svgRoot = svgHostRef.current?.querySelector('svg');
-      if (!svgRoot) return;
+    const applyActiveHighlights = useCallback(
+      (nextIds: Set<string>) => {
+        const svgRoot = svgHostRef.current?.querySelector('svg');
+        if (!svgRoot) return;
 
-      activeIdsRef.current.forEach((oldId) => {
-        if (!nextIds.has(oldId)) {
-          const el = findRaElement(svgRoot, oldId);
-          el?.removeAttribute('data-ra-active');
-        }
-      });
-      nextIds.forEach((id) => {
-        if (!activeIdsRef.current.has(id)) {
-          const el = findRaElement(svgRoot, id);
-          el?.setAttribute('data-ra-active', 'true');
-        }
-      });
+        activeIdsRef.current.forEach((oldId) => {
+          if (!nextIds.has(oldId)) {
+            const el = findRaElement(svgRoot, oldId);
+            el?.removeAttribute('data-ra-active');
+          }
+        });
+        nextIds.forEach((id) => {
+          if (!activeIdsRef.current.has(id)) {
+            const el = findRaElement(svgRoot, id);
+            el?.setAttribute('data-ra-active', 'true');
+          }
+        });
 
-      activeIdsRef.current = nextIds;
+        activeIdsRef.current = nextIds;
 
-      const halos: Array<{ raId: string; x: number; y: number; width: number; height: number }> = [];
-      for (const anchor of anchorsRef.current) {
-        if (nextIds.has(anchor.raId)) {
-          halos.push({
-            raId: anchor.raId,
-            x: anchor.x - 4,
-            y: anchor.y - 4,
-            width: anchor.width + 8,
-            height: anchor.height + 8,
-          });
+        const halos: Array<{ raId: string; x: number; y: number; width: number; height: number }> = [];
+        const midis: number[] = [];
+        for (const anchor of anchorsRef.current) {
+          if (nextIds.has(anchor.raId)) {
+            halos.push({
+              raId: anchor.raId,
+              x: anchor.x - 4,
+              y: anchor.y - 4,
+              width: anchor.width + 8,
+              height: anchor.height + 8,
+            });
+            if (anchor.event.pitch?.midi !== undefined) {
+              midis.push(anchor.event.pitch.midi);
+            }
+          }
         }
-      }
-      setActiveHalos(halos);
-    }, []);
+        setActiveHalos(halos);
+
+        if (onActiveMidisChange) {
+          const uniq = Array.from(new Set(midis)).sort((a, b) => a - b);
+          const sig = uniq.join(',');
+          if (sig !== lastActiveMidiSigRef.current) {
+            lastActiveMidiSigRef.current = sig;
+            onActiveMidisChange(uniq);
+          }
+        }
+      },
+      [onActiveMidisChange]
+    );
 
     const clearDomJudgments = useCallback(() => {
       const svgRoot = svgHostRef.current?.querySelector('svg');
       if (svgRoot) {
         svgRoot.querySelectorAll('[data-judgment]').forEach((el) => el.removeAttribute('data-judgment'));
+        svgRoot.querySelectorAll('[data-ra-feedback]').forEach((el) => el.removeAttribute('data-ra-feedback'));
         svgRoot.querySelectorAll('[data-wait-active]').forEach((el) => el.removeAttribute('data-wait-active'));
       }
       judgmentMapRef.current.clear();
+      feedbackKindMapRef.current.clear();
       waitIdsRef.current.clear();
+      setFeedbackChips([]);
     }, []);
 
     useImperativeHandle(
@@ -392,11 +569,15 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
           for (const j of judgments) {
             const targetId = j.xml_id || j.event_id;
             const el = findRaElement(svgRoot, targetId);
+            const fbKind = classifyLilyPondFeedback(j);
+            feedbackKindMapRef.current.set(targetId, fbKind);
             if (el) {
               el.setAttribute('data-judgment', j.visual_status);
+              el.setAttribute('data-ra-feedback', fbKind);
               judgmentMapRef.current.set(targetId, j.visual_status);
             }
           }
+          syncOverlayPositions();
         },
         clearJudgments: () => {
           clearDomJudgments();
@@ -419,7 +600,7 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
           waitIdsRef.current = next;
         },
       }),
-      [clearDomJudgments]
+      [clearDomJudgments, syncOverlayPositions]
     );
 
     // Zero-drift rAF playhead & data-ra-id highlighting driven directly by AudioBridge
@@ -487,7 +668,6 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
           playhead.style.opacity = '0';
         }
 
-        // Diffed data-ra-id active event highlighting (omits muted voices)
         if (isPlaying && scoreTimeMs >= -8) {
           const nextActive = new Set<string>();
           for (const ev of entry.manifest.events) {
@@ -531,13 +711,29 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
       };
     }, [isPlaying, getScoreTimeMs, onFrameTick, entry.manifest.events, voices.length, effectiveVoices, applyActiveHighlights]);
 
+    const applyDictationPreset = (preset: DictationMaskPreset) => {
+      setDictationPreset(preset);
+      const next = computeDictationMaskIds(entry.manifest.events, preset);
+      setMaskedIds(next);
+      setInitialMaskedCount(next.size);
+      setDiagnosticMode('dictation');
+    };
+
+    const handleRevealSlot = (raId: string) => {
+      setMaskedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(raId);
+        return next;
+      });
+    };
+
     const handleSvgClick = (event: React.MouseEvent<HTMLDivElement>) => {
       const target = event.target as Element | null;
       const raNode = target?.closest?.('[data-ra-id]') ?? null;
       const svgRoot = svgHostRef.current?.querySelector('svg');
       if (!svgRoot) return;
 
-      // Clickable A-B measure loop selection directly on SVG
+      // 1. Clickable A-B measure loop selection directly on SVG
       if (loopPickArmed && raNode) {
         const raId = raNode.getAttribute('data-ra-id');
         const clickedEv = raId ? eventById.get(raId) : null;
@@ -560,6 +756,38 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
         return;
       }
 
+      // 2. Dictation manual toggle mode
+      if (diagnosticMode === 'dictation' && dictationPreset === 'manual' && raNode) {
+        const raId = raNode.getAttribute('data-ra-id');
+        if (raId) {
+          setMaskedIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(raId)) next.delete(raId);
+            else next.add(raId);
+            setInitialMaskedCount((c) => Math.max(c, next.size));
+            return next;
+          });
+        }
+        return;
+      }
+
+      // 3. Editorial / Performance Audit SVG mode
+      if (diagnosticMode === 'audit' && raNode) {
+        const raId = raNode.getAttribute('data-ra-id');
+        if (raId) {
+          setAuditMarks((prev) => {
+            const next = new Map(prev);
+            const cur = next.get(raId) ?? null;
+            const nextKind = AUDIT_CYCLE[(AUDIT_CYCLE.indexOf(cur) + 1) % AUDIT_CYCLE.length];
+            if (nextKind === null) next.delete(raId);
+            else next.set(raId, nextKind);
+            return next;
+          });
+        }
+        return;
+      }
+
+      // 4. Default event inspector
       if (selectedIdRef.current) {
         const prevEl = findRaElement(svgRoot, selectedIdRef.current);
         prevEl?.classList.remove('ra-selected');
@@ -587,7 +815,9 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
       typeof lastScorePct === 'number' ? scorePctToChileanGrade(lastScorePct, 0.6) : null;
     const effectiveBpm = Math.round(entry.manifest.score_meta.initial_bpm * speedFactor);
     const minMeasure = availableMeasures[0] ?? 1;
-    const maxMeasure = availableMeasures[availableMeasures.length - 1] ?? entry.manifest.score_meta.total_measures;
+    const maxMeasure =
+      availableMeasures[availableMeasures.length - 1] ?? entry.manifest.score_meta.total_measures;
+    const revealedCount = Math.max(0, initialMaskedCount - maskedIds.size);
 
     return (
       <div className={`score-sheet-wrapper lilypond-wrapper ${className ?? ''}`}>
@@ -610,10 +840,10 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
               type="button"
               className={`chip-btn ${untimedTrainingMode ? 'active' : ''}`}
               aria-pressed={untimedTrainingMode}
-              title="Lectura y percepción guiada sin cronómetro estresante"
+              title="Alterna entre Entrenamiento guiado sin cronómetro y Modo Evaluación cronometrado"
               onClick={() => onToggleUntimedTraining(!untimedTrainingMode)}
             >
-              {untimedTrainingMode ? 'Entrenamiento: Sin cronómetro' : 'Modo evaluado (ms)'}
+              {untimedTrainingMode ? 'Entrenamiento: Sin cronómetro' : 'Modo Evaluación (ms)'}
             </button>
 
             <button
@@ -624,6 +854,16 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
               onClick={() => onToggleChileanGrade(!chileanGradeEnabled)}
             >
               Escala 2,0–7,0 (60%)
+            </button>
+
+            <button
+              type="button"
+              className={`chip-btn ${diagnosticOpen ? 'active' : ''}`}
+              aria-pressed={diagnosticOpen}
+              title="Dictado (enmascarar notas SVG) y Auditoría de errores sin recompilar .ly"
+              onClick={() => setDiagnosticOpen((v) => !v)}
+            >
+              Diagnóstico / Dictado
             </button>
 
             <button
@@ -833,16 +1073,127 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
           )}
         </div>
 
-        {(untimedTrainingMode || chileanGradeEnabled) && (
-          <div className="ra-pedagogy-strip">
-            {untimedTrainingMode && (
-              <span className="ra-pedagogy-note">
-                <strong>Modo Entrenamiento guiado:</strong> lectura y percepción sin presión de cronómetro · {entry.manifest.pedagogy.focus}.
+        {/* Phase 3 Diagnostic / Dictation panel (zero .ly recompilation) */}
+        {diagnosticOpen && (
+          <div className="ra-diagnostic-panel" role="region" aria-label="Modo Diagnóstico y Dictado sobre SVG">
+            <div className="ra-rehearsal-group">
+              <span className="ra-rehearsal-label">Modo</span>
+              <button
+                type="button"
+                className={`chip-btn ${diagnosticMode === 'dictation' ? 'active' : ''}`}
+                onClick={() => applyDictationPreset(dictationPreset)}
+              >
+                Dictado (ocultar notas)
+              </button>
+              <button
+                type="button"
+                className={`chip-btn ${diagnosticMode === 'audit' ? 'active' : ''}`}
+                onClick={() => setDiagnosticMode('audit')}
+              >
+                Auditoría SVG (marcar errores)
+              </button>
+              <button
+                type="button"
+                className={`chip-btn ${diagnosticMode === 'off' ? 'active' : ''}`}
+                onClick={() => setDiagnosticMode('off')}
+              >
+                Inspector
+              </button>
+            </div>
+
+            {diagnosticMode === 'dictation' && (
+              <div className="ra-rehearsal-group">
+                <button
+                  type="button"
+                  className={`chip-btn ${dictationPreset === 'odd' ? 'active' : ''}`}
+                  onClick={() => applyDictationPreset('odd')}
+                >
+                  Impares (50%)
+                </button>
+                <button
+                  type="button"
+                  className={`chip-btn ${dictationPreset === 'even_measures' ? 'active' : ''}`}
+                  onClick={() => applyDictationPreset('even_measures')}
+                >
+                  Compases pares
+                </button>
+                <button
+                  type="button"
+                  className={`chip-btn ${dictationPreset === 'cadence' ? 'active' : ''}`}
+                  onClick={() => applyDictationPreset('cadence')}
+                >
+                  Cadencia final
+                </button>
+                <button
+                  type="button"
+                  className={`chip-btn ${dictationPreset === 'manual' ? 'active' : ''}`}
+                  onClick={() => {
+                    setDictationPreset('manual');
+                    setDiagnosticMode('dictation');
+                  }}
+                >
+                  Manual (clic)
+                </button>
+                <button
+                  type="button"
+                  className="chip-btn"
+                  onClick={() => setMaskedIds(new Set())}
+                >
+                  Revelar todo
+                </button>
+                <span className="ra-diagnostic-stat tabular">
+                  {initialMaskedCount > 0
+                    ? `${revealedCount}/${initialMaskedCount} reveladas`
+                    : 'Clic en una nota para ocultar'}
+                </span>
+              </div>
+            )}
+
+            {diagnosticMode === 'audit' && (
+              <div className="ra-rehearsal-group">
+                <span className="ra-diagnostic-stat">
+                  Clic en nota: Pulso (<strong>P</strong>) → Altura (<strong>A</strong>) → Lectura (<strong>L</strong>)
+                </span>
+                <span className="ra-diagnostic-stat tabular">
+                  {auditMarks.size} marca{auditMarks.size === 1 ? '' : 's'}
+                </span>
+                <button
+                  type="button"
+                  className="chip-btn"
+                  disabled={auditMarks.size === 0}
+                  onClick={() => setAuditMarks(new Map())}
+                >
+                  Limpiar marcas
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className={`ra-pedagogy-strip ${untimedTrainingMode ? 'is-training' : 'is-eval'}`}>
+          <span className="ra-pedagogy-note">
+            {untimedTrainingMode ? (
+              <>
+                <strong>Modo Entrenamiento sin cronómetro:</strong> lectura y percepción guiada paso a paso · {entry.manifest.pedagogy.focus}.
+              </>
+            ) : (
+              <>
+                <strong>Modo Evaluación (ms):</strong> juicio rítmico y de altura sincronizado al reloj de hardware con registro en Elo de 7 ejes.
+              </>
+            )}
+          </span>
+          <div className="ra-pedagogy-right">
+            {feedbackChips.length > 0 && !cleanStandMode && (
+              <span className="ra-feedback-legend tabular">
+                <span className="fb-exact">✓ Exacto</span>
+                <span className="fb-early">←/→ Adel./Atr.</span>
+                <span className="fb-wrong-pitch">≠ Altura</span>
+                <span className="fb-missed">× Omitido</span>
               </span>
             )}
             {chileanGradeEnabled && (
               <span className="ra-grade-chip tabular">
-                Nota chilena (60% = 4,0 · ROUND_HALF_UP):{' '}
+                Nota (60% = 4,0 · ROUND_HALF_UP):{' '}
                 <strong
                   style={{
                     color:
@@ -858,7 +1209,7 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
               </span>
             )}
           </div>
-        )}
+        </div>
 
         <div className={`score-svg-stage ${zoomMode !== 'fit' ? 'is-zoomed' : ''}`}>
           <div
@@ -881,6 +1232,62 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
                       height: `${band.height.toFixed(1)}px`,
                     }}
                   />
+                ))}
+              </div>
+            )}
+
+            {maskedSlots.length > 0 && (
+              <div className="ra-dictation-layer">
+                {maskedSlots.map((slot) => (
+                  <button
+                    key={slot.raId}
+                    type="button"
+                    className="ra-dictation-mask"
+                    title="Clic para revelar nota oculta"
+                    style={{
+                      transform: `translate3d(${slot.x.toFixed(1)}px, ${slot.y.toFixed(1)}px, 0)`,
+                      width: `${slot.width.toFixed(1)}px`,
+                      height: `${slot.height.toFixed(1)}px`,
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleRevealSlot(slot.raId);
+                    }}
+                  >
+                    ?
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {!cleanStandMode && feedbackChips.length > 0 && (
+              <div className="ra-feedback-layer" aria-hidden="true">
+                {feedbackChips.map((chip) => (
+                  <span
+                    key={`fb-${chip.raId}`}
+                    className={`ra-feedback-chip fb-${chip.kind}`}
+                    style={{
+                      transform: `translate3d(${(chip.x - 8).toFixed(1)}px, ${Math.max(0, chip.y - 14).toFixed(1)}px, 0)`,
+                    }}
+                  >
+                    {chip.symbol}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {!cleanStandMode && auditBadges.length > 0 && (
+              <div className="ra-audit-layer" aria-hidden="true">
+                {auditBadges.map((b) => (
+                  <span
+                    key={`aud-${b.raId}`}
+                    className={`ra-audit-badge audit-${b.kind}`}
+                    style={{
+                      transform: `translate3d(${(b.x - 8).toFixed(1)}px, ${b.y.toFixed(1)}px, 0)`,
+                    }}
+                  >
+                    {b.letter}
+                  </span>
                 ))}
               </div>
             )}
