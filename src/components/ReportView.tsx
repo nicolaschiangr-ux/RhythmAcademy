@@ -5,6 +5,8 @@ import {
   type PedagogicalReport,
   type VisualFeedbackStatus,
 } from '@rhythm-academy/judge-core';
+import { scorePctToChileanGrade } from '../gamification/eloAcademyStore';
+import { formatChileanGrade } from '../lilypond/lilypondCatalog';
 import {
   ERROR_CATEGORY_LABELS_ES,
   STRUCTURAL_ERROR_LABELS_ES,
@@ -28,6 +30,8 @@ interface ReportViewProps {
   onCertifySubmission?: () => void;
   certifyLabel?: string;
   hideRawExports?: boolean;
+  initialChileanGradeScale?: boolean;
+  untimedTrainingMode?: boolean;
 }
 
 const TENDENCY_LABELS = TENDENCY_LABELS_ES;
@@ -262,8 +266,12 @@ export function ReportView({
   onCertifySubmission,
   certifyLabel,
   hideRawExports = false,
+  initialChileanGradeScale = false,
+  untimedTrainingMode = false,
 }: ReportViewProps) {
   const [scatterCentered, setScatterCentered] = useState(false);
+  const [showChileanGrade, setShowChileanGrade] = useState(initialChileanGradeScale);
+  const chileanGrade = scorePctToChileanGrade(report.total_score, 0.6);
 
   const meanSign = report.mean_offset_ms > 0 ? '+' : '';
   const speedPct = Math.round(speedFactor * 100);
@@ -313,8 +321,14 @@ export function ReportView({
         </header>
 
         <div className="report-body">
+          {untimedTrainingMode && (
+            <div className="inline-note success">
+              <strong>Modo Entrenamiento sin cronómetro:</strong> usa este resumen como guía formativa de lectura y percepción (sin presión evaluativa).
+            </div>
+          )}
+
           {/* Headline KPI Strip */}
-          <div className="report-kpi-grid report-kpi-grid-5">
+          <div className={`report-kpi-grid ${showChileanGrade ? 'report-kpi-grid-5' : 'report-kpi-grid-5'}`}>
             <div className="kpi-card">
               <span className="metric-label">Puntaje Absoluto</span>
               <span
@@ -329,6 +343,14 @@ export function ReportView({
                 {report.total_score.toFixed(1)}
                 <small>/100</small>
               </span>
+              {showChileanGrade && (
+                <span
+                  className="kpi-sub tabular strong"
+                  style={{ color: chileanGrade >= 4.0 ? '#0E6027' : '#B24600' }}
+                >
+                  Nota {formatChileanGrade(chileanGrade)} · 60% exig.
+                </span>
+              )}
             </div>
 
             <div className="kpi-card">
@@ -626,6 +648,15 @@ export function ReportView({
             )}
             <button type="button" className="btn-hairline btn-sm" onClick={handlePrintPDF}>
               Imprimir PDF
+            </button>
+            <button
+              type="button"
+              className={`btn-hairline btn-sm ${showChileanGrade ? 'active-toggle' : ''}`}
+              aria-pressed={showChileanGrade}
+              onClick={() => setShowChileanGrade((v) => !v)}
+              title="Escala chilena 2,0–7,0 al 60% de exigencia (ROUND_HALF_UP)"
+            >
+              {showChileanGrade ? `Nota 2,0–7,0: ${formatChileanGrade(chileanGrade)}` : 'Ver nota 2,0–7,0 (60%)'}
             </button>
           </div>
           <div className="footer-right-actions">

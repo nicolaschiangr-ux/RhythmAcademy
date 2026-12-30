@@ -47,6 +47,14 @@ import {
   VerovioRenderer,
   type VerovioRendererHandle,
 } from './verovio/VerovioRenderer';
+import { LilyPondRenderer } from './lilypond/LilyPondRenderer';
+import {
+  LILYPOND_SCORES,
+  findLilyPondScoreById,
+  formatChileanGrade,
+} from './lilypond/lilypondCatalog';
+import { scorePctToChileanGrade } from './gamification/eloAcademyStore';
+import type { LilyPondScoreEntry } from './lilypond/types';
 import { CalibrationModal } from './components/CalibrationModal';
 import { ReportView } from './components/ReportView';
 import {
@@ -309,8 +317,12 @@ export default function App() {
 
   // Score state
   const [selectedScoreId, setSelectedScoreId] = useState<string>(
-    CURRICULUM_SCORES[0]?.id ?? GOLDEN_FIXTURES[0]?.id ?? ''
+    LILYPOND_SCORES[0]?.optionId ?? CURRICULUM_SCORES[0]?.id ?? GOLDEN_FIXTURES[0]?.id ?? ''
   );
+  const [activeLilyPondScore, setActiveLilyPondScore] = useState<LilyPondScoreEntry | null>(null);
+  const [untimedTrainingMode, setUntimedTrainingMode] = useState<boolean>(true);
+  const [chileanGradeEnabled, setChileanGradeEnabled] = useState<boolean>(false);
+  const [lastScorePct, setLastScorePct] = useState<number | null>(null);
   const [scoreIr, setScoreIr] = useState<ScoreIR | null>(null);
   const [rawXml, setRawXml] = useState<string | null>(null);
   const [scoreError, setScoreError] = useState<string | null>(null);
@@ -679,11 +691,26 @@ export default function App() {
     }
   }, []);
 
-  // Load selected built-in score
+  // Load selected built-in score (LilyPond 2.26.0 AOT or MusicXML/Verovio)
   useEffect(() => {
     if (!selectedScoreId) return;
+    if (selectedScoreId.startsWith('lp:')) {
+      const lpEntry = findLilyPondScoreById(selectedScoreId);
+      if (!lpEntry) {
+        setScoreError(`No se encontró la partitura LilyPond AOT: ${selectedScoreId}`);
+        setActiveLilyPondScore(null);
+        setScoreIr(null);
+        return;
+      }
+      setActiveLilyPondScore(lpEntry);
+      setUntimedTrainingMode(lpEntry.manifest.pedagogy.default_untimed_training);
+      setLastScorePct(null);
+      loadCompiledScore(lpEntry.scoreIr, '');
+      return;
+    }
     const item = ALL_SCORES.find((s) => s.id === selectedScoreId);
     if (!item) return;
+    setActiveLilyPondScore(null);
     try {
       const compiled = compileMusicXML(item.xml);
       loadCompiledScore(compiled, item.xml);
@@ -734,6 +761,7 @@ export default function App() {
           rendererRef.current?.applyJudgments(finalReport.events);
         }
         if (openReport) {
+          setLastScorePct(finalReport.total_score);
           recordReportToHistory(finalReport, activeScoreRef.current?.metadata.title || 'Sesión');
           setReport(finalReport);
           handleCompleteMissionOrScore(
@@ -1287,6 +1315,12 @@ export default function App() {
   const handleToggleClassroomMode = () => {
     const next = !classroomMode;
     setClassroomMode(next);
+    if (next) {
+      setWorkspaceMode('score');
+      if (!activeLilyPondScore && LILYPOND_SCORES.length > 0) {
+        setSelectedScoreId(LILYPOND_SCORES[0].optionId);
+      }
+    }
     setControlsCollapsed(next);
     if (typeof document !== 'undefined') {
       if (next && document.documentElement.requestFullscreen) {
@@ -1887,7 +1921,14 @@ export default function App() {
                         setSelectedScoreId(e.target.value);
                       }}
                     >
-                      <optgroup label="Currículo progresivo (6 obras)">
+                      <optgroup label="Banco LilyPond 2.26 AOT (6 obras 2027)">
+                        {LILYPOND_SCORES.map((lp) => (
+                          <option key={lp.optionId} value={lp.optionId}>
+                            {lp.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="Currículo progresivo (6 obras MusicXML)">
                         {CURRICULUM_SCORES.map((f) => (
                           <option key={f.id} value={f.id}>
                             {f.label}
@@ -2317,7 +2358,7 @@ export default function App() {
       {/* Main editorial score canvas */}
       <main className="workspace-main">
         {classroomMode && (
-          <div className="classroom-pulse-strip" aria-label="Indicador de pulso de aula">
+          <div className="classroom-pulse-strip" aria-label="Indicador de pulso y selector rápido de aula">
             <div className="classroom-pulse-dots">
               {Array.from({ length: Math.min(8, Math.max(2, beatsPerBar)) }).map((_, idx) => {
                 const isActive = isPlaying && activeBeatInfo.index % beatsPerBar === idx;
@@ -2331,12 +2372,62 @@ export default function App() {
                 );
               })}
             </div>
-            <div className="score-meta-specs tabular" style={{ fontSize: 16, color: '#111111' }}>
+
+            <div className="classroom-quick-bank" role="group" aria-label="Abrir partitura LilyPond en un clic">
+              {LILYPOND_SCORES.map((lp) => (
+                <button
+                  key={lp.optionId}
+                  type="button"
+                  disabled={isPlaying}
+                  className={`chip-btn ${selectedScoreId === lp.optionId ? 'active' : ''}`}
+                  onClick={() => {
+                    setActivePackItemId(null);
+                    setSelectedScoreId(lp.optionId);
+                  }}
+                >
+                  {lp.shortLabel}
+                </button>
+              ))}
+              <button
+                type="button"
+                className={isPlaying ? 'btn-stop btn-sm' : 'btn-primary btn-sm'}
+                disabled={!scoreIr}
+                onClick={() => {
+                  if (isPlaying) {
+                    void handleStop(false);
+                  } else {
+                    void handleListenExample();
+                  }
+                }}
+              >
+                {isPlaying ? '■ Detener' : '▶ Reproducir'}
+              </button>
+              <button
+                type="button"
+                className={`chip-btn ${untimedTrainingMode ? 'active' : ''}`}
+                aria-pressed={untimedTrainingMode}
+                onClick={() => setUntimedTrainingMode((v) => !v)}
+              >
+                Sin cronómetro
+              </button>
+              <button
+                type="button"
+                className={`chip-btn ${chileanGradeEnabled ? 'active' : ''}`}
+                aria-pressed={chileanGradeEnabled}
+                onClick={() => setChileanGradeEnabled((v) => !v)}
+              >
+                Nota 2,0–7,0
+              </button>
+            </div>
+
+            <div className="score-meta-specs tabular" style={{ fontSize: 15, color: '#111111' }}>
               <strong>
                 ♩ = {Math.round((scoreIr?.metadata.initial_bpm ?? 100) * speedFactor)}
               </strong>
               <span>{Math.round(speedFactor * 100)}%</span>
-              <span>{profile}</span>
+              {chileanGradeEnabled && lastScorePct !== null && (
+                <span>Nota {formatChileanGrade(scorePctToChileanGrade(lastScorePct, 0.6))}</span>
+              )}
             </div>
           </div>
         )}
@@ -2381,19 +2472,35 @@ export default function App() {
             </div>
           )}
 
-          <VerovioRenderer
-            ref={rendererRef}
-            scoreIr={scoreIr}
-            rawXml={rawXml}
-            isPlaying={isPlaying}
-            getScoreTimeMs={getScoreTimeMs}
-            onFrameTick={handleFrameTick}
-            loopEnabled={loopEnabled}
-            loopStartMeasure={loopStartMeasure}
-            loopEndMeasure={loopEndMeasure}
-            classroomMode={classroomMode}
-            onRehearsalMarkClick={handleRehearsalMarkClick}
-          />
+          {activeLilyPondScore ? (
+            <LilyPondRenderer
+              ref={rendererRef}
+              entry={activeLilyPondScore}
+              isPlaying={isPlaying}
+              getScoreTimeMs={getScoreTimeMs}
+              onFrameTick={handleFrameTick}
+              classroomMode={classroomMode}
+              untimedTrainingMode={untimedTrainingMode}
+              onToggleUntimedTraining={setUntimedTrainingMode}
+              chileanGradeEnabled={chileanGradeEnabled}
+              onToggleChileanGrade={setChileanGradeEnabled}
+              lastScorePct={lastScorePct}
+            />
+          ) : (
+            <VerovioRenderer
+              ref={rendererRef}
+              scoreIr={scoreIr}
+              rawXml={rawXml}
+              isPlaying={isPlaying}
+              getScoreTimeMs={getScoreTimeMs}
+              onFrameTick={handleFrameTick}
+              loopEnabled={loopEnabled}
+              loopStartMeasure={loopStartMeasure}
+              loopEndMeasure={loopEndMeasure}
+              classroomMode={classroomMode}
+              onRehearsalMarkClick={handleRehearsalMarkClick}
+            />
+          )}
         </div>
       </main>
         </>
@@ -2414,9 +2521,9 @@ export default function App() {
           )}
         </span>
         <span className="legend-inline">
-          <i className="dot" style={{ background: '#15803D' }} /> Exacta
-          <i className="dot" style={{ background: '#B45309' }} /> Revisar (tiempo / art. / din. / altura)
-          <i className="dot" style={{ background: '#B91C1C' }} /> Omitida
+          <i className="dot" style={{ background: '#0E6027' }} /> Exacta
+          <i className="dot" style={{ background: '#005A8D' }} /> Revisar (tiempo / art. / din. / altura)
+          <i className="dot" style={{ background: '#B24600' }} /> Omitida
         </span>
       </footer>
 
@@ -2471,6 +2578,8 @@ export default function App() {
           studentName={studentCloudSession.studentName || studentProfile.studentName}
           studentCourse={studentCourseView?.course.name || studentProfile.studentCourse}
           hideRawExports={!capabilities.canExportRawFiles}
+          initialChileanGradeScale={chileanGradeEnabled}
+          untimedTrainingMode={untimedTrainingMode}
           onCertifySubmission={
             activeRoleView === 'student' && activeCloudAssignment && studentCourseView
               ? () => {
