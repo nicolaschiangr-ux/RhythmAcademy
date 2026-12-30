@@ -4,6 +4,22 @@ Todos los cambios notables de este proyecto se documentan aquí siguiendo [Keep 
 
 ## [Unreleased]
 
+## [4.2.0] — 2026-12-30
+### Agregado
+- **Integración GNU LilyPond 2.26.0 AOT — Fases 0–3 (`scripts/build_lilypond_assets.py`, `assets/lilypond/`):**
+  - Pipeline reproducible con caché incremental SHA-256, `ra-id-engraver` instalado en contexto `\Score`, flags estrictos `-dbackend=svg --svg -dno-point-and-click -dwarning-as-error`, `0` enlaces `textedit://`, paridad MIDI verificada `≤ 0.001 ms` (`\new ChordNames` solo en `\layout`) y verificación CI `--check` (`npm run score:verify`) **100 % stdlib Python** (importación perezosa de `mido`).
+  - **Banco curricular 2027 completo de 9 partituras AOT** (`01_7b_t1_lectura_1a` a `09_3m_4m_microritmo_swing`, `7° Básico` → `IV° Medio`): lectura 1a, contraste pentatónico `2/4` ↔ `6/8`, polirritmia `3:2` ABA, diatónica/síncopa (`Sin 6/8`), tríadas con 2ª voz, chart funcional `T–SD–D` con corte `STOP!`, lead sheet modal dórico/mixolidio, contraste estructural `A→B` con intercambio modal (`bVII`/`iv`) y estudio comparativo cuantización estricta vs. swing explícito `2:1` (`\tuplet 3/2`), cableadas a la Academia Gamificada y al Proyector Aula.
+  - **Visor `LilyPondRenderer` zero-drift (`src/lilypond/LilyPondRenderer.tsx`, `src/lilypond/lilypondCatalog.ts`):** sincronización `AudioBridge` sin deriva (`50–125%`), bucle A–B clicable sobre SVG, Mute/Solo por voz, Gap-Click (`1+1`), Modo Atril Limpio y panel Diagnóstico / Dictado sobre DOM sin recompilar `.ly`.
+  - **Pedagogía 2027, Metalófono DUA y Evaluación:** Metalófono Virtual cromático de 25 barras (`C4–C6` / MIDI `60–84`), feedback visual soberbio WCAG 2.1 AA/AAA (`≥ 4.5:1`) aislado de las reglas Verovio `14px`, Elo calibrado de 7 ejes ortogonales, glosario musical ES/EN verificado (`58/58` términos de `music-glossary.pdf`), Entrenamiento sin cronómetro por defecto y escala chilena opt-in `2,0–7,0` al `60%` (`ROUND_HALF_UP`).
+  - **Decisión legal GPLv3 / AGPLv3 y Tauri:** cero redistribución de binarios `lilypond.exe`, `ghostscript` ni bibliotecas GPLv3/AGPLv3 dentro del repositorio ni del paquete Tauri (los SVG/MIDI/JSON AOT generados están libres de copyleft gracias a la *Special Font Exception* de Emmentaler). Detección opcional de instalación local en `src-tauri/src/lib.rs` y test automatizado de higiene de licencias (`tests/v4-lilypond-aot-integrity.test.ts`).
+  - **Reglas y skill de ingeniería actualizadas:** `.agents/rules/lilypond_svg_contracts.md` y `.agents/skills/lilypond-rhythm-engraving/SKILL.md` con aprendizajes verificados de Fases 2 y 3.
+  - **CI actualizado:** `.github/workflows/ci.yml` ejecuta `npm run score:verify` sin requerir `lilypond.exe` ni `mido`.
+
+### Corregido
+- **Transición `Dictado → Auditoría SVG` (`src/lilypond/LilyPondRenderer.tsx`, `src/lilypond/lilypondCatalog.ts`):** limpia u oculta automáticamente las máscaras `?` activas y remueve `data-ra-masked` al cambiar de modo sin requerir clic previo en `Revelar todo` (cubierto con test unitario).
+- **Espaciado canónico en obra `09` (`assets/lilypond/sources/09_3m_4m_microritmo_swing.ly`):** ajuste de `RehearsalMark.padding`/`outside-staff-padding`, `MetronomeMark.padding`/`outside-staff-padding` y `ChordNames` `VerticalAxisGroup.nonstaff-relatedstaff-spacing.padding` para separar claramente el cuadro `A` (y `B`) respecto a `♩ = 108` y `CΔ7`.
+- **Estabilidad de `LilyPondRenderer`:** aislamiento del `useEffect` de reseteo por partitura estrictamente en `[entry.id]` para evitar bucles de re-renderizado.
+
 ## [4.1.0] — 2026-12-29
 ### Agregado
 - **Academia Gamificada estilo Duolingo + ELO Musical (`src/components/gamification/AcademyPathView.tsx`, `src/gamification/eloAcademyStore.ts`, `src/contracts/v4GamificationTypes.ts`):**

@@ -66,5 +66,21 @@
 - [x] Compilador de escritorio `scripts/build-exe.mjs` (`npm run build:exe` → `release-out/RhythmAcademy-v4.0.0-Portfolio-Suite-win-x64.exe`)
 - [x] Suites reales `tests/v4-tonal-studio.test.ts` y `tests/v4-portfolio-microapps.test.ts`
 
+## v4.2.0 Integración GNU LilyPond 2.26.0 AOT & Pedagogía 2027 (Completado)
+- [x] **Fase 0–1 — Fundaciones, Reglas, Glosario y Elo 7 ejes:**
+  - [x] Reglas/skill LilyPond 2.26.0 actualizadas con aprendizajes verificados de Fases 2 y 3 (`.agents/rules/lilypond_svg_contracts.md`, `.agents/skills/lilypond-rhythm-engraving/SKILL.md`)
+  - [x] Fix de deriva de reloj `250 ms` en Tauri, aislamiento CSS/SVG (`Verovio 14px` vs. `.score-svg-lilypond`) y paleta WCAG 2.1 AA/AAA (`≥ 4.5:1`)
+  - [x] Glosario ES/EN verificado (`58/58` términos de `music-glossary.pdf`), Elo calibrado de 7 ejes ortogonales, `7° Básico` T1–T3 separados y `8° Básico` T2–T3 alineado al plan 2027 (`Sin 6/8` inicial)
+- [x] **Fase 2 — Pipeline AOT, Visor y Banco Piloto:**
+  - [x] Pipeline reproducible `scripts/build_lilypond_assets.py` (caché SHA-256, `ra-id-engraver` en contexto `\Score`, flags `-dbackend=svg --svg -dno-point-and-click -dwarning-as-error`, `0 textedit://`, paridad MIDI `≤ 0.001 ms`)
+  - [x] Modo `--check` (`npm run score:verify`) **100 % stdlib Python** integrado en CI
+  - [x] Visor `LilyPondRenderer` zero-drift sincronizado con `AudioBridge` + detección opcional de LilyPond local en `src-tauri/src/lib.rs` (cero binarios GPLv3/AGPLv3 redistribuidos en repo/Tauri; SVGs AOT libres de copyleft por *Special Font Exception* de Emmentaler)
+- [x] **Fase 3 — Pedagogía 2027, Banco Completo 9 Obras y QA:**
+  - [x] Controles de ensayo zero-drift: Tempo `50–125%`, bucle A–B clicable sobre SVG, Mute/Solo por voz y Gap-Click (`1+1`)
+  - [x] Metalófono Virtual DUA de 25 barras (`C4–C6` / MIDI `60–84`), feedback visual WCAG en vivo, Entrenamiento sin cronómetro por defecto y escala chilena opt-in `2,0–7,0` al `60%` (`ROUND_HALF_UP`)
+  - [x] Banco AOT ampliado a **9 partituras 2027 verificadas** (`01_7b_t1_lectura_1a` a `09_3m_4m_microritmo_swing`, incluyendo lead sheets modales y swing explícito `2:1`)
+  - [x] QA `/browser` resuelto: limpieza automática de máscaras `?` en `Dictado → Auditoría SVG` y ajuste canónico de `RehearsalMark` / `MetronomeMark` / `ChordNames` en obra `09`
+- [x] Versión del monorepo y manifiestos sincronizada en **`4.2.0`**
+
 ## Toolchain Nativo (Verificado)
 - [x] `Rust` (`cargo test --manifest-path src-tauri/Cargo.toml`): **22/22** tests pasando en local
