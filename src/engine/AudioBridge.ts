@@ -1927,6 +1927,123 @@ class WebAudioEngine implements IAudioEngine {
   }
 }
 
+export const TAURI_CLOCK_SYNC_INTERVAL_MS = 24;
+export const TAURI_CLOCK_MAX_EXTRAPOLATION_MS = 80;
+
+/**
+ * Pure, drift-free hardware-clock anchor synchronizer for TauriAudioEngine.
+ * Uses single-flight IPC re-anchoring (<= 32 ms), RTT midpoint compensation,
+ * bounded [0, 80] ms extrapolation (matching WebAudioEngine), and strict
+ * zero-setInterval semantics.
+ */
+export class TauriClockSynchronizer {
+  private readonly syncIntervalMs: number;
+  private readonly maxExtrapolationMs: number;
+
+  private anchorHardwareMs = 0;
+  private anchorPerfMs = 0;
+  private lastRequestPerfMs = -Infinity;
+  private lastOutputMs = 0;
+  private syncInFlight = false;
+  private activeSessionId = 0;
+  private paused = false;
+
+  constructor(
+    syncIntervalMs = TAURI_CLOCK_SYNC_INTERVAL_MS,
+    maxExtrapolationMs = TAURI_CLOCK_MAX_EXTRAPOLATION_MS
+  ) {
+    this.syncIntervalMs = Math.max(8, Math.min(32, syncIntervalMs));
+    this.maxExtrapolationMs = Math.max(16, Math.min(80, maxExtrapolationMs));
+  }
+
+  reset(nowPerfMs: number, initialHardwareMs = 0): void {
+    this.activeSessionId += 1;
+    this.anchorHardwareMs = initialHardwareMs;
+    this.anchorPerfMs = nowPerfMs;
+    this.lastRequestPerfMs = -Infinity;
+    this.lastOutputMs = initialHardwareMs;
+    this.syncInFlight = false;
+    this.paused = false;
+  }
+
+  setPaused(paused: boolean, nowPerfMs: number): void {
+    if (this.paused && !paused) {
+      this.anchorPerfMs = nowPerfMs;
+      this.lastRequestPerfMs = -Infinity;
+    }
+    this.paused = paused;
+  }
+
+  isPaused(): boolean {
+    return this.paused;
+  }
+
+  shouldSync(nowPerfMs: number): boolean {
+    if (this.paused || this.syncInFlight) return false;
+    return nowPerfMs - this.lastRequestPerfMs >= this.syncIntervalMs;
+  }
+
+  beginSync(nowPerfMs: number): { sessionId: number; requestPerfMs: number } {
+    this.syncInFlight = true;
+    this.lastRequestPerfMs = nowPerfMs;
+    return { sessionId: this.activeSessionId, requestPerfMs: nowPerfMs };
+  }
+
+  completeSync(
+    sessionId: number,
+    requestPerfMs: number,
+    responsePerfMs: number,
+    hardwareTimestampMs: number,
+    isRunning = true
+  ): boolean {
+    if (sessionId !== this.activeSessionId) return false;
+    this.syncInFlight = false;
+    if (!Number.isFinite(hardwareTimestampMs) || hardwareTimestampMs < 0) return false;
+    if (!isRunning || this.paused) return false;
+
+    // Project hardware snapshot to the midpoint of the IPC round-trip.
+    const midpointPerfMs = (requestPerfMs + responsePerfMs) / 2;
+    this.anchorHardwareMs = hardwareTimestampMs;
+    this.anchorPerfMs = midpointPerfMs;
+    return true;
+  }
+
+  failSync(sessionId: number): void {
+    if (sessionId !== this.activeSessionId) return;
+    this.syncInFlight = false;
+  }
+
+  readElapsedMs(nowPerfMs: number): number {
+    if (this.paused) {
+      return this.lastOutputMs;
+    }
+    const deltaPerfMs = Math.max(0, nowPerfMs - this.anchorPerfMs);
+    const boundedDeltaMs = Math.min(this.maxExtrapolationMs, deltaPerfMs);
+    const estimatedMs = this.anchorHardwareMs + boundedDeltaMs;
+    // Keep cursor monotonic between IPC re-anchors to avoid micro-jitter backwards.
+    if (estimatedMs >= this.lastOutputMs) {
+      this.lastOutputMs = estimatedMs;
+    }
+    return this.lastOutputMs;
+  }
+
+  getSyncIntervalMs(): number {
+    return this.syncIntervalMs;
+  }
+
+  getMaxExtrapolationMs(): number {
+    return this.maxExtrapolationMs;
+  }
+
+  isSyncInFlight(): boolean {
+    return this.syncInFlight;
+  }
+
+  getAnchorHardwareMs(): number {
+    return this.anchorHardwareMs;
+  }
+}
+
 /**
  * Tauri v2 Native DSP engine bridge (Rust cpal/midir/rustfft backend).
  * Matches IPC contract commands defined in `src-tauri/IPC_CONTRACT.md`.
@@ -1957,8 +2074,7 @@ class TauriAudioEngine implements IAudioEngine {
   private countInDurationRealMs = 0;
   private countInBeatsTotal = 0;
   private calibratingLatency = false;
-  private lastKnownClockOffsetMs = 0;
-  private lastClockSyncPerfMs = 0;
+  private readonly clockSync = new TauriClockSynchronizer();
 
   private unlistenInput: UnlistenFn | null = null;
   private calibrationRawErrorsMs: number[] = [];
@@ -2084,19 +2200,29 @@ class TauriAudioEngine implements IAudioEngine {
     });
   }
 
-  private syncClockSnapshotAsync(): void {
+  private syncClockSnapshotAsync(nowPerfMs = performance.now()): void {
+    if (!this.clockSync.shouldSync(nowPerfMs)) return;
+    const { sessionId, requestPerfMs } = this.clockSync.beginSync(nowPerfMs);
     void invoke<{
       timestamp_ms: number;
       is_running: boolean;
     }>('audio_get_clock_snapshot')
       .then((snap) => {
+        const respPerfMs = performance.now();
         if (typeof snap.timestamp_ms === 'number') {
-          this.lastKnownClockOffsetMs = snap.timestamp_ms;
-          this.lastClockSyncPerfMs = performance.now();
+          this.clockSync.completeSync(
+            sessionId,
+            requestPerfMs,
+            respPerfMs,
+            snap.timestamp_ms,
+            snap.is_running !== false
+          );
+        } else {
+          this.clockSync.failSync(sessionId);
         }
       })
       .catch(() => {
-        // Keep last synced hardware reference
+        this.clockSync.failSync(sessionId);
       });
   }
 
@@ -2130,9 +2256,9 @@ class TauriAudioEngine implements IAudioEngine {
     this.loopStartScoreMs = built.loopStartScoreMs;
     this.loopEndScoreMs = built.loopEndScoreMs;
     this.loopSpanRealMs = built.loopSpanRealMs;
-    this.sessionStartPerfMs = performance.now();
-    this.lastClockSyncPerfMs = this.sessionStartPerfMs;
-    this.lastKnownClockOffsetMs = 0;
+    const startPerf = performance.now();
+    this.sessionStartPerfMs = startPerf;
+    this.clockSync.reset(startPerf, 0);
     this.waitModePaused = false;
     this.waitModeAnchorScoreMs = built.loopStartScoreMs;
     this.isPlaying = true;
@@ -2199,9 +2325,9 @@ class TauriAudioEngine implements IAudioEngine {
     this.loopStartScoreMs = built.loopStartScoreMs;
     this.loopEndScoreMs = built.loopEndScoreMs;
     this.loopSpanRealMs = built.loopSpanRealMs;
-    this.sessionStartPerfMs = performance.now();
-    this.lastClockSyncPerfMs = this.sessionStartPerfMs;
-    this.lastKnownClockOffsetMs = 0;
+    const startPerf = performance.now();
+    this.sessionStartPerfMs = startPerf;
+    this.clockSync.reset(startPerf, 0);
     this.isPlaying = true;
 
     const beatSchedule = [
@@ -2260,6 +2386,7 @@ class TauriAudioEngine implements IAudioEngine {
 
   setWaitModePaused(paused: boolean, anchorScoreMs?: number): void {
     this.waitModePaused = paused;
+    this.clockSync.setPaused(paused, performance.now());
     if (typeof anchorScoreMs === 'number' && Number.isFinite(anchorScoreMs)) {
       this.waitModeAnchorScoreMs = anchorScoreMs;
     }
@@ -2314,7 +2441,7 @@ class TauriAudioEngine implements IAudioEngine {
     if (this.waitModePaused) {
       return {
         isPlaying: true,
-        audioTimeMs: this.lastKnownClockOffsetMs,
+        audioTimeMs: this.clockSync.getAnchorHardwareMs(),
         sessionRealTimeMs: (this.waitModeAnchorScoreMs - this.loopStartScoreMs) / this.speedFactor,
         scoreTimeMs: this.waitModeAnchorScoreMs,
         countInRemainingBeats: 0,
@@ -2327,12 +2454,12 @@ class TauriAudioEngine implements IAudioEngine {
       };
     }
 
-    if (performance.now() - this.lastClockSyncPerfMs > 250) {
-      this.syncClockSnapshotAsync();
+    const nowPerfMs = performance.now();
+    if (this.clockSync.shouldSync(nowPerfMs)) {
+      this.syncClockSnapshotAsync(nowPerfMs);
     }
 
-    const totalElapsedMs =
-      this.lastKnownClockOffsetMs + (performance.now() - this.lastClockSyncPerfMs);
+    const totalElapsedMs = this.clockSync.readElapsedMs(nowPerfMs);
     const rawElapsedRealMs = totalElapsedMs - this.countInDurationRealMs;
     const inCountIn = rawElapsedRealMs < 0;
 
