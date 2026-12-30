@@ -185,6 +185,7 @@ export interface IAudioEngine {
   setInputSource(source: InputSource): Promise<void>;
   setTwoHandMode(enabled: boolean): void;
   isTwoHandMode(): boolean;
+  setKeyboardRhythmEnabled(enabled: boolean): void;
   setMelodicPitchEnabled(enabled: boolean): void;
   setEchoGateMs(ms: number): void;
   setMetronome(muted: boolean, gain?: number): void;
@@ -247,6 +248,65 @@ export const CALIBRATION_DISCARD_TAPS = 4;
 
 export function isTauriEnvironment(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+/**
+ * Resolves a public asset path (e.g. `rhythm-audio-worklet.js`) reliably across
+ * root deployments (`/`), GitHub Pages subpaths (`/RhythmAcademy/`, `/RhythmAcademy/docente/`),
+ * and relative base paths (`./`) including URLs without a trailing slash.
+ */
+export function resolvePublicAssetUrl(
+  assetPath: string,
+  baseUrlOverride?: string,
+  documentBaseUriOverride?: string
+): string {
+  const cleanAsset = assetPath.replace(/^\/+/, '');
+  const rawBase =
+    baseUrlOverride !== undefined
+      ? baseUrlOverride
+      : typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL
+        ? String(import.meta.env.BASE_URL)
+        : './';
+
+  const normalizedBase =
+    rawBase.length === 0
+      ? './'
+      : rawBase.endsWith('/')
+        ? rawBase
+        : `${rawBase}/`;
+
+  const docUri =
+    documentBaseUriOverride !== undefined
+      ? documentBaseUriOverride
+      : typeof document !== 'undefined' && document.baseURI
+        ? document.baseURI
+        : typeof window !== 'undefined' && window.location?.href
+          ? window.location.href
+          : '';
+
+  if (/^https?:\/\//i.test(normalizedBase)) {
+    return new URL(cleanAsset, normalizedBase).toString();
+  }
+
+  if (normalizedBase.startsWith('/')) {
+    if (docUri && /^https?:\/\//i.test(docUri)) {
+      const origin = new URL(docUri).origin;
+      return new URL(`${normalizedBase}${cleanAsset}`, origin).toString();
+    }
+    return `${normalizedBase}${cleanAsset}`;
+  }
+
+  if (docUri && /^https?:\/\//i.test(docUri)) {
+    const parsedDoc = new URL(docUri);
+    const hasFileExtension = /\/[^/]+\.[a-z0-9]{1,8}$/i.test(parsedDoc.pathname);
+    if (!parsedDoc.pathname.endsWith('/') && !hasFileExtension) {
+      parsedDoc.pathname = `${parsedDoc.pathname}/`;
+    }
+    const baseResolved = new URL(normalizedBase, parsedDoc);
+    return new URL(cleanAsset, baseResolved).toString();
+  }
+
+  return `${normalizedBase}${cleanAsset}`;
 }
 
 function hashPin(pin: string): string {
@@ -842,6 +902,9 @@ class WebAudioEngine implements IAudioEngine {
 
   private ctx: AudioContext | null = null;
   private workletNode: AudioWorkletNode | null = null;
+  private workletInitPromise: Promise<void> | null = null;
+  private useFallbackScheduler = false;
+  private listenersAttached = false;
   private micStream: MediaStream | null = null;
   private micSource: MediaStreamAudioSourceNode | null = null;
   private midiAccess: MIDIAccess | null = null;
@@ -849,8 +912,32 @@ class WebAudioEngine implements IAudioEngine {
 
   private inputSource: InputSource = 'keyboard';
   private twoHandMode = false;
+  private keyboardRhythmEnabled = true;
   private melodicPitchEnabled = false;
   private echoGateMs = DEFAULT_ECHO_GATE_MS;
+
+  // High-precision Web Audio API fallback scheduler (zero setInterval, rAF lookahead)
+  private fallbackRafId = 0;
+  private fallbackSessionGain: GainNode | null = null;
+  private fallbackCountInEvents: MetronomeClickEvent[] = [];
+  private fallbackScoreEvents: MetronomeClickEvent[] = [];
+  private fallbackRefEvents: ReferenceNoteEvent[] = [];
+  private fallbackRefActive = false;
+  private fallbackRefEndedEmitted = false;
+  private fallbackNextCountInIdx = 0;
+  private fallbackNextScoreIdx = 0;
+  private fallbackNextRefIdx = 0;
+  private fallbackLoopIteration = 0;
+  private fallbackRefLoopIteration = 0;
+  private fallbackLoopDurationSec = 0;
+  private fallbackPendingBeats: Array<{
+    fireAtAudioSec: number;
+    isLatency: boolean;
+    beatIndex: number;
+    beat?: BeatNotification;
+  }> = [];
+  private fallbackDroneGain: GainNode | null = null;
+  private fallbackDroneOscs: OscillatorNode[] = [];
 
   private calibrationOffsetMs = loadStoredLatencyOffset();
   private calibrationDeviceType: CalibrationDeviceType = loadStoredDeviceType();
@@ -902,49 +989,463 @@ class WebAudioEngine implements IAudioEngine {
   private boundKeyUp = (e: KeyboardEvent) => this.handleKeyEvent(e, 'release');
   private boundMidiMessage = (e: MIDIMessageEvent) => this.handleMidiMessage(e);
 
-  async init(): Promise<void> {
+  private ensureAudioContext(): AudioContext {
     if (!this.ctx) {
       this.ctx = new AudioContext({ latencyHint: 'interactive' });
-      const baseUrl = import.meta.env?.BASE_URL || './';
-      const workletUrl = `${baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`}rhythm-audio-worklet.js`;
-      await this.ctx.audioWorklet.addModule(workletUrl);
-      this.workletNode = new AudioWorkletNode(this.ctx, 'rhythm-audio-processor', {
-        numberOfInputs: 1,
-        numberOfOutputs: 1,
-        outputChannelCount: [2],
-      });
-      this.workletNode.port.onmessage = (event) => this.handleWorkletMessage(event.data);
-      this.workletNode.connect(this.ctx.destination);
-      this.workletNode.port.postMessage({
-        type: 'set-mic-calibration',
-        ppRms: this.micCalibration.ppRms,
-        ffRms: this.micCalibration.ffRms,
-      });
-      this.workletNode.port.postMessage({
-        type: 'set-echo-gate',
-        enabled: true,
-        ms: this.echoGateMs,
-      });
-      this.workletNode.port.postMessage({
-        type: 'set-melodic-pitch',
-        enabled: this.melodicPitchEnabled,
-      });
+    }
+    return this.ctx;
+  }
+
+  private async resumeContextIfNeeded(): Promise<void> {
+    if (this.ctx && this.ctx.state !== 'running') {
+      try {
+        await this.ctx.resume();
+      } catch {
+        // Ignore browser autoplay rejection until next user gesture
+      }
+    }
+  }
+
+  private async initWorkletOnce(): Promise<void> {
+    if (this.workletNode || this.useFallbackScheduler) return;
+    if (this.workletInitPromise) {
+      await this.workletInitPromise;
+      return;
     }
 
-    if (this.ctx.state === 'suspended') {
-      await this.ctx.resume();
+    const ctx = this.ensureAudioContext();
+    this.workletInitPromise = (async () => {
+      if (
+        !ctx.audioWorklet ||
+        typeof ctx.audioWorklet.addModule !== 'function' ||
+        typeof AudioWorkletNode === 'undefined'
+      ) {
+        this.useFallbackScheduler = true;
+        return;
+      }
+
+      const workletUrl = resolvePublicAssetUrl('rhythm-audio-worklet.js');
+      try {
+        await ctx.audioWorklet.addModule(workletUrl);
+        const node = new AudioWorkletNode(ctx, 'rhythm-audio-processor', {
+          numberOfInputs: 1,
+          numberOfOutputs: 1,
+          outputChannelCount: [2],
+        });
+        node.port.onmessage = (event) => this.handleWorkletMessage(event.data);
+        node.connect(ctx.destination);
+        node.port.postMessage({
+          type: 'set-mic-calibration',
+          ppRms: this.micCalibration.ppRms,
+          ffRms: this.micCalibration.ffRms,
+        });
+        node.port.postMessage({
+          type: 'set-echo-gate',
+          enabled: this.echoGateMs > 0,
+          ms: this.echoGateMs,
+        });
+        node.port.postMessage({
+          type: 'set-melodic-pitch',
+          enabled: this.melodicPitchEnabled,
+        });
+        node.port.postMessage({
+          type: 'set-analysis-stream',
+          enabled: this.analysisStreamEnabled,
+        });
+        node.port.postMessage({
+          type: 'set-bluetooth-keepalive',
+          enabled: this.bluetoothKeepAlive,
+        });
+        this.workletNode = node;
+      } catch (err) {
+        console.warn(
+          `[AudioBridge] AudioWorklet no disponible (${workletUrl}); activando scheduler Web Audio de alta precisión.`,
+          err
+        );
+        this.workletNode = null;
+        this.useFallbackScheduler = true;
+      }
+    })();
+
+    try {
+      await this.workletInitPromise;
+    } finally {
+      this.workletInitPromise = null;
+    }
+  }
+
+  private stopFallbackScheduler(): void {
+    if (this.fallbackRafId && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.fallbackRafId);
+    }
+    this.fallbackRafId = 0;
+    this.fallbackCountInEvents = [];
+    this.fallbackScoreEvents = [];
+    this.fallbackRefEvents = [];
+    this.fallbackRefActive = false;
+    this.fallbackRefEndedEmitted = false;
+    this.fallbackNextCountInIdx = 0;
+    this.fallbackNextScoreIdx = 0;
+    this.fallbackNextRefIdx = 0;
+    this.fallbackLoopIteration = 0;
+    this.fallbackRefLoopIteration = 0;
+    this.fallbackPendingBeats = [];
+    if (this.fallbackSessionGain) {
+      try {
+        this.fallbackSessionGain.gain.value = 0;
+        this.fallbackSessionGain.disconnect();
+      } catch {
+        // ignore already disconnected node
+      }
+      this.fallbackSessionGain = null;
+    }
+  }
+
+  private ensureFallbackSessionGain(): GainNode | null {
+    if (!this.ctx) return null;
+    if (!this.fallbackSessionGain) {
+      const gain = this.ctx.createGain();
+      gain.gain.value = 1;
+      gain.connect(this.ctx.destination);
+      this.fallbackSessionGain = gain;
+    }
+    return this.fallbackSessionGain;
+  }
+
+  private scheduleFallbackClick(
+    targetAudioSec: number,
+    accent: ClickAccent,
+    forceAudible: boolean
+  ): void {
+    if (!this.ctx) return;
+    if ((!forceAudible && this.metronomeMuted) || this.metronomeGain <= 0.001) return;
+    const dest = this.ensureFallbackSessionGain() ?? this.ctx.destination;
+    const t = Math.max(this.ctx.currentTime + 0.002, targetAudioSec);
+
+    const freq =
+      accent === 'strong'
+        ? 1320
+        : accent === 'medium'
+          ? 990
+          : accent === 'subdivision'
+            ? 880
+            : 660;
+    const accentGain =
+      accent === 'strong'
+        ? 0.72
+        : accent === 'medium'
+          ? 0.52
+          : accent === 'subdivision'
+            ? 0.18
+            : 0.36;
+    const decaySec =
+      accent === 'strong'
+        ? 0.048
+        : accent === 'medium'
+          ? 0.04
+          : accent === 'subdivision'
+            ? 0.025
+            : 0.035;
+
+    const gain = this.ctx.createGain();
+    const peak = Math.max(0.001, accentGain * this.metronomeGain * 0.48);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime(peak, t + 0.002);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + decaySec);
+    gain.connect(dest);
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, t);
+    osc.connect(gain);
+    osc.start(t);
+    osc.stop(t + decaySec + 0.01);
+  }
+
+  private scheduleFallbackReferenceNote(
+    targetAudioSec: number,
+    ev: ReferenceNoteEvent
+  ): void {
+    if (!this.ctx) return;
+    const dest = this.ensureFallbackSessionGain() ?? this.ctx.destination;
+    const t = Math.max(this.ctx.currentTime + 0.002, targetAudioSec);
+    const vel = Math.max(0.08, Math.min(1, Number(ev.velocityNorm) || 0.72));
+    const accentBoost = ev.accent ? 1.18 : 1.0;
+    const durSec = Math.max(0.04, Math.min(8, Number(ev.durationSec) || 0.25));
+
+    const env = this.ctx.createGain();
+    env.connect(dest);
+
+    if (ev.isMelodic && typeof ev.midi === 'number' && Number.isFinite(ev.midi)) {
+      const freq = 440 * Math.pow(2, (ev.midi - 69) / 12);
+      const peak = Math.min(0.45, 0.26 * vel * accentBoost);
+      const releaseSec = Math.min(0.18, Math.max(0.06, durSec * 0.25));
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(peak, t + 0.01);
+      env.gain.exponentialRampToValueAtTime(Math.max(0.0005, peak * 0.62), t + durSec);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + durSec + releaseSec);
+
+      const osc1 = this.ctx.createOscillator();
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(freq, t);
+      osc1.connect(env);
+
+      const osc2 = this.ctx.createOscillator();
+      const g2 = this.ctx.createGain();
+      osc2.type = 'triangle';
+      osc2.frequency.setValueAtTime(freq * 2, t);
+      g2.gain.setValueAtTime(0.22, t);
+      osc2.connect(g2);
+      g2.connect(env);
+
+      osc1.start(t);
+      osc2.start(t);
+      osc1.stop(t + durSec + releaseSec + 0.02);
+      osc2.stop(t + durSec + releaseSec + 0.02);
+    } else if (ev.voice === '2') {
+      const decaySec = Math.max(0.09, Math.min(0.24, durSec * 0.72));
+      const peak = Math.min(0.5, 0.36 * vel * accentBoost);
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(peak, t + 0.003);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + decaySec);
+
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(ev.accent ? 236 : 220, t);
+      osc.frequency.exponentialRampToValueAtTime(148, t + Math.min(0.08, decaySec));
+      osc.connect(env);
+      osc.start(t);
+      osc.stop(t + decaySec + 0.02);
+    } else {
+      const decaySec = Math.max(0.05, Math.min(0.15, durSec * 0.48));
+      const peak = Math.min(0.45, 0.32 * vel * accentBoost);
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(peak, t + 0.002);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + decaySec);
+
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(980, t);
+      osc.connect(env);
+      osc.start(t);
+      osc.stop(t + decaySec + 0.02);
+    }
+  }
+
+  private startFallbackScheduler(params: {
+    countInEvents: MetronomeClickEvent[];
+    scoreEvents: MetronomeClickEvent[];
+    referenceEvents: ReferenceNoteEvent[];
+    referenceActive: boolean;
+    loopDurationSec: number;
+  }): void {
+    this.stopFallbackScheduler();
+    this.ensureFallbackSessionGain();
+    this.fallbackCountInEvents = params.countInEvents;
+    this.fallbackScoreEvents = params.scoreEvents;
+    this.fallbackRefEvents = params.referenceEvents;
+    this.fallbackRefActive = params.referenceActive;
+    this.fallbackRefEndedEmitted = false;
+    this.fallbackNextCountInIdx = 0;
+    this.fallbackNextScoreIdx = 0;
+    this.fallbackNextRefIdx = 0;
+    this.fallbackLoopIteration = 0;
+    this.fallbackRefLoopIteration = 0;
+    this.fallbackLoopDurationSec = params.loopDurationSec;
+    this.fallbackPendingBeats = [];
+
+    const step = () => {
+      this.tickFallbackScheduler();
+      if ((this.isPlaying || this.calibratingLatency) && !this.workletNode) {
+        this.fallbackRafId = requestAnimationFrame(step);
+      } else {
+        this.fallbackRafId = 0;
+      }
+    };
+    this.tickFallbackScheduler();
+    if (typeof requestAnimationFrame === 'function') {
+      this.fallbackRafId = requestAnimationFrame(step);
+    }
+  }
+
+  private tickFallbackScheduler(): void {
+    if (!this.ctx || (!this.isPlaying && !this.calibratingLatency)) return;
+    const nowSec = this.ctx.currentTime;
+    const horizonSec = nowSec + 0.14;
+
+    // Dispatch due beat notifications on the main thread
+    while (
+      this.fallbackPendingBeats.length > 0 &&
+      this.fallbackPendingBeats[0].fireAtAudioSec <= nowSec + 0.012
+    ) {
+      const next = this.fallbackPendingBeats.shift()!;
+      if (next.isLatency) {
+        this.latencyBeatListeners.forEach((cb) => cb(next.beatIndex));
+      } else if (next.beat) {
+        if (next.beat.isCountIn) {
+          this.currentCountInRemaining = Math.max(
+            0,
+            this.countInBeatsTotal - next.beat.beatIndex
+          );
+        } else {
+          this.currentCountInRemaining = 0;
+          if (typeof next.beat.loopIteration === 'number') {
+            this.lastKnownLoopIteration = next.beat.loopIteration;
+          }
+        }
+        this.beatListeners.forEach((cb) => cb(next.beat!));
+      }
     }
 
-    window.addEventListener('keydown', this.boundKeyDown);
-    window.addEventListener('keyup', this.boundKeyUp);
+    if (this.waitModePaused) return;
+
+    const originAudioSec = this.calibratingLatency
+      ? this.calibrationStartAudioSec
+      : this.sessionStartAudioSec;
+
+    // 1. Count-in events
+    while (this.fallbackNextCountInIdx < this.fallbackCountInEvents.length) {
+      const ev = this.fallbackCountInEvents[this.fallbackNextCountInIdx];
+      const targetSec = originAudioSec + ev.timeSec;
+      if (targetSec > horizonSec) break;
+      if (targetSec >= nowSec - 0.04) {
+        if (!ev.muted) {
+          this.scheduleFallbackClick(targetSec, ev.accent, true);
+        }
+        const beatIndex = this.fallbackNextCountInIdx;
+        this.fallbackPendingBeats.push({
+          fireAtAudioSec: targetSec,
+          isLatency: false,
+          beatIndex,
+          beat: {
+            isCountIn: true,
+            accent: ev.accent === 'subdivision' ? 'weak' : ev.accent,
+            beatIndex,
+            loopIteration: 0,
+            audioTimeSec: targetSec,
+            scoreTimeSec: ev.timeSec - this.countInDurationSec,
+            isSubdivision: Boolean(ev.isSubdivision || ev.accent === 'subdivision'),
+            muted: Boolean(ev.muted),
+            measureNumber: ev.measureNumber,
+          },
+        });
+      }
+      this.fallbackNextCountInIdx++;
+    }
+
+    // 2. Score / calibration metronome events
+    const scoreOriginSec = originAudioSec + (this.calibratingLatency ? 0 : this.countInDurationSec);
+    const loopOn = this.calibratingLatency ? true : this.loopEnabled;
+    while (
+      this.fallbackScoreEvents.length > 0 &&
+      this.fallbackNextScoreIdx < this.fallbackScoreEvents.length
+    ) {
+      const ev = this.fallbackScoreEvents[this.fallbackNextScoreIdx];
+      const loopOffsetSec =
+        loopOn && this.fallbackLoopDurationSec > 0
+          ? this.fallbackLoopIteration * this.fallbackLoopDurationSec
+          : 0;
+      const targetSec = scoreOriginSec + ev.timeSec + loopOffsetSec;
+      if (targetSec > horizonSec) break;
+      if (targetSec >= nowSec - 0.04) {
+        if (!ev.muted) {
+          this.scheduleFallbackClick(targetSec, ev.accent, this.calibratingLatency);
+        }
+        const beatIndex = this.fallbackNextScoreIdx;
+        this.fallbackPendingBeats.push({
+          fireAtAudioSec: targetSec,
+          isLatency: this.calibratingLatency,
+          beatIndex,
+          beat: this.calibratingLatency
+            ? undefined
+            : {
+                isCountIn: false,
+                accent: ev.accent === 'subdivision' ? 'weak' : ev.accent,
+                beatIndex,
+                loopIteration: this.fallbackLoopIteration,
+                audioTimeSec: targetSec,
+                scoreTimeSec: ev.timeSec,
+                isSubdivision: Boolean(ev.isSubdivision || ev.accent === 'subdivision'),
+                muted: Boolean(ev.muted),
+                measureNumber: ev.measureNumber,
+              },
+        });
+      }
+      this.fallbackNextScoreIdx++;
+      if (
+        this.fallbackNextScoreIdx >= this.fallbackScoreEvents.length &&
+        loopOn &&
+        this.fallbackLoopDurationSec > 0
+      ) {
+        this.fallbackNextScoreIdx = 0;
+        this.fallbackLoopIteration++;
+      }
+    }
+
+    // 3. Reference playback synthesized notes
+    if (this.fallbackRefActive && this.fallbackRefEvents.length > 0) {
+      while (this.fallbackNextRefIdx < this.fallbackRefEvents.length) {
+        const rev = this.fallbackRefEvents[this.fallbackNextRefIdx];
+        const refLoopOffsetSec =
+          this.loopEnabled && this.fallbackLoopDurationSec > 0
+            ? this.fallbackRefLoopIteration * this.fallbackLoopDurationSec
+            : 0;
+        const targetSec = scoreOriginSec + rev.timeSec + refLoopOffsetSec;
+        if (targetSec > horizonSec) break;
+        if (targetSec >= nowSec - 0.04) {
+          this.scheduleFallbackReferenceNote(targetSec, rev);
+        }
+        this.fallbackNextRefIdx++;
+        if (
+          this.fallbackNextRefIdx >= this.fallbackRefEvents.length &&
+          this.loopEnabled &&
+          this.fallbackLoopDurationSec > 0
+        ) {
+          this.fallbackNextRefIdx = 0;
+          this.fallbackRefLoopIteration++;
+        }
+      }
+
+      if (
+        !this.loopEnabled &&
+        !this.fallbackRefEndedEmitted &&
+        this.fallbackNextRefIdx >= this.fallbackRefEvents.length
+      ) {
+        let maxEndSec = 0;
+        for (const rev of this.fallbackRefEvents) {
+          const endSec = (Number(rev.timeSec) || 0) + Math.max(0.04, Number(rev.durationSec) || 0.2);
+          if (endSec > maxEndSec) maxEndSec = endSec;
+        }
+        if (nowSec >= scoreOriginSec + maxEndSec + 0.26) {
+          this.fallbackRefEndedEmitted = true;
+          this.fallbackRefActive = false;
+          this.isPlaying = false;
+          this.referenceEndedListeners.forEach((cb) => cb());
+        }
+      }
+    }
+  }
+
+  async init(): Promise<void> {
+    this.ensureAudioContext();
+    await this.resumeContextIfNeeded();
+    await this.initWorkletOnce();
+    await this.resumeContextIfNeeded();
+
+    if (!this.listenersAttached && typeof window !== 'undefined') {
+      window.addEventListener('keydown', this.boundKeyDown);
+      window.addEventListener('keyup', this.boundKeyUp);
+      this.listenersAttached = true;
+    }
   }
 
   /**
    * Returns high-precision hardware audio clock in milliseconds.
-   * Prefers `getOutputTimestamp()` interpolation when supported by the browser.
+   * Prefers `getOutputTimestamp()` interpolation when supported and coherent with `currentTime`.
    */
   private getPreciseAudioTimeMs(): number {
     if (!this.ctx) return performance.now();
+    const ctxMs = this.ctx.currentTime * 1000;
     if (typeof this.ctx.getOutputTimestamp === 'function') {
       const ts = this.ctx.getOutputTimestamp();
       if (
@@ -955,10 +1456,15 @@ class WebAudioEngine implements IAudioEngine {
         ts.performanceTime > 0
       ) {
         const deltaMs = performance.now() - ts.performanceTime;
-        return ts.contextTime * 1000 + Math.max(0, Math.min(deltaMs, 80));
+        if (deltaMs >= -5 && deltaMs <= 120) {
+          const interpolatedMs = ts.contextTime * 1000 + Math.max(0, Math.min(deltaMs, 80));
+          if (Math.abs(interpolatedMs - ctxMs) < 250) {
+            return interpolatedMs;
+          }
+        }
       }
     }
-    return this.ctx.currentTime * 1000;
+    return ctxMs;
   }
 
   /**
@@ -1159,6 +1665,7 @@ class WebAudioEngine implements IAudioEngine {
 
   private handleKeyEvent(e: KeyboardEvent, type: 'onset' | 'release'): void {
     if (e.repeat) return;
+    if (!this.keyboardRhythmEnabled) return;
     if (e.code !== 'Space' && e.code !== 'KeyJ' && e.code !== 'KeyF') return;
 
     const target = e.target as HTMLElement | null;
@@ -1231,9 +1738,10 @@ class WebAudioEngine implements IAudioEngine {
 
   async startSession(schedule: SessionSchedule): Promise<SessionTimingBounds> {
     await this.init();
-    if (!this.ctx || !this.workletNode) {
-      throw new Error('AudioWorklet no inicializado');
+    if (!this.ctx) {
+      throw new Error('AudioContext no inicializado');
     }
+    await this.resumeContextIfNeeded();
 
     this.speedFactor = Math.max(0.4, Math.min(1.25, schedule.speedFactor));
     this.loopEnabled = schedule.loop.enabled;
@@ -1272,29 +1780,40 @@ class WebAudioEngine implements IAudioEngine {
     this.waitModePaused = false;
     this.waitModeAnchorScoreMs = built.loopStartScoreMs;
 
-    // Schedule slight future lead (60 ms) for rock-solid sample-accurate frame 0
-    const leadSec = 0.06;
+    // Schedule slight future lead (80 ms) for rock-solid sample-accurate frame 0
+    const leadSec = 0.08;
     const startAudioSec = this.ctx.currentTime + leadSec;
     const startFrame = Math.round(startAudioSec * this.ctx.sampleRate);
     this.sessionStartAudioSec = startFrame / this.ctx.sampleRate;
     this.isPlaying = true;
 
-    this.workletNode.port.postMessage({
-      type: 'set-mic-enabled',
-      enabled: this.inputSource === 'microphone',
-    });
+    if (this.workletNode) {
+      this.stopFallbackScheduler();
+      this.workletNode.port.postMessage({
+        type: 'set-mic-enabled',
+        enabled: this.inputSource === 'microphone',
+      });
 
-    this.workletNode.port.postMessage({
-      type: 'start',
-      startFrame,
-      countInEvents: built.countInEvents,
-      scoreEvents: built.scoreEvents,
-      countInDurationSec: built.countInDurationSec,
-      loopEnabled: this.loopEnabled,
-      loopDurationSec: built.loopSpanRealMs / 1000,
-      metronomeMuted: this.metronomeMuted,
-      metronomeGain: this.metronomeGain,
-    });
+      this.workletNode.port.postMessage({
+        type: 'start',
+        startFrame,
+        countInEvents: built.countInEvents,
+        scoreEvents: built.scoreEvents,
+        countInDurationSec: built.countInDurationSec,
+        loopEnabled: this.loopEnabled,
+        loopDurationSec: built.loopSpanRealMs / 1000,
+        metronomeMuted: this.metronomeMuted,
+        metronomeGain: this.metronomeGain,
+      });
+    } else {
+      this.startFallbackScheduler({
+        countInEvents: built.countInEvents,
+        scoreEvents: built.scoreEvents,
+        referenceEvents: [],
+        referenceActive: false,
+        loopDurationSec: built.loopSpanRealMs / 1000,
+      });
+    }
 
     return {
       countInDurationRealMs: built.countInDurationSec * 1000,
@@ -1310,14 +1829,16 @@ class WebAudioEngine implements IAudioEngine {
     this.isPlaying = false;
     this.waitModePaused = false;
     this.currentCountInRemaining = 0;
+    this.stopFallbackScheduler();
     this.workletNode?.port.postMessage({ type: 'stop' });
   }
 
   async startReferencePlayback(schedule: SessionSchedule): Promise<SessionTimingBounds> {
     await this.init();
-    if (!this.ctx || !this.workletNode) {
-      throw new Error('AudioWorklet no inicializado');
+    if (!this.ctx) {
+      throw new Error('AudioContext no inicializado');
     }
+    await this.resumeContextIfNeeded();
 
     this.speedFactor = Math.max(0.4, Math.min(1.25, schedule.speedFactor));
     this.loopEnabled = schedule.loop.enabled;
@@ -1353,28 +1874,39 @@ class WebAudioEngine implements IAudioEngine {
     this.waitModePaused = false;
     this.waitModeAnchorScoreMs = built.loopStartScoreMs;
 
-    const leadSec = 0.06;
+    const leadSec = 0.08;
     const startFrame = Math.round((this.ctx.currentTime + leadSec) * this.ctx.sampleRate);
     this.sessionStartAudioSec = startFrame / this.ctx.sampleRate;
     this.isPlaying = true;
 
-    this.workletNode.port.postMessage({
-      type: 'set-mic-enabled',
-      enabled: false,
-    });
+    if (this.workletNode) {
+      this.stopFallbackScheduler();
+      this.workletNode.port.postMessage({
+        type: 'set-mic-enabled',
+        enabled: false,
+      });
 
-    this.workletNode.port.postMessage({
-      type: 'start-reference',
-      startFrame,
-      countInEvents: built.countInEvents,
-      scoreEvents: built.scoreEvents,
-      referenceEvents,
-      countInDurationSec: built.countInDurationSec,
-      loopEnabled: this.loopEnabled,
-      loopDurationSec: built.loopSpanRealMs / 1000,
-      metronomeMuted: this.metronomeMuted,
-      metronomeGain: this.metronomeGain,
-    });
+      this.workletNode.port.postMessage({
+        type: 'start-reference',
+        startFrame,
+        countInEvents: built.countInEvents,
+        scoreEvents: built.scoreEvents,
+        referenceEvents,
+        countInDurationSec: built.countInDurationSec,
+        loopEnabled: this.loopEnabled,
+        loopDurationSec: built.loopSpanRealMs / 1000,
+        metronomeMuted: this.metronomeMuted,
+        metronomeGain: this.metronomeGain,
+      });
+    } else {
+      this.startFallbackScheduler({
+        countInEvents: built.countInEvents,
+        scoreEvents: built.scoreEvents,
+        referenceEvents,
+        referenceActive: true,
+        loopDurationSec: built.loopSpanRealMs / 1000,
+      });
+    }
 
     return {
       countInDurationRealMs: built.countInDurationSec * 1000,
@@ -1389,11 +1921,13 @@ class WebAudioEngine implements IAudioEngine {
   async stopReferencePlayback(): Promise<void> {
     this.isPlaying = false;
     this.waitModePaused = false;
+    this.currentCountInRemaining = 0;
+    this.stopFallbackScheduler();
     this.workletNode?.port.postMessage({ type: 'stop-reference', stopAll: true });
   }
 
   setWaitModePaused(paused: boolean, anchorScoreMs?: number): void {
-    if (!this.isPlaying || !this.ctx || !this.workletNode) {
+    if (!this.isPlaying || !this.ctx) {
       this.waitModePaused = paused;
       if (typeof anchorScoreMs === 'number' && Number.isFinite(anchorScoreMs)) {
         this.waitModeAnchorScoreMs = anchorScoreMs;
@@ -1412,7 +1946,7 @@ class WebAudioEngine implements IAudioEngine {
         0,
         (currentScoreMs - this.loopStartScoreMs) / this.speedFactor / 1000
       );
-      this.workletNode.port.postMessage({
+      this.workletNode?.port.postMessage({
         type: 'set-wait-paused',
         paused: true,
         anchorTimeSec: anchorSec,
@@ -1430,12 +1964,24 @@ class WebAudioEngine implements IAudioEngine {
       this.sessionStartAudioSec = nowAudioSec - this.countInDurationSec - targetRealSec;
       this.waitModePaused = false;
       this.waitModeAnchorScoreMs = targetScoreMs;
-      this.workletNode.port.postMessage({
-        type: 'set-wait-paused',
-        paused: false,
-        resumeStartFrame: Math.round(this.sessionStartAudioSec * this.ctx.sampleRate),
-        anchorTimeSec: targetRealSec,
-      });
+      if (this.workletNode) {
+        this.workletNode.port.postMessage({
+          type: 'set-wait-paused',
+          paused: false,
+          resumeStartFrame: Math.round(this.sessionStartAudioSec * this.ctx.sampleRate),
+          anchorTimeSec: targetRealSec,
+        });
+      } else {
+        let idx = 0;
+        while (
+          idx < this.fallbackScoreEvents.length &&
+          this.fallbackScoreEvents[idx].timeSec < targetRealSec - 0.002
+        ) {
+          idx++;
+        }
+        this.fallbackNextScoreIdx = idx;
+        this.fallbackNextCountInIdx = this.fallbackCountInEvents.length;
+      }
     } else if (paused && typeof anchorScoreMs === 'number' && Number.isFinite(anchorScoreMs)) {
       this.waitModeAnchorScoreMs = anchorScoreMs;
     }
@@ -1493,12 +2039,26 @@ class WebAudioEngine implements IAudioEngine {
       scoreTimeMs = this.loopStartScoreMs + rawElapsedRealMs * this.speedFactor;
     }
 
+    const countInDurationMs = this.countInDurationSec * 1000;
+    const analyticalCountInRemaining =
+      inCountIn && countInDurationMs > 0 && this.countInBeatsTotal > 0
+        ? Math.max(
+            1,
+            Math.min(
+              this.countInBeatsTotal,
+              Math.ceil(((-rawElapsedRealMs) / countInDurationMs) * this.countInBeatsTotal)
+            )
+          )
+        : inCountIn
+          ? Math.max(1, this.currentCountInRemaining)
+          : 0;
+
     return {
       isPlaying: true,
       audioTimeMs,
       sessionRealTimeMs,
       scoreTimeMs,
-      countInRemainingBeats: inCountIn ? Math.max(1, this.currentCountInRemaining) : 0,
+      countInRemainingBeats: analyticalCountInRemaining,
       inCountIn,
       loopIteration,
       loopStartScoreMs: this.loopStartScoreMs,
@@ -1540,6 +2100,10 @@ class WebAudioEngine implements IAudioEngine {
     return this.twoHandMode;
   }
 
+  setKeyboardRhythmEnabled(enabled: boolean): void {
+    this.keyboardRhythmEnabled = Boolean(enabled);
+  }
+
   setMelodicPitchEnabled(enabled: boolean): void {
     this.melodicPitchEnabled = Boolean(enabled);
     this.workletNode?.port.postMessage({
@@ -1568,7 +2132,12 @@ class WebAudioEngine implements IAudioEngine {
   }
 
   previewClick(accent: AccentWeight = 'strong'): void {
-    this.workletNode?.port.postMessage({ type: 'preview-click', accent });
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({ type: 'preview-click', accent });
+    } else if (this.ctx) {
+      void this.resumeContextIfNeeded();
+      this.scheduleFallbackClick(this.ctx.currentTime + 0.005, accent, true);
+    }
   }
 
   async listMidiPorts(): Promise<MidiPortInfo[]> {
@@ -1784,7 +2353,8 @@ class WebAudioEngine implements IAudioEngine {
 
   async startLatencyCalibration(bpm = 100): Promise<void> {
     await this.init();
-    if (!this.ctx || !this.workletNode) return;
+    if (!this.ctx) return;
+    await this.resumeContextIfNeeded();
 
     this.isPlaying = false;
     this.calibratingLatency = true;
@@ -1803,17 +2373,28 @@ class WebAudioEngine implements IAudioEngine {
     const startFrame = Math.round((this.ctx.currentTime + 0.12) * this.ctx.sampleRate);
     this.calibrationStartAudioSec = startFrame / this.ctx.sampleRate;
 
-    this.workletNode.port.postMessage({
-      type: 'start',
-      startFrame,
-      countInEvents: [],
-      scoreEvents: events,
-      countInDurationSec: 0,
-      loopEnabled: true,
-      loopDurationSec: 24 * this.calibrationStepSec,
-      metronomeMuted: false,
-      metronomeGain: 0.85,
-    });
+    if (this.workletNode) {
+      this.stopFallbackScheduler();
+      this.workletNode.port.postMessage({
+        type: 'start',
+        startFrame,
+        countInEvents: [],
+        scoreEvents: events,
+        countInDurationSec: 0,
+        loopEnabled: true,
+        loopDurationSec: 24 * this.calibrationStepSec,
+        metronomeMuted: false,
+        metronomeGain: 0.85,
+      });
+    } else {
+      this.startFallbackScheduler({
+        countInEvents: [],
+        scoreEvents: events,
+        referenceEvents: [],
+        referenceActive: false,
+        loopDurationSec: 24 * this.calibrationStepSec,
+      });
+    }
   }
 
   async tapCalibration(): Promise<CalibrationStatus> {
@@ -1837,6 +2418,7 @@ class WebAudioEngine implements IAudioEngine {
 
     if (complete) {
       this.calibratingLatency = false;
+      this.stopFallbackScheduler();
       this.workletNode?.port.postMessage({ type: 'stop' });
 
       result = evaluateHumanCalibration(
@@ -1871,6 +2453,7 @@ class WebAudioEngine implements IAudioEngine {
 
   async stopLatencyCalibration(): Promise<void> {
     this.calibratingLatency = false;
+    this.stopFallbackScheduler();
     if (this.loopbackPending) {
       this.loopbackPending.reject(new Error('Calibración loopback cancelada.'));
       this.loopbackPending = null;
@@ -1923,11 +2506,45 @@ class WebAudioEngine implements IAudioEngine {
   }
 
   setDroneFrequencies(frequenciesHz: number[], gain = 0.14): void {
-    this.workletNode?.port.postMessage({
-      type: 'set-drone',
-      frequenciesHz,
-      gain,
-    });
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({
+        type: 'set-drone',
+        frequenciesHz,
+        gain,
+      });
+      return;
+    }
+    for (const osc of this.fallbackDroneOscs) {
+      try {
+        osc.stop();
+        osc.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    this.fallbackDroneOscs = [];
+    if (this.fallbackDroneGain) {
+      try {
+        this.fallbackDroneGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.fallbackDroneGain = null;
+    }
+    const valid = frequenciesHz.filter((f) => Number.isFinite(f) && f >= 32 && f <= 4200).slice(0, 3);
+    if (valid.length === 0 || !this.ctx) return;
+    const master = this.ctx.createGain();
+    master.gain.setValueAtTime(Math.max(0, Math.min(0.45, gain)) / Math.sqrt(valid.length), this.ctx.currentTime);
+    master.connect(this.ctx.destination);
+    this.fallbackDroneGain = master;
+    for (const freq of valid) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+      osc.connect(master);
+      osc.start();
+      this.fallbackDroneOscs.push(osc);
+    }
   }
 
   setBluetoothKeepAlive(enabled: boolean): void {
@@ -1969,13 +2586,10 @@ class WebAudioEngine implements IAudioEngine {
 
   playPreviewNote(midiNote: number, velocityNorm = 0.78): void {
     if (typeof window === 'undefined') return;
-    if (!this.ctx) {
-      this.ctx = new AudioContext({ latencyHint: 'interactive' });
+    const ctx = this.ensureAudioContext();
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
     }
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume();
-    }
-    const ctx = this.ctx;
     const now = ctx.currentTime;
     const freq = 440 * Math.pow(2, (midiNote - 69) / 12);
     const vel = Math.max(0.05, Math.min(1, velocityNorm));
@@ -2012,12 +2626,17 @@ class WebAudioEngine implements IAudioEngine {
     this.isPlaying = false;
     this.waitModePaused = false;
     this.calibratingLatency = false;
+    this.stopFallbackScheduler();
+    this.setDroneFrequencies([]);
     if (this.loopbackPending) {
       this.loopbackPending.reject(new Error('AudioEngine cerrado.'));
       this.loopbackPending = null;
     }
-    window.removeEventListener('keydown', this.boundKeyDown);
-    window.removeEventListener('keyup', this.boundKeyUp);
+    if (this.listenersAttached && typeof window !== 'undefined') {
+      window.removeEventListener('keydown', this.boundKeyDown);
+      window.removeEventListener('keyup', this.boundKeyUp);
+      this.listenersAttached = false;
+    }
     if (this.midiAccess) {
       this.midiAccess.inputs.forEach((input) => {
         input.onmidimessage = null;
@@ -2027,6 +2646,7 @@ class WebAudioEngine implements IAudioEngine {
     void this.stopMic();
     this.workletNode?.disconnect();
     this.workletNode = null;
+    this.useFallbackScheduler = false;
     if (this.ctx) {
       void this.ctx.close();
       this.ctx = null;
@@ -2161,6 +2781,7 @@ class TauriAudioEngine implements IAudioEngine {
 
   private inputSource: InputSource = 'keyboard';
   private twoHandMode = false;
+  private keyboardRhythmEnabled = true;
   private melodicPitchEnabled = false;
   private echoGateMs = DEFAULT_ECHO_GATE_MS;
 
@@ -2288,6 +2909,7 @@ class TauriAudioEngine implements IAudioEngine {
 
   private handleKeyEvent(e: KeyboardEvent, type: 'onset' | 'release'): void {
     if (e.repeat) return;
+    if (!this.keyboardRhythmEnabled) return;
     if (e.code !== 'Space' && e.code !== 'KeyJ' && e.code !== 'KeyF') return;
     const target = e.target as HTMLElement | null;
     if (
@@ -2646,6 +3268,10 @@ class TauriAudioEngine implements IAudioEngine {
 
   isTwoHandMode(): boolean {
     return this.twoHandMode;
+  }
+
+  setKeyboardRhythmEnabled(enabled: boolean): void {
+    this.keyboardRhythmEnabled = Boolean(enabled);
   }
 
   setMelodicPitchEnabled(enabled: boolean): void {

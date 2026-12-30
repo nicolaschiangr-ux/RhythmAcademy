@@ -87,6 +87,7 @@ export interface VirtualMetallophone25Props {
   onReleaseMidi: (midi: number) => void;
   keyboardEnabled: boolean;
   onToggleKeyboard: (next: boolean) => void;
+  isMelodicExercise?: boolean;
   disabled?: boolean;
 }
 
@@ -100,6 +101,7 @@ export function VirtualMetallophone25({
   onReleaseMidi,
   keyboardEnabled,
   onToggleKeyboard,
+  isMelodicExercise = true,
   disabled = false,
 }: VirtualMetallophone25Props) {
   const [pressedMidis, setPressedMidis] = useState<Set<number>>(new Set());
@@ -107,9 +109,10 @@ export function VirtualMetallophone25({
 
   const activeSet = new Set(activeMidis);
   const expectedSet = new Set(expectedMidis);
+  const effectiveKeyboardEnabled = Boolean(open && keyboardEnabled && isMelodicExercise && !disabled);
 
   useEffect(() => {
-    if (!open || !keyboardEnabled || disabled) return;
+    if (!effectiveKeyboardEnabled) return;
 
     const handleDown = (e: KeyboardEvent) => {
       if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -138,6 +141,7 @@ export function VirtualMetallophone25({
     const handleUp = (e: KeyboardEvent) => {
       const midi = PC_KEYBOARD_MAP[e.code];
       if (midi === undefined) return;
+      e.stopPropagation();
       setPressedMidis((prev) => {
         const next = new Set(prev);
         next.delete(midi);
@@ -152,7 +156,7 @@ export function VirtualMetallophone25({
       window.removeEventListener('keydown', handleDown, true);
       window.removeEventListener('keyup', handleUp, true);
     };
-  }, [open, keyboardEnabled, disabled, onStrikeMidi, onReleaseMidi]);
+  }, [effectiveKeyboardEnabled, onStrikeMidi, onReleaseMidi]);
 
   const handleBarDown = (midi: number) => {
     if (disabled) return;
@@ -214,7 +218,7 @@ export function VirtualMetallophone25({
       >
         <span className="vm25-solfege">{bar.solfege.replace(/[0-9]/g, '')}</span>
         <span className="vm25-anglo tabular">{bar.anglo}</span>
-        {keyboardEnabled && bar.keyHint && (
+        {effectiveKeyboardEnabled && bar.keyHint && (
           <kbd className="vm25-keyhint">{bar.keyHint}</kbd>
         )}
       </button>
@@ -248,12 +252,21 @@ export function VirtualMetallophone25({
             </label>
             <button
               type="button"
-              className={`chip-btn ${keyboardEnabled ? 'active' : ''}`}
-              aria-pressed={keyboardEnabled}
-              title="Mapea teclas A–K a la octava Do4–Do5"
+              className={`chip-btn ${effectiveKeyboardEnabled ? 'active' : ''}`}
+              aria-pressed={effectiveKeyboardEnabled}
+              disabled={!isMelodicExercise || disabled}
+              title={
+                isMelodicExercise
+                  ? 'Mapea teclas A–K a la octava Do4–Do5 (desactiva Espacio/F/J rítmico para evitar colisiones)'
+                  : 'Ejercicio rítmico activo: el teclado PC usa Espacio / J / F (haz clic en las placas para vista previa)'
+              }
               onClick={() => onToggleKeyboard(!keyboardEnabled)}
             >
-              Teclado → Metalófono (A–K)
+              {isMelodicExercise
+                ? effectiveKeyboardEnabled
+                  ? 'Teclado → Metalófono (A–K activo)'
+                  : 'Teclado → Metalófono (A–K)'
+                : 'A–K desactivado (modo rítmico)'}
             </button>
           </div>
         )}

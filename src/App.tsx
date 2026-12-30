@@ -56,6 +56,13 @@ import {
   formatChileanGrade,
   resolveLilyPondEloDomain,
 } from './lilypond/lilypondCatalog';
+import {
+  createLilyPondExercise,
+  createMusicXmlExercise,
+  resolveKeyboardBindingMode,
+  resolveSessionExecutionPolicy,
+  type ActiveExerciseState,
+} from './lilypond/activeExercise';
 import { scorePctToChileanGrade } from './gamification/eloAcademyStore';
 import type { LilyPondScoreEntry } from './lilypond/types';
 import { CalibrationModal } from './components/CalibrationModal';
@@ -322,13 +329,15 @@ export default function App() {
   const waitHadErrorForEventRef = useRef<Set<string>>(new Set());
   const activeRefBadgeKeyRef = useRef<string>('');
   const activeScoreRef = useRef<ScoreIR | null>(null);
+  const inputSourceRef = useRef<InputSource>('keyboard');
 
-  // Score state
+  // Score state (single source of truth via activeExercise)
   const [selectedScoreId, setSelectedScoreId] = useState<string>(
     LILYPOND_SCORES[0]?.optionId ?? CURRICULUM_SCORES[0]?.id ?? GOLDEN_FIXTURES[0]?.id ?? ''
   );
+  const [activeExercise, setActiveExercise] = useState<ActiveExerciseState | null>(null);
   const [activeLilyPondScore, setActiveLilyPondScore] = useState<LilyPondScoreEntry | null>(null);
-  const [untimedTrainingMode, setUntimedTrainingMode] = useState<boolean>(true);
+  const [untimedTrainingMode, setUntimedTrainingMode] = useState<boolean>(false);
   const [chileanGradeEnabled, setChileanGradeEnabled] = useState<boolean>(false);
   const [lastScorePct, setLastScorePct] = useState<number | null>(null);
   const [metallophoneOpen, setMetallophoneOpen] = useState<boolean>(false);
@@ -547,12 +556,17 @@ export default function App() {
   const handleLoadAecMusicXml = useCallback((xml: string, _title: string) => {
     try {
       const compiled = compileMusicXML(xml);
+      const nextExercise = createMusicXmlExercise(compiled, xml);
       setSelectedScoreId('');
       setActivePackItemId(null);
-      setScoreIr(compiled);
-      setRawXml(xml);
+      setActiveLilyPondScore(null);
+      setActiveExercise(nextExercise);
+      setScoreIr(nextExercise.scoreIr);
+      setRawXml(nextExercise.rawXml);
       setScoreError(null);
       setMelodicMode(true);
+      setMetallophoneOpen(true);
+      setMetallophoneKeyboardEnabled(true);
       setWorkspaceMode('score');
       earCandy.playAchievementUnlock();
     } catch (err) {
@@ -655,9 +669,53 @@ export default function App() {
   isPlayingRef.current = isPlaying;
   isReferenceRef.current = isReferencePlaying;
   activeScoreRef.current = scoreIr;
+  inputSourceRef.current = inputSource;
 
   const packLocked = activePack?.role_mode === 'assessment';
+  const isAssessmentMode =
+    activeCloudAssignment?.role_mode === 'assessment' || packLocked;
   const hasMelodicPitch = Boolean(scoreIr?.has_melodic_pitch);
+
+  const sessionPolicy = useMemo(
+    () =>
+      resolveSessionExecutionPolicy({
+        isAssessmentMode,
+        practiceMode,
+        untimedTrainingMode,
+        countInEnabled,
+        metronomeMuted,
+      }),
+    [isAssessmentMode, practiceMode, untimedTrainingMode, countInEnabled, metronomeMuted]
+  );
+
+  const keyboardBinding = useMemo(
+    () =>
+      resolveKeyboardBindingMode({
+        inputSource,
+        hasMelodicPitch,
+        melodicMode,
+        metallophoneOpen,
+        metallophoneKeyboardEnabled,
+        twoHandMode,
+      }),
+    [
+      inputSource,
+      hasMelodicPitch,
+      melodicMode,
+      metallophoneOpen,
+      metallophoneKeyboardEnabled,
+      twoHandMode,
+    ]
+  );
+
+  const handleSetUntimedOrWait = useCallback(
+    (nextWait: boolean) => {
+      if (isAssessmentMode) return;
+      setUntimedTrainingMode(nextWait);
+      setPracticeMode(nextWait ? 'wait_mode' : 'a_tempo');
+    },
+    [isAssessmentMode]
+  );
 
   const activeVoices = useMemo(() => {
     const allVoices = scoreIr?.voices ?? [];
@@ -715,35 +773,54 @@ export default function App() {
     [studentProfile, speedFactor, activePack, activePackItemId]
   );
 
-  const loadCompiledScore = useCallback((compiled: ScoreIR, xmlFallback: string) => {
-    setScoreError(null);
-    setScoreIr(compiled);
-    setRawXml(compiled.normalized_musicxml ?? xmlFallback);
-    setReport(null);
-    setWaitStatus(null);
-    setLivePitch(null);
-    setMutedVoices([]);
-    setSoloVoice(null);
-    setActiveScoreMidis([]);
-    setExpectedWaitMidis([]);
-    setLastMetallophoneFeedback(null);
-    setLiveBadge({ text: '— ms', status: 'neutral', detail: 'LISTO' });
-    rendererRef.current?.clearJudgments();
+  const loadCompiledScore = useCallback(
+    (
+      compiled: ScoreIR,
+      xmlFallback: string,
+      lilyPondEntry: LilyPondScoreEntry | null = null
+    ) => {
+      const nextExercise = lilyPondEntry
+        ? createLilyPondExercise(lilyPondEntry)
+        : createMusicXmlExercise(compiled, xmlFallback);
 
-    // Smart defaults based on compiled ScoreIR v1.1 metadata
-    if ((compiled.voices?.length ?? 0) >= 2) {
-      setTwoHandMode(true);
-    } else {
-      setTwoHandMode(false);
-    }
-    setMelodicMode(Boolean(compiled.has_melodic_pitch));
+      setScoreError(null);
+      setActiveExercise(nextExercise);
+      setActiveLilyPondScore(nextExercise.lilyPondEntry);
+      setScoreIr(nextExercise.scoreIr);
+      setRawXml(nextExercise.rawXml);
+      setReport(null);
+      setWaitStatus(null);
+      setLivePitch(null);
+      setMutedVoices([]);
+      setSoloVoice(null);
+      setActiveScoreMidis([]);
+      setExpectedWaitMidis([]);
+      setLastMetallophoneFeedback(null);
+      setLiveBadge({ text: '— ms', status: 'neutral', detail: 'LISTO' });
+      rendererRef.current?.clearJudgments();
 
-    const measures = getAvailableMeasures(compiled);
-    if (measures.length > 0) {
-      setLoopStartMeasure(measures[0]);
-      setLoopEndMeasure(measures[measures.length - 1]);
-    }
-  }, []);
+      // Smart defaults based on active ScoreIR v1.1 metadata
+      if (nextExercise.voiceCount >= 2) {
+        setTwoHandMode(true);
+      } else {
+        setTwoHandMode(false);
+      }
+      setMelodicMode(nextExercise.hasMelodicPitch);
+      if (nextExercise.hasMelodicPitch) {
+        setMetallophoneOpen(true);
+        setMetallophoneKeyboardEnabled(inputSourceRef.current === 'keyboard');
+      } else {
+        setMetallophoneKeyboardEnabled(false);
+      }
+
+      const measures = getAvailableMeasures(nextExercise.scoreIr);
+      if (measures.length > 0) {
+        setLoopStartMeasure(measures[0]);
+        setLoopEndMeasure(measures[measures.length - 1]);
+      }
+    },
+    []
+  );
 
   // Load selected built-in score (LilyPond 2.26.0 AOT or MusicXML/Verovio)
   useEffect(() => {
@@ -752,26 +829,26 @@ export default function App() {
       const lpEntry = findLilyPondScoreById(selectedScoreId);
       if (!lpEntry) {
         setScoreError(`No se encontró la partitura LilyPond AOT: ${selectedScoreId}`);
+        setActiveExercise(null);
         setActiveLilyPondScore(null);
         setScoreIr(null);
         return;
       }
-      setActiveLilyPondScore(lpEntry);
-      setUntimedTrainingMode(lpEntry.manifest.pedagogy.default_untimed_training);
       setLastScorePct(null);
-      loadCompiledScore(lpEntry.scoreIr, '');
+      loadCompiledScore(lpEntry.scoreIr, '', lpEntry);
       return;
     }
     const item = ALL_SCORES.find((s) => s.id === selectedScoreId);
     if (!item) return;
-    setActiveLilyPondScore(null);
     try {
       const compiled = compileMusicXML(item.xml);
-      loadCompiledScore(compiled, item.xml);
+      loadCompiledScore(compiled, item.xml, null);
     } catch (err) {
       setScoreError(
         err instanceof Error ? err.message : 'No se pudo compilar la partitura.'
       );
+      setActiveExercise(null);
+      setActiveLilyPondScore(null);
       setScoreIr(null);
       setRawXml(item.xml);
     }
@@ -780,6 +857,10 @@ export default function App() {
   useEffect(() => {
     engine.setTwoHandMode(twoHandMode);
   }, [engine, twoHandMode]);
+
+  useEffect(() => {
+    engine.setKeyboardRhythmEnabled(keyboardBinding.rhythmKeysEnabled);
+  }, [engine, keyboardBinding.rhythmKeysEnabled]);
 
   useEffect(() => {
     engine.setMelodicPitchEnabled(melodicMode && hasMelodicPitch);
@@ -967,10 +1048,7 @@ export default function App() {
       if (!isPlayingRef.current || isReferenceRef.current) return;
 
       // Wait Mode step evaluation (supports keyboard, MIDI, mic, and Virtual Metallophone 25)
-      const effectiveWaitMode =
-        practiceMode === 'wait_mode' ||
-        (Boolean(activeLilyPondScore) && untimedTrainingMode);
-      if (effectiveWaitMode) {
+      if (sessionPolicy.effectiveWaitMode) {
         if (ev.type !== 'onset') return;
         const groups = waitGroupsRef.current;
         const groupIdx = waitGroupIdxRef.current;
@@ -1059,7 +1137,7 @@ export default function App() {
             );
             if (!nextGroup) {
               setWaitStatus({ message: 'Obra completada paso a paso.', isError: false });
-              void handleStop(Boolean(activeLilyPondScore));
+              void handleStop(true);
             }
           } else {
             const rem = currentGroup.events.filter(
@@ -1144,9 +1222,7 @@ export default function App() {
   }, [
     engine,
     profile,
-    practiceMode,
-    activeLilyPondScore,
-    untimedTrainingMode,
+    sessionPolicy.effectiveWaitMode,
     twoHandMode,
     melodicMode,
     hasMelodicPitch,
@@ -1156,22 +1232,22 @@ export default function App() {
   const handleStart = useCallback(async () => {
     if (!scoreIr) return;
     setReport(null);
+    setScoreError(null);
     setMicError(null);
     setWaitStatus(null);
     rendererRef.current?.clearJudgments();
     isReferenceRef.current = false;
     setIsReferencePlaying(false);
+
+    const useUntimedWait = sessionPolicy.effectiveWaitMode;
     setLiveBadge({
-      text: practiceMode === 'wait_mode' ? 'ESPERA' : '— ms',
+      text: useUntimedWait ? 'ESPERA' : '— ms',
       status: 'neutral',
-      detail: practiceMode === 'wait_mode' ? 'PASO A PASO' : 'CONTEO',
+      detail: useUntimedWait ? 'PASO A PASO' : sessionPolicy.useCountIn ? 'CONTEO' : 'LISTO',
     });
 
-    const useUntimedWait =
-      practiceMode === 'wait_mode' ||
-      (Boolean(activeLilyPondScore) && untimedTrainingMode);
     const loop: LoopRange = {
-      enabled: !useUntimedWait && loopEnabled,
+      enabled: !useUntimedWait && !isAssessmentMode && loopEnabled,
       startMeasure: Math.min(loopStartMeasure, loopEndMeasure),
       endMeasure: Math.max(loopStartMeasure, loopEndMeasure),
     };
@@ -1202,7 +1278,7 @@ export default function App() {
           isError: false,
         });
       }
-      if (activeLilyPondScore && hasMelodicPitch) {
+      if (hasMelodicPitch) {
         setMetallophoneOpen(true);
       }
     } else {
@@ -1221,33 +1297,45 @@ export default function App() {
     }
 
     activeLoopIterRef.current = 0;
-    const countInBeats =
-      useUntimedWait || !countInEnabled
-        ? 0
-        : computeCountInBeats(scoreIr);
+    const countInBeats = sessionPolicy.useCountIn
+      ? computeCountInBeats(scoreIr)
+      : 0;
 
-    const bounds = await engine.startSession({
-      score: scoreIr,
-      speedFactor,
-      countInBeats,
-      loop,
-      metronomeMuted: useUntimedWait ? true : metronomeMuted,
-      subdivisionMode,
-      muteBars: buildMuteBarsConfig(mutePreset),
-      twoHandMode,
-      melodicPitchEnabled: melodicMode && hasMelodicPitch,
-      activeVoices,
-    });
+    try {
+      const bounds = await engine.startSession({
+        score: scoreIr,
+        speedFactor,
+        countInBeats,
+        loop,
+        metronomeMuted: sessionPolicy.effectiveMetronomeMuted,
+        subdivisionMode: isAssessmentMode ? 'off' : subdivisionMode,
+        muteBars: isAssessmentMode ? buildMuteBarsConfig('off') : buildMuteBarsConfig(mutePreset),
+        twoHandMode,
+        melodicPitchEnabled: melodicMode && hasMelodicPitch,
+        activeVoices,
+      });
 
-    sessionEndRealMsRef.current = loop.enabled
-      ? bounds.loopSpanRealMs
-      : scoreIr.total_duration_ms / speedFactor + 450;
+      sessionEndRealMsRef.current = loop.enabled
+        ? bounds.loopSpanRealMs
+        : scoreIr.total_duration_ms / speedFactor + 450;
 
-    setCountInDisplay(countInBeats);
-    isPlayingRef.current = true;
-    setIsPlaying(true);
+      setCountInDisplay(countInBeats);
+      isPlayingRef.current = true;
+      setIsPlaying(true);
+    } catch (err) {
+      isPlayingRef.current = false;
+      setIsPlaying(false);
+      setCountInDisplay(0);
+      setScoreError(
+        err instanceof Error
+          ? `No se pudo iniciar el motor de audio: ${err.message}`
+          : 'No se pudo iniciar el motor de audio.'
+      );
+    }
   }, [
     scoreIr,
+    isAssessmentMode,
+    sessionPolicy,
     loopEnabled,
     loopStartMeasure,
     loopEndMeasure,
@@ -1257,15 +1345,10 @@ export default function App() {
     twoHandMode,
     melodicMode,
     hasMelodicPitch,
-    practiceMode,
-    activeLilyPondScore,
-    untimedTrainingMode,
     subdivisionMode,
     mutePreset,
     activeVoices,
     engine,
-    metronomeMuted,
-    countInEnabled,
   ]);
 
   const handleListenExample = useCallback(async () => {
@@ -1275,6 +1358,7 @@ export default function App() {
       return;
     }
     setReport(null);
+    setScoreError(null);
     rendererRef.current?.clearJudgments();
     judgeRef.current = null;
     activeRefBadgeKeyRef.current = '';
@@ -1287,37 +1371,51 @@ export default function App() {
     });
 
     const loop: LoopRange = {
-      enabled: loopEnabled,
+      enabled: !isAssessmentMode && loopEnabled,
       startMeasure: Math.min(loopStartMeasure, loopEndMeasure),
       endMeasure: Math.max(loopStartMeasure, loopEndMeasure),
     };
 
-    const bounds = await engine.startReferencePlayback({
-      score: scoreIr,
-      speedFactor,
-      countInBeats,
-      loop,
-      metronomeMuted,
-      subdivisionMode,
-      muteBars: buildMuteBarsConfig(mutePreset),
-      twoHandMode,
-      melodicPitchEnabled: hasMelodicPitch,
-      activeVoices,
-    });
+    try {
+      const bounds = await engine.startReferencePlayback({
+        score: scoreIr,
+        speedFactor,
+        countInBeats,
+        loop,
+        metronomeMuted,
+        subdivisionMode,
+        muteBars: buildMuteBarsConfig(mutePreset),
+        twoHandMode,
+        melodicPitchEnabled: hasMelodicPitch,
+        activeVoices,
+      });
 
-    sessionEndRealMsRef.current =
-      (loop.enabled ? bounds.loopSpanRealMs : scoreIr.total_duration_ms / speedFactor) +
-      (engine.backend === 'web-audioworklet' ? 480 : 280);
+      sessionEndRealMsRef.current =
+        (loop.enabled ? bounds.loopSpanRealMs : scoreIr.total_duration_ms / speedFactor) +
+        (engine.backend === 'web-audioworklet' ? 480 : 280);
 
-    setCountInDisplay(countInBeats);
-    isReferenceRef.current = true;
-    setIsReferencePlaying(true);
-    isPlayingRef.current = true;
-    setIsPlaying(true);
+      setCountInDisplay(countInBeats);
+      isReferenceRef.current = true;
+      setIsReferencePlaying(true);
+      isPlayingRef.current = true;
+      setIsPlaying(true);
+    } catch (err) {
+      isReferenceRef.current = false;
+      isPlayingRef.current = false;
+      setIsReferencePlaying(false);
+      setIsPlaying(false);
+      setCountInDisplay(0);
+      setScoreError(
+        err instanceof Error
+          ? `No se pudo reproducir el ejemplo de audio: ${err.message}`
+          : 'No se pudo reproducir el ejemplo de audio.'
+      );
+    }
   }, [
     scoreIr,
     handleStop,
     countInEnabled,
+    isAssessmentMode,
     loopEnabled,
     loopStartMeasure,
     loopEndMeasure,
@@ -1350,12 +1448,10 @@ export default function App() {
 
       if (snap.inCountIn) {
         const rem = Math.max(0, snap.countInRemainingBeats);
-        if (rem !== countInDisplay) {
-          setCountInDisplay(rem);
-        }
+        setCountInDisplay((prev) => (prev === rem ? prev : rem));
         return;
       }
-      if (countInDisplay !== 0) setCountInDisplay(0);
+      setCountInDisplay((prev) => (prev === 0 ? prev : 0));
 
       // Reference playback live note readout & fallback auto-stop after release tail
       if (isReferenceRef.current) {
@@ -1395,10 +1491,7 @@ export default function App() {
       }
 
       // Wait Mode clock freeze at next expected event group
-      const effectiveWaitMode =
-        practiceMode === 'wait_mode' ||
-        (Boolean(activeLilyPondScore) && untimedTrainingMode);
-      if (effectiveWaitMode) {
+      if (sessionPolicy.effectiveWaitMode) {
         const groups = waitGroupsRef.current;
         const idx = waitGroupIdxRef.current;
         if (idx < groups.length) {
@@ -1447,11 +1540,8 @@ export default function App() {
       engine,
       loopEnabled,
       profile,
-      practiceMode,
-      activeLilyPondScore,
-      untimedTrainingMode,
+      sessionPolicy.effectiveWaitMode,
       handleStop,
-      countInDisplay,
     ]
   );
 
@@ -1566,15 +1656,24 @@ export default function App() {
     setActivePackItemId(item.id);
     setProfile(pack.locked_profile);
     setSpeedFactor(Math.max(0.4, Math.min(1.2, pack.locked_tempo_pct / 100)));
+    if (pack.role_mode === 'assessment') {
+      setPracticeMode('a_tempo');
+      setUntimedTrainingMode(false);
+      setLoopEnabled(false);
+      setMutePreset('off');
+      setCountInEnabled(true);
+      setChileanGradeEnabled(true);
+    }
     if (pack.evaluate_dynamics !== undefined) setEvaluateDynamics(pack.evaluate_dynamics);
     if (pack.two_hand_mode !== undefined) setTwoHandMode(pack.two_hand_mode);
 
     try {
       const compiled = compileMusicXML(item.musicxml_path_or_inline);
       setSelectedScoreId('');
-      loadCompiledScore(compiled, item.musicxml_path_or_inline);
+      loadCompiledScore(compiled, item.musicxml_path_or_inline, null);
       if (pack.evaluate_pitch !== undefined && compiled.has_melodic_pitch) {
         setMelodicMode(pack.evaluate_pitch);
+        if (!pack.evaluate_pitch) setMetallophoneKeyboardEnabled(false);
       }
     } catch (err) {
       setScoreError(
@@ -1704,6 +1803,13 @@ export default function App() {
         setProfile(assignment.locked_profile);
         setSpeedFactor(Math.max(0.4, Math.min(1.2, assignment.locked_tempo_pct / 100)));
         setPracticeMode('a_tempo');
+        setUntimedTrainingMode(false);
+        if (assignment.role_mode === 'assessment') {
+          setLoopEnabled(false);
+          setMutePreset('off');
+          setCountInEnabled(true);
+          setChileanGradeEnabled(true);
+        }
         if (parsedPack.evaluate_dynamics !== undefined) {
           setEvaluateDynamics(parsedPack.evaluate_dynamics);
         }
@@ -1712,9 +1818,10 @@ export default function App() {
         }
         const compiled = compileMusicXML(firstItem.musicxml_path_or_inline);
         setSelectedScoreId('');
-        loadCompiledScore(compiled, firstItem.musicxml_path_or_inline);
+        loadCompiledScore(compiled, firstItem.musicxml_path_or_inline, null);
         if (parsedPack.evaluate_pitch !== undefined && compiled.has_melodic_pitch) {
           setMelodicMode(parsedPack.evaluate_pitch);
+          if (!parsedPack.evaluate_pitch) setMetallophoneKeyboardEnabled(false);
         }
       } catch (err) {
         setScoreError(
@@ -1828,11 +1935,6 @@ export default function App() {
   ]);
 
   const getScoreTimeMs = useCallback(() => engine.getScoreTimeMs(), [engine]);
-
-  const playableCount = useMemo(
-    () => (scoreIr ? scoreIr.events.filter((ev) => !ev.is_rest).length : 0),
-    [scoreIr]
-  );
 
   const beatsPerBar = scoreIr?.metadata.initial_meter.numerator || 4;
   const engineLabel =
@@ -2268,9 +2370,9 @@ export default function App() {
                         disabled={!scoreIr}
                         onClick={() => void handleStart()}
                       >
-                        {practiceMode === 'wait_mode'
+                        {sessionPolicy.effectiveWaitMode
                           ? '▶ Iniciar Paso a Paso'
-                          : activeCloudAssignment?.role_mode === 'assessment'
+                          : isAssessmentMode
                             ? '▶ Iniciar evaluación'
                             : '▶ Reproducir'}
                       </button>
@@ -2331,23 +2433,23 @@ export default function App() {
                 capabilities.canUseMuteBars) && (
                 <div className="control-row control-row-secondary">
                   {/* Practice Mode */}
-                  {capabilities.canUseWaitMode && (
+                  {capabilities.canUseWaitMode && !isAssessmentMode && (
                     <div className="control-group">
                       <span className="field-label">Modo</span>
                       <div className="segmented">
                         <button
                           type="button"
                           disabled={isPlaying}
-                          className={`seg-btn ${practiceMode === 'a_tempo' ? 'active' : ''}`}
-                          onClick={() => setPracticeMode('a_tempo')}
+                          className={`seg-btn ${!sessionPolicy.effectiveWaitMode ? 'active' : ''}`}
+                          onClick={() => handleSetUntimedOrWait(false)}
                         >
                           A Tempo
                         </button>
                         <button
                           type="button"
                           disabled={isPlaying || (packLocked && !activeCloudAssignment)}
-                          className={`seg-btn ${practiceMode === 'wait_mode' ? 'active' : ''}`}
-                          onClick={() => setPracticeMode('wait_mode')}
+                          className={`seg-btn ${sessionPolicy.effectiveWaitMode ? 'active' : ''}`}
+                          onClick={() => handleSetUntimedOrWait(true)}
                         >
                           Paso a paso (Wait)
                         </button>
@@ -2472,7 +2574,7 @@ export default function App() {
                         disabled={
                           isPlaying ||
                           availableMeasures.length < 1 ||
-                          practiceMode === 'wait_mode'
+                          sessionPolicy.effectiveWaitMode
                         }
                         onChange={(e) => setLoopEnabled(e.target.checked)}
                       />
@@ -2539,7 +2641,10 @@ export default function App() {
                           type="button"
                           disabled={isPlaying}
                           className={`seg-btn ${!melodicMode ? 'active' : ''}`}
-                          onClick={() => setMelodicMode(false)}
+                          onClick={() => {
+                            setMelodicMode(false);
+                            setMetallophoneKeyboardEnabled(false);
+                          }}
                         >
                           Rítmico
                         </button>
@@ -2547,10 +2652,14 @@ export default function App() {
                           type="button"
                           disabled={isPlaying || !hasMelodicPitch}
                           className={`seg-btn ${melodicMode && hasMelodicPitch ? 'active' : ''}`}
-                          onClick={() => setMelodicMode(true)}
+                          onClick={() => {
+                            setMelodicMode(true);
+                            setMetallophoneOpen(true);
+                            setMetallophoneKeyboardEnabled(inputSource === 'keyboard');
+                          }}
                           title={
                             hasMelodicPitch
-                              ? 'Evalúa afinación (YIN en micrófono o nota MIDI)'
+                              ? 'Evalúa afinación (YIN en micrófono, MIDI o metalófono virtual A–K)'
                               : 'Esta partitura no contiene alturas melódicas'
                           }
                         >
@@ -2683,14 +2792,16 @@ export default function App() {
               >
                 {isPlaying ? '■ Detener' : '▶ Reproducir'}
               </button>
-              <button
-                type="button"
-                className={`chip-btn ${untimedTrainingMode ? 'active' : ''}`}
-                aria-pressed={untimedTrainingMode}
-                onClick={() => setUntimedTrainingMode((v) => !v)}
-              >
-                Sin cronómetro
-              </button>
+              {!isAssessmentMode && (
+                <button
+                  type="button"
+                  className={`chip-btn ${sessionPolicy.effectiveUntimedTraining ? 'active' : ''}`}
+                  aria-pressed={sessionPolicy.effectiveUntimedTraining}
+                  onClick={() => handleSetUntimedOrWait(!sessionPolicy.effectiveUntimedTraining)}
+                >
+                  Sin cronómetro
+                </button>
+              )}
               <button
                 type="button"
                 className={`chip-btn ${chileanGradeEnabled ? 'active' : ''}`}
@@ -2713,24 +2824,24 @@ export default function App() {
           </div>
         )}
 
-        {scoreIr && (
+        {scoreIr && activeExercise && (
           <div className="score-meta-bar">
             <div className="score-meta-title">
-              <h2>{scoreIr.metadata.title || 'Partitura sin título'}</h2>
-              {scoreIr.metadata.composer && (
-                <span className="score-meta-composer">{scoreIr.metadata.composer}</span>
+              <h2>{activeExercise.title}</h2>
+              {activeExercise.composer && (
+                <span className="score-meta-composer">{activeExercise.composer}</span>
               )}
             </div>
             <div className="score-meta-specs tabular">
-              <span>
-                {scoreIr.metadata.initial_meter.numerator}/
-                {scoreIr.metadata.initial_meter.denominator}
-              </span>
-              <span>♩ = {Math.round(scoreIr.metadata.initial_bpm * speedFactor)}</span>
-              <span>{playableCount} eventos</span>
+              <span>{activeExercise.meterLabel}</span>
+              <span>♩ = {Math.round(activeExercise.baseBpm * speedFactor)}</span>
+              <span>{activeExercise.playableEventCount} eventos</span>
               <span>
                 ±{PROFILE_WINDOWS[profile].perfect_ms} / ±
                 {PROFILE_WINDOWS[profile].good_ms} ms
+              </span>
+              <span className="score-feature-pill" title="Atajos de entrada activos para este ejercicio">
+                {keyboardBinding.exerciseKindLabel} · {keyboardBinding.shortHint}
               </span>
             </div>
           </div>
@@ -2747,80 +2858,49 @@ export default function App() {
             </div>
           )}
 
-          {isPlaying && practiceMode === 'wait_mode' && waitStatus && (
+          {isPlaying && sessionPolicy.effectiveWaitMode && waitStatus && (
             <div className={`wait-hint-banner ${waitStatus.isError ? 'wrong' : ''}`}>
               {waitStatus.message}
             </div>
           )}
 
-          {activeLilyPondScore ? (
-            <>
-              <LilyPondRenderer
-                ref={rendererRef}
-                entry={activeLilyPondScore}
-                isPlaying={isPlaying}
-                getScoreTimeMs={getScoreTimeMs}
-                onFrameTick={handleFrameTick}
-                classroomMode={classroomMode}
-                untimedTrainingMode={untimedTrainingMode}
-                onToggleUntimedTraining={setUntimedTrainingMode}
-                chileanGradeEnabled={chileanGradeEnabled}
-                onToggleChileanGrade={setChileanGradeEnabled}
-                lastScorePct={lastScorePct}
-                speedFactor={speedFactor}
-                onSpeedFactorChange={setSpeedFactor}
-                loopEnabled={loopEnabled}
-                loopStartMeasure={loopStartMeasure}
-                loopEndMeasure={loopEndMeasure}
-                availableMeasures={availableMeasures}
-                onLoopChange={(next) => {
-                  setLoopEnabled(next.enabled);
-                  setLoopStartMeasure(next.startMeasure);
-                  setLoopEndMeasure(next.endMeasure);
-                }}
-                mutedVoices={mutedVoices}
-                soloVoice={soloVoice}
-                onToggleMuteVoice={handleToggleMuteVoice}
-                onToggleSoloVoice={handleToggleSoloVoice}
-                gapClickEnabled={mutePreset === '1_1'}
-                onToggleGapClick={(next) => setMutePreset(next ? '1_1' : 'off')}
-                onActiveMidisChange={setActiveScoreMidis}
-                revealedMidiSignal={revealedMidiSignal}
-              />
-              <VirtualMetallophone25
-                open={metallophoneOpen}
-                onToggleOpen={setMetallophoneOpen}
-                activeMidis={activeScoreMidis}
-                expectedMidis={expectedWaitMidis}
-                lastHitFeedback={lastMetallophoneFeedback}
-                keyboardEnabled={metallophoneKeyboardEnabled}
-                onToggleKeyboard={setMetallophoneKeyboardEnabled}
-                onStrikeMidi={(midi) => {
-                  engine.playPreviewNote(midi, 0.8);
-                  setRevealedMidiSignal((prev) => ({
-                    midi,
-                    seq: (prev?.seq ?? 0) + 1,
-                  }));
-                  if (isPlayingRef.current && !isReferenceRef.current) {
-                    engine.emitVirtualInput({
-                      type: 'onset',
-                      midiNote: midi,
-                      voice: soloVoice ?? '1',
-                      velocityNorm: 0.8,
-                    });
-                  }
-                }}
-                onReleaseMidi={(midi) => {
-                  if (isPlayingRef.current && !isReferenceRef.current) {
-                    engine.emitVirtualInput({
-                      type: 'release',
-                      midiNote: midi,
-                      voice: soloVoice ?? '1',
-                    });
-                  }
-                }}
-              />
-            </>
+          {activeLilyPondScore && scoreIr === activeLilyPondScore.scoreIr ? (
+            <LilyPondRenderer
+              ref={rendererRef}
+              entry={activeLilyPondScore}
+              isPlaying={isPlaying}
+              getScoreTimeMs={getScoreTimeMs}
+              onFrameTick={handleFrameTick}
+              classroomMode={classroomMode}
+              isAssessmentMode={isAssessmentMode}
+              showInlineRehearsalControls={controlsCollapsed}
+              canUseLoop={capabilities.canUseLoop}
+              canUseMuteBars={capabilities.canUseMuteBars}
+              untimedTrainingMode={sessionPolicy.effectiveUntimedTraining}
+              onToggleUntimedTraining={handleSetUntimedOrWait}
+              chileanGradeEnabled={chileanGradeEnabled}
+              onToggleChileanGrade={setChileanGradeEnabled}
+              lastScorePct={lastScorePct}
+              speedFactor={speedFactor}
+              onSpeedFactorChange={setSpeedFactor}
+              loopEnabled={loopEnabled}
+              loopStartMeasure={loopStartMeasure}
+              loopEndMeasure={loopEndMeasure}
+              availableMeasures={availableMeasures}
+              onLoopChange={(next) => {
+                setLoopEnabled(next.enabled);
+                setLoopStartMeasure(next.startMeasure);
+                setLoopEndMeasure(next.endMeasure);
+              }}
+              mutedVoices={mutedVoices}
+              soloVoice={soloVoice}
+              onToggleMuteVoice={handleToggleMuteVoice}
+              onToggleSoloVoice={handleToggleSoloVoice}
+              gapClickEnabled={mutePreset === '1_1'}
+              onToggleGapClick={(next) => setMutePreset(next ? '1_1' : 'off')}
+              onActiveMidisChange={setActiveScoreMidis}
+              revealedMidiSignal={revealedMidiSignal}
+            />
           ) : (
             <VerovioRenderer
               ref={rendererRef}
@@ -2836,6 +2916,43 @@ export default function App() {
               onRehearsalMarkClick={handleRehearsalMarkClick}
             />
           )}
+
+          {scoreIr && (
+            <VirtualMetallophone25
+              open={metallophoneOpen}
+              onToggleOpen={setMetallophoneOpen}
+              activeMidis={activeScoreMidis}
+              expectedMidis={expectedWaitMidis}
+              lastHitFeedback={lastMetallophoneFeedback}
+              keyboardEnabled={metallophoneKeyboardEnabled}
+              onToggleKeyboard={setMetallophoneKeyboardEnabled}
+              isMelodicExercise={Boolean(melodicMode && hasMelodicPitch)}
+              onStrikeMidi={(midi) => {
+                engine.playPreviewNote(midi, 0.8);
+                setRevealedMidiSignal((prev) => ({
+                  midi,
+                  seq: (prev?.seq ?? 0) + 1,
+                }));
+                if (isPlayingRef.current && !isReferenceRef.current) {
+                  engine.emitVirtualInput({
+                    type: 'onset',
+                    midiNote: midi,
+                    voice: soloVoice ?? '1',
+                    velocityNorm: 0.8,
+                  });
+                }
+              }}
+              onReleaseMidi={(midi) => {
+                if (isPlayingRef.current && !isReferenceRef.current) {
+                  engine.emitVirtualInput({
+                    type: 'release',
+                    midiNote: midi,
+                    voice: soloVoice ?? '1',
+                  });
+                }
+              }}
+            />
+          )}
         </div>
       </main>
         </>
@@ -2843,17 +2960,8 @@ export default function App() {
 
       <footer className="status-footer">
         <span>
-          {twoHandMode ? (
-            <>
-              <kbd>F</kbd> Mano Izq (Voz 2) · <kbd>J</kbd> Mano Der (Voz 1) · <kbd>R</kbd> reiniciar ·{' '}
-              <kbd>Esc</kbd> detener
-            </>
-          ) : (
-            <>
-              <kbd>Espacio</kbd> / <kbd>J</kbd> / <kbd>F</kbd> ejecutar ritmo · <kbd>R</kbd>{' '}
-              reiniciar · <kbd>Esc</kbd> detener
-            </>
-          )}
+          <strong>{keyboardBinding.exerciseKindLabel}:</strong> {keyboardBinding.shortHint} ·{' '}
+          <kbd>R</kbd> reiniciar · <kbd>Esc</kbd> detener
         </span>
         <span className="legend-inline">
           <i className="dot" style={{ background: '#0E6027' }} /> Exacta
@@ -2913,8 +3021,8 @@ export default function App() {
           studentName={studentCloudSession.studentName || studentProfile.studentName}
           studentCourse={studentCourseView?.course.name || studentProfile.studentCourse}
           hideRawExports={!capabilities.canExportRawFiles}
-          initialChileanGradeScale={chileanGradeEnabled || Boolean(activeLilyPondScore)}
-          untimedTrainingMode={untimedTrainingMode}
+          initialChileanGradeScale={true}
+          untimedTrainingMode={sessionPolicy.effectiveUntimedTraining}
           onCertifySubmission={
             activeRoleView === 'student' && activeCloudAssignment && studentCourseView
               ? () => {

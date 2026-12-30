@@ -4,6 +4,21 @@ Todos los cambios notables de este proyecto se documentan aquí siguiendo [Keep 
 
 ## [Unreleased]
 
+## [4.2.1] — 2026-12-30
+### Corregido
+- **Motor de audio, `AudioWorklet` y transporte en producción GitHub Pages (`src/engine/AudioBridge.ts`, `public/rhythm-audio-worklet.js`):**
+  - Desacoplada la creación de `AudioContext` en `playPreviewNote()` de la inicialización del `AudioWorklet` (antes, tocar el metalófono primero creaba `this.ctx` sin `workletNode`, haciendo que `init()` omitiera `addModule()` y lanzara `AudioWorklet no inicializado` al pulsar `Escuchar ejemplo`, `▶ Reproducir` o `▶ Iniciar evaluación`).
+  - Añadido resolvedor robusto `resolvePublicAssetUrl()` para `BASE_URL` (`/RhythmAcademy/`, `/RhythmAcademy/docente/`, `/`, `./` incluso sin barra final) y fallback automático seguro a un scheduler Web Audio de alta precisión (`requestAnimationFrame` + `AudioContext.currentTime`, cero `setInterval`) si `AudioWorklet` no puede inicializarse.
+  - Garantizado `audioContext.resume()` en gesto del usuario, margen de seguridad `currentFrame + 128` en el worklet para no omitir el pulso 0 del conteo, conteo previo audible cuando no está en `Sin conteo` y conteo analítico en `getClockSnapshot()`.
+- **Fuente única de verdad del ejercicio activo (`src/lilypond/activeExercise.ts`, `src/App.tsx`, `src/lilypond/LilyPondRenderer.tsx`):**
+  - Unificado el estado de carga de partituras (`loadCompiledScore` + `createLilyPondExercise` / `createMusicXmlExercise`) para limpiar siempre `activeLilyPondScore` al cargar ejercicios MusicXML (asignaciones de aula `L1-01`/`L-MEL-01`, packs, archivos locales o ejercicios AEC), eliminando el choque visual entre cabecera y visor LilyPond.
+  - Sincronizado `Modo` (`A Tempo` vs. `Paso a paso / Wait`) con `Entrenamiento: Sin cronómetro` para que `A Tempo` no se congele silenciosamente en modo espera con conteo y metrónomo silenciados.
+- **Integridad de Evaluación certificada, deduplicación de controles y colisión de teclado (`src/App.tsx`, `src/lilypond/LilyPondRenderer.tsx`, `src/lilypond/VirtualMetallophone25.tsx`):**
+  - En Evaluación certificada (`role_mode === 'assessment'`), se desactivan y ocultan `Entrenamiento: Sin cronómetro`, `Paso a paso (Wait)`, `Diagnóstico / Dictado` y ayudas de ensayo; el estudiante inicia con conteo real, completa el ejercicio y recibe reporte con calificación `2,0–7,0` al `60%` y comprobante HMAC-SHA256 `RA-...`.
+  - Unificados los controles duplicados de Velocidad/Tempo y Bucle A–B en pantalla (mostrando controles inline en `LilyPondRenderer` solo cuando la barra superior está colapsada en Proyector Aula).
+  - Resuelta la colisión de atajos entre `Espacio / J / F` (ritmo) y `A–K` (metalófono cromático de 25 placas, ahora disponible tanto en partituras LilyPond como MusicXML/Verovio) con exclusión mutua en `keydown`/`keyup` e indicador claro en cabecera y pie de página.
+- **Tests de regresión (`tests/v4-hotfix-production-regression.test.ts`):** cobertura para resolución de rutas `BASE_URL`, resiliencia `playPreviewNote` + fallback scheduler, coherencia ejercicio↔partitura, integridad de evaluación y exclusividad de teclado.
+
 ## [4.2.0] — 2026-12-30
 ### Agregado
 - **Integración GNU LilyPond 2.26.0 AOT — Fases 0–3 (`scripts/build_lilypond_assets.py`, `assets/lilypond/`):**

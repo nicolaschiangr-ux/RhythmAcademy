@@ -100,6 +100,10 @@ export interface LilyPondRendererProps {
   onToggleGapClick: (next: boolean) => void;
   onActiveMidisChange?: (midis: number[]) => void;
   revealedMidiSignal?: { midi: number; seq: number } | null;
+  isAssessmentMode?: boolean;
+  showInlineRehearsalControls?: boolean;
+  canUseLoop?: boolean;
+  canUseMuteBars?: boolean;
   className?: string;
 }
 
@@ -200,6 +204,10 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
       onToggleGapClick,
       onActiveMidisChange,
       revealedMidiSignal,
+      isAssessmentMode = false,
+      showInlineRehearsalControls = true,
+      canUseLoop = true,
+      canUseMuteBars = true,
       className,
     },
     ref
@@ -458,6 +466,17 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
       setAuditMarks(new Map());
       setDiagnosticMode('off');
     }, [entry.id]);
+
+    // Assessment integrity: disable diagnostic/dictation and loop pickers in certified evaluations
+    useEffect(() => {
+      if (!isAssessmentMode) return;
+      setDiagnosticOpen(false);
+      setDiagnosticMode('off');
+      setMaskedIds(new Set());
+      setInitialMaskedCount(0);
+      setLoopPickArmed(false);
+      setLoopPickStart(null);
+    }, [isAssessmentMode]);
 
     // Re-measure anchor boxes cleanly after score change
     useEffect(() => {
@@ -841,6 +860,10 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
     const maxMeasure =
       availableMeasures[availableMeasures.length - 1] ?? entry.manifest.score_meta.total_measures;
     const revealedCount = Math.max(0, initialMaskedCount - maskedIds.size);
+    const effectiveUntimed = !isAssessmentMode && untimedTrainingMode;
+    const showRehearsalBar =
+      !isAssessmentMode &&
+      (showInlineRehearsalControls || canUseLoop || canUseMuteBars || voices.length >= 2);
 
     return (
       <div className={`score-sheet-wrapper lilypond-wrapper ${className ?? ''}`}>
@@ -851,7 +874,7 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
             </span>
             <span className="score-feature-pill">{entry.level}</span>
             <span className="score-feature-pill melodic">
-              {entry.manifest.score_meta.total_event_count} eventos · 0 textedit://
+              {entry.manifest.score_meta.note_event_count} eventos · 0 textedit://
             </span>
             {entry.manifest.pedagogy.forbids_6_8 && (
               <span className="score-feature-pill">Sin 6/8</span>
@@ -859,15 +882,20 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
           </div>
 
           <div className="lilypond-mode-toggles">
-            <button
-              type="button"
-              className={`chip-btn ${untimedTrainingMode ? 'active' : ''}`}
-              aria-pressed={untimedTrainingMode}
-              title="Alterna entre Entrenamiento guiado sin cronómetro y Modo Evaluación cronometrado"
-              onClick={() => onToggleUntimedTraining(!untimedTrainingMode)}
-            >
-              {untimedTrainingMode ? 'Entrenamiento: Sin cronómetro' : 'Modo Evaluación (ms)'}
-            </button>
+            {isAssessmentMode ? (
+              <span className="score-feature-pill">Modo Evaluación certificada (ms)</span>
+            ) : (
+              <button
+                type="button"
+                className={`chip-btn ${effectiveUntimed ? 'active' : ''}`}
+                aria-pressed={effectiveUntimed}
+                disabled={isPlaying}
+                title="Alterna entre Entrenamiento guiado paso a paso (sin cronómetro) y A Tempo cronometrado"
+                onClick={() => onToggleUntimedTraining(!effectiveUntimed)}
+              >
+                {effectiveUntimed ? 'Entrenamiento: Sin cronómetro' : 'Modo A Tempo (ms)'}
+              </button>
+            )}
 
             <button
               type="button"
@@ -879,15 +907,17 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
               Escala 2,0–7,0 (60%)
             </button>
 
-            <button
-              type="button"
-              className={`chip-btn ${diagnosticOpen ? 'active' : ''}`}
-              aria-pressed={diagnosticOpen}
-              title="Dictado (enmascarar notas SVG) y Auditoría de errores sin recompilar .ly"
-              onClick={() => setDiagnosticOpen((v) => !v)}
-            >
-              Diagnóstico / Dictado
-            </button>
+            {!isAssessmentMode && (
+              <button
+                type="button"
+                className={`chip-btn ${diagnosticOpen ? 'active' : ''}`}
+                aria-pressed={diagnosticOpen}
+                title="Dictado (enmascarar notas SVG) y Auditoría de errores sin recompilar .ly"
+                onClick={() => setDiagnosticOpen((v) => !v)}
+              >
+                Diagnóstico / Dictado
+              </button>
+            )}
 
             <button
               type="button"
@@ -937,167 +967,179 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
           </div>
         </div>
 
-        {/* Phase 3 Zero-Drift Rehearsal Controls Bar */}
-        <div className="ra-rehearsal-bar" role="group" aria-label="Controles de ensayo zero-drift">
-          <div className="ra-rehearsal-group">
-            <span className="ra-rehearsal-label">Tempo</span>
-            <input
-              type="range"
-              aria-label="Tempo de ensayo (50% a 125%)"
-              className="slider-editorial ra-speed-slider"
-              min={0.5}
-              max={1.25}
-              step={0.05}
-              disabled={isPlaying}
-              value={Math.max(0.5, Math.min(1.25, speedFactor))}
-              onChange={(e) => onSpeedFactorChange(Number(e.target.value))}
-            />
-            <span className="ra-rehearsal-readout tabular">
-              {Math.round(speedFactor * 100)}% · ♩={effectiveBpm}
-            </span>
-            <div className="speed-presets">
-              {REHEARSAL_SPEED_PRESETS.map((preset) => (
+        {/* Phase 3 Zero-Drift Rehearsal Controls Bar (deduplicated with top control-strip) */}
+        {showRehearsalBar && (
+          <div className="ra-rehearsal-bar" role="group" aria-label="Controles de ensayo zero-drift">
+            {showInlineRehearsalControls && (
+              <div className="ra-rehearsal-group">
+                <span className="ra-rehearsal-label">Tempo</span>
+                <input
+                  type="range"
+                  aria-label="Tempo de ensayo (50% a 125%)"
+                  className="slider-editorial ra-speed-slider"
+                  min={0.5}
+                  max={1.25}
+                  step={0.05}
+                  disabled={isPlaying}
+                  value={Math.max(0.5, Math.min(1.25, speedFactor))}
+                  onChange={(e) => onSpeedFactorChange(Number(e.target.value))}
+                />
+                <span className="ra-rehearsal-readout tabular">
+                  {Math.round(speedFactor * 100)}% · ♩={effectiveBpm}
+                </span>
+                <div className="speed-presets">
+                  {REHEARSAL_SPEED_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      disabled={isPlaying}
+                      className={`chip-btn tabular ${Math.abs(speedFactor - preset) < 0.01 ? 'active' : ''}`}
+                      onClick={() => onSpeedFactorChange(preset)}
+                    >
+                      {Math.round(preset * 100)}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {canUseLoop && (
+              <div className="ra-rehearsal-group">
+                {showInlineRehearsalControls && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={isPlaying}
+                      className={`chip-btn ${loopEnabled ? 'active' : ''}`}
+                      aria-pressed={loopEnabled}
+                      onClick={() =>
+                        onLoopChange({
+                          enabled: !loopEnabled,
+                          startMeasure: Math.min(loopStartMeasure, loopEndMeasure) || minMeasure,
+                          endMeasure: Math.max(loopStartMeasure, loopEndMeasure) || maxMeasure,
+                        })
+                      }
+                    >
+                      Bucle A–B
+                    </button>
+                    <select
+                      aria-label="Compás inicial A"
+                      className="select-editorial select-compact tabular"
+                      disabled={isPlaying}
+                      value={loopStartMeasure}
+                      onChange={(e) => {
+                        const nextStart = Number(e.target.value);
+                        onLoopChange({
+                          enabled: true,
+                          startMeasure: nextStart,
+                          endMeasure: Math.max(nextStart, loopEndMeasure),
+                        });
+                      }}
+                    >
+                      {availableMeasures.map((m) => (
+                        <option key={`lp-a-${m}`} value={m}>
+                          A: C.{m}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="range-sep">–</span>
+                    <select
+                      aria-label="Compás final B"
+                      className="select-editorial select-compact tabular"
+                      disabled={isPlaying}
+                      value={loopEndMeasure}
+                      onChange={(e) => {
+                        const nextEnd = Number(e.target.value);
+                        onLoopChange({
+                          enabled: true,
+                          startMeasure: Math.min(loopStartMeasure, nextEnd),
+                          endMeasure: nextEnd,
+                        });
+                      }}
+                    >
+                      {availableMeasures.map((m) => (
+                        <option key={`lp-b-${m}`} value={m}>
+                          B: C.{m}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                )}
                 <button
-                  key={preset}
                   type="button"
                   disabled={isPlaying}
-                  className={`chip-btn tabular ${Math.abs(speedFactor - preset) < 0.01 ? 'active' : ''}`}
-                  onClick={() => onSpeedFactorChange(preset)}
+                  className={`chip-btn ${loopPickArmed ? 'active' : ''}`}
+                  aria-pressed={loopPickArmed}
+                  title="Haz clic en 2 notas del SVG para fijar los compases A y B"
+                  onClick={() => {
+                    setLoopPickArmed((prev) => !prev);
+                    setLoopPickStart(null);
+                  }}
                 >
-                  {Math.round(preset * 100)}%
+                  {loopPickArmed
+                    ? loopPickStart === null
+                      ? 'Clic compás A…'
+                      : `A=C.${loopPickStart} · Clic B…`
+                    : 'Marcar A–B en SVG'}
                 </button>
-              ))}
-            </div>
-          </div>
+              </div>
+            )}
 
-          <div className="ra-rehearsal-group">
-            <button
-              type="button"
-              disabled={isPlaying}
-              className={`chip-btn ${loopEnabled ? 'active' : ''}`}
-              aria-pressed={loopEnabled}
-              onClick={() =>
-                onLoopChange({
-                  enabled: !loopEnabled,
-                  startMeasure: Math.min(loopStartMeasure, loopEndMeasure) || minMeasure,
-                  endMeasure: Math.max(loopStartMeasure, loopEndMeasure) || maxMeasure,
-                })
-              }
-            >
-              Bucle A–B
-            </button>
-            <select
-              aria-label="Compás inicial A"
-              className="select-editorial select-compact tabular"
-              disabled={isPlaying}
-              value={loopStartMeasure}
-              onChange={(e) => {
-                const nextStart = Number(e.target.value);
-                onLoopChange({
-                  enabled: true,
-                  startMeasure: nextStart,
-                  endMeasure: Math.max(nextStart, loopEndMeasure),
-                });
-              }}
-            >
-              {availableMeasures.map((m) => (
-                <option key={`lp-a-${m}`} value={m}>
-                  A: C.{m}
-                </option>
-              ))}
-            </select>
-            <span className="range-sep">–</span>
-            <select
-              aria-label="Compás final B"
-              className="select-editorial select-compact tabular"
-              disabled={isPlaying}
-              value={loopEndMeasure}
-              onChange={(e) => {
-                const nextEnd = Number(e.target.value);
-                onLoopChange({
-                  enabled: true,
-                  startMeasure: Math.min(loopStartMeasure, nextEnd),
-                  endMeasure: nextEnd,
-                });
-              }}
-            >
-              {availableMeasures.map((m) => (
-                <option key={`lp-b-${m}`} value={m}>
-                  B: C.{m}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              disabled={isPlaying}
-              className={`chip-btn ${loopPickArmed ? 'active' : ''}`}
-              aria-pressed={loopPickArmed}
-              title="Haz clic en 2 notas del SVG para fijar los compases A y B"
-              onClick={() => {
-                setLoopPickArmed((prev) => !prev);
-                setLoopPickStart(null);
-              }}
-            >
-              {loopPickArmed
-                ? loopPickStart === null
-                  ? 'Clic compás A…'
-                  : `A=C.${loopPickStart} · Clic B…`
-                : 'Marcar A–B en SVG'}
-            </button>
-          </div>
+            {canUseMuteBars && (
+              <div className="ra-rehearsal-group">
+                <button
+                  type="button"
+                  disabled={isPlaying}
+                  className={`chip-btn ${gapClickEnabled ? 'active' : ''}`}
+                  aria-pressed={gapClickEnabled}
+                  title="Alterna 1 compás con clic y 1 compás en silencio para entrenar pulso interno (PulsoLab)"
+                  onClick={() => onToggleGapClick(!gapClickEnabled)}
+                >
+                  Gap-Click (1+1)
+                </button>
+              </div>
+            )}
 
-          <div className="ra-rehearsal-group">
-            <button
-              type="button"
-              disabled={isPlaying}
-              className={`chip-btn ${gapClickEnabled ? 'active' : ''}`}
-              aria-pressed={gapClickEnabled}
-              title="Alterna 1 compás con clic y 1 compás en silencio para entrenar pulso interno (PulsoLab)"
-              onClick={() => onToggleGapClick(!gapClickEnabled)}
-            >
-              Gap-Click (1+1)
-            </button>
+            {voices.length >= 2 && (
+              <div className="ra-rehearsal-group ra-voice-controls" aria-label="Control por voz Mute y Solo">
+                <span className="ra-rehearsal-label">Voces</span>
+                {voices.map((v) => {
+                  const isMuted = mutedVoices.includes(v);
+                  const isSolo = soloVoice === v;
+                  const audible = effectiveVoices.has(v);
+                  return (
+                    <div key={v} className={`ra-voice-pill ${audible ? '' : 'is-silenced'}`}>
+                      <span>Voz {v}</span>
+                      <button
+                        type="button"
+                        disabled={isPlaying}
+                        className={`ra-ms-btn ${isMuted ? 'active-mute' : ''}`}
+                        aria-pressed={isMuted}
+                        title={`Silenciar Voz ${v}`}
+                        onClick={() => onToggleMuteVoice(v)}
+                      >
+                        M
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isPlaying}
+                        className={`ra-ms-btn ${isSolo ? 'active-solo' : ''}`}
+                        aria-pressed={isSolo}
+                        title={`Solo Voz ${v}`}
+                        onClick={() => onToggleSoloVoice(v)}
+                      >
+                        S
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
-
-          {voices.length >= 2 && (
-            <div className="ra-rehearsal-group ra-voice-controls" aria-label="Control por voz Mute y Solo">
-              <span className="ra-rehearsal-label">Voces</span>
-              {voices.map((v) => {
-                const isMuted = mutedVoices.includes(v);
-                const isSolo = soloVoice === v;
-                const audible = effectiveVoices.has(v);
-                return (
-                  <div key={v} className={`ra-voice-pill ${audible ? '' : 'is-silenced'}`}>
-                    <span>Voz {v}</span>
-                    <button
-                      type="button"
-                      disabled={isPlaying}
-                      className={`ra-ms-btn ${isMuted ? 'active-mute' : ''}`}
-                      aria-pressed={isMuted}
-                      title={`Silenciar Voz ${v}`}
-                      onClick={() => onToggleMuteVoice(v)}
-                    >
-                      M
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isPlaying}
-                      className={`ra-ms-btn ${isSolo ? 'active-solo' : ''}`}
-                      aria-pressed={isSolo}
-                      title={`Solo Voz ${v}`}
-                      onClick={() => onToggleSoloVoice(v)}
-                    >
-                      S
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        )}
 
         {/* Phase 3 Diagnostic / Dictation panel (zero .ly recompilation) */}
-        {diagnosticOpen && (
+        {!isAssessmentMode && diagnosticOpen && (
           <div className="ra-diagnostic-panel" role="region" aria-label="Modo Diagnóstico y Dictado sobre SVG">
             <div className="ra-rehearsal-group">
               <span className="ra-rehearsal-label">Modo</span>
@@ -1193,15 +1235,15 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
           </div>
         )}
 
-        <div className={`ra-pedagogy-strip ${untimedTrainingMode ? 'is-training' : 'is-eval'}`}>
+        <div className={`ra-pedagogy-strip ${effectiveUntimed ? 'is-training' : 'is-eval'}`}>
           <span className="ra-pedagogy-note">
-            {untimedTrainingMode ? (
+            {effectiveUntimed ? (
               <>
                 <strong>Modo Entrenamiento sin cronómetro:</strong> lectura y percepción guiada paso a paso · {entry.manifest.pedagogy.focus}.
               </>
             ) : (
               <>
-                <strong>Modo Evaluación (ms):</strong> juicio rítmico y de altura sincronizado al reloj de hardware con registro en Elo de 7 ejes.
+                <strong>{isAssessmentMode ? 'Evaluación certificada (ms):' : 'Modo A Tempo (ms):'}</strong> juicio rítmico y de altura sincronizado al reloj de hardware con registro en Elo de 7 ejes.
               </>
             )}
           </span>

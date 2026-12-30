@@ -231,10 +231,11 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
           this.metronomeGain = Math.max(0, Math.min(1, msg.metronomeGain));
         }
 
+        const minSafeFrame = currentFrame + 128;
         const startFrame =
-          typeof msg.startFrame === 'number' && msg.startFrame >= currentFrame
+          typeof msg.startFrame === 'number' && msg.startFrame >= minSafeFrame
             ? Math.floor(msg.startFrame)
-            : currentFrame;
+            : minSafeFrame;
 
         this.sessionStartFrame = startFrame;
         this.nextCountInIdx = 0;
@@ -267,10 +268,11 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
           this.metronomeGain = Math.max(0, Math.min(1, msg.metronomeGain));
         }
 
+        const minSafeFrame = currentFrame + 128;
         const startFrame =
-          typeof msg.startFrame === 'number' && msg.startFrame >= currentFrame
+          typeof msg.startFrame === 'number' && msg.startFrame >= minSafeFrame
             ? Math.floor(msg.startFrame)
-            : currentFrame;
+            : minSafeFrame;
 
         this.sessionStartFrame = startFrame;
         this.nextCountInIdx = 0;
@@ -515,8 +517,8 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
     this.lastPitch = null;
   }
 
-  triggerClick(accent, offsetFrames, blockStartFrame) {
-    if (this.metronomeMuted || this.metronomeGain <= 0.001) return;
+  triggerClick(accent, offsetFrames, blockStartFrame, forceAudible = false) {
+    if ((!forceAudible && this.metronomeMuted) || this.metronomeGain <= 0.001) return;
 
     // Register audible click frame for anti-echo gate
     const clickFrame = blockStartFrame + Math.max(0, offsetFrames);
@@ -649,7 +651,7 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
         break;
       }
       if (!ev.muted) {
-        this.triggerClick(ev.accent, targetFrame - blockStartFrame, blockStartFrame);
+        this.triggerClick(ev.accent, targetFrame - blockStartFrame, blockStartFrame, true);
       }
       this.port.postMessage({
         type: 'beat',
@@ -696,7 +698,7 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
       }
 
       if (!ev.muted) {
-        this.triggerClick(ev.accent, targetFrame - blockStartFrame, blockStartFrame);
+        this.triggerClick(ev.accent, targetFrame - blockStartFrame, blockStartFrame, false);
       }
 
       this.port.postMessage({
