@@ -4,9 +4,13 @@ import type {
   AcademyGamificationState,
   AcademyMissionNode,
   AchievementProgressView,
+  CurriculumStage2027,
   EloDomainAxis,
   EloLeagueInfo,
+  EvaluatedCompetency2027,
+  LegacyEloDomainAxis,
   MissionCompletionOutcome,
+  TrainingModeConfig2027,
 } from '../contracts/v4GamificationTypes';
 import type { ProfessionalPortfolioState } from '../contracts/v4PortfolioTypes';
 import type { PracticeStreakPayload } from '../contracts/v4StudioTypes';
@@ -15,32 +19,190 @@ import { getLocalDateKey } from '../studio/practiceStreaks';
 
 export const GAMIFICATION_STORAGE_KEY = 'rhythm_academy_gamification_v4';
 
+export const ELO_DOMAIN_ORDER: readonly EloDomainAxis[] = [
+  'pulse',
+  'subdivision',
+  'articulation',
+  'dynamics',
+  'intonation',
+  'polyphony',
+  'sight_reading',
+] as const;
+
 export const ELO_DOMAIN_LABELS: Record<EloDomainAxis, string> = {
-  rhythm: 'Ritmo',
+  pulse: 'Pulso',
+  subdivision: 'Subdivisión',
+  articulation: 'Articulación',
+  dynamics: 'Dinámica',
   intonation: 'Afinación',
-  ear_harmony: 'Oído',
-  space_timbre: 'Espacio 3D',
-  creation: 'Creación',
+  polyphony: 'Polifonía',
+  sight_reading: 'Lectura / Chart',
 };
 
+export const COMPETENCY_2027_LABELS: Record<EvaluatedCompetency2027, string> = {
+  rhythmic_pulse_precision: 'Precisión rítmica y pulso',
+  melodic_pitch_precision: 'Precisión melódica y afinación',
+  score_chart_fluency: 'Lectura y fluidez desde partitura / Chart',
+  listening_balance_dynamics: 'Escucha, balance y dinámica',
+  written_code_application: 'Aplicación del código escrito',
+};
+
+/**
+ * Explicit mapping from the 7 orthogonal Elo axes to the 5 classroom competencies
+ * of the Plan Maestro de Educación Musical 2027 (SSOT).
+ */
+export const COMPETENCY_2027_MAPPING: Record<EloDomainAxis, EvaluatedCompetency2027> = {
+  pulse: 'rhythmic_pulse_precision',
+  subdivision: 'rhythmic_pulse_precision',
+  intonation: 'melodic_pitch_precision',
+  sight_reading: 'score_chart_fluency',
+  polyphony: 'score_chart_fluency',
+  dynamics: 'listening_balance_dynamics',
+  articulation: 'written_code_application',
+};
+
+export const DEFAULT_TRAINING_MODE_CONFIG_2027: TrainingModeConfig2027 = {
+  perceptionComprehensionTimed: false,
+  instrumentFloor: 'metallophone_25_chromatic',
+  duaTracks: 4,
+  optInChileanGradeScale: {
+    min: 2.0,
+    max: 7.0,
+    passThreshold: 0.6,
+    rounding: 'ROUND_HALF_UP',
+  },
+};
+
+/**
+ * Vertical curriculum progression aligned to Plan Maestro de Educación Musical 2027 (SSOT).
+ * Key cognitive-load rule: 8th grade initial trimester (T1) strictly forbids mixing 6/8.
+ */
+export const CURRICULUM_STAGES_2027: readonly CurriculumStage2027[] = [
+  {
+    stage: 1,
+    gradeLabel: '7° Básico',
+    title: 'Sound-Before-Sight 1A, Pulso y Contraste Binario/Ternario',
+    instrumentFloor: 'Metalófono cromático de 25 notas + 4 carriles DUA',
+    microAppsSynergy: ['pulsolab-3-2', 'metalofono-25'],
+    trimesters: [
+      {
+        trimester: 'T1',
+        focus: 'Sound-Before-Sight 1A',
+        topics: ['Pulso estable', 'Compases simples 2/4, 3/4, 4/4', 'Canon rítmico y melódico'],
+        metersAllowed: ['2/4', '3/4', '4/4'],
+      },
+      {
+        trimester: 'T2',
+        focus: 'Escala pentatónica y contraste métrico',
+        topics: ['Pentatónica en 3 líneas', 'Contraste binario (cuartina en 2/4) vs. ternario (6/8)'],
+        metersAllowed: ['2/4', '6/8'],
+      },
+      {
+        trimester: 'T3',
+        focus: 'Polirritmia 3:2 y transición editorial',
+        topics: ['Polirritmia 3:2', 'Transición a Clave de Sol', 'Forma ABA'],
+        metersAllowed: ['2/4', '3/4', '4/4', '6/8'],
+      },
+    ],
+  },
+  {
+    stage: 2,
+    gradeLabel: '8° Básico',
+    title: 'Lectura Diatónica, Lead Sheets y Segunda Voz',
+    forbidCompound68InInitial8th: true,
+    instrumentFloor: 'Metalófono cromático de 25 notas + 4 carriles DUA',
+    microAppsSynergy: ['metalofono-25', 'oido-funcional'],
+    trimesters: [
+      {
+        trimester: 'T1',
+        focus: 'Lectura diatónica y síncopa (sin 6/8)',
+        topics: ['Lectura diatónica Do4–Do5', 'Semitonos naturales (Mi–Fa / Si–Do)', 'Síncopa', 'Cifrado C–G–Am–F'],
+        metersAllowed: ['2/4', '3/4', '4/4'],
+        forbiddenMeters: ['6/8'],
+      },
+      {
+        trimester: 'T2',
+        focus: 'Lead Sheets y cápsula modal',
+        topics: ['Lectura de Lead Sheets', 'Cápsula modal (dórico / mixolidio)', 'Dictado y análisis SVG'],
+        metersAllowed: ['4/4', '3/4'],
+      },
+      {
+        trimester: 'T3',
+        focus: 'Tríadas y polifonía inicial',
+        topics: ['Tríadas mayores y menores', 'Progresión I–V–vi–IV', '2ª voz en terceras'],
+        metersAllowed: ['4/4', '3/4', '2/4'],
+      },
+    ],
+  },
+  {
+    stage: 3,
+    gradeLabel: 'I°–IV° Medio',
+    title: 'Armonía Funcional, Charts y Producción Editorial',
+    instrumentFloor: 'Ensamble escolar, instrumentos melódicos/armónicos y metalófono 25 notas + 4 carriles DUA',
+    microAppsSynergy: ['oido-funcional', 'stop-engine', 'radar-3d', 'spotting-abp'],
+    trimesters: [
+      {
+        trimester: 'Anual',
+        focus: 'Armonía funcional, micro-ritmo y análisis partitural',
+        topics: [
+          'Armonía funcional T–SD–D',
+          'Cifrado ampliado',
+          'Navegación de Charts (D.C. / D.S. / voltas)',
+          'Cortes rítmicos (stop)',
+          'Intercambio modal básico (bVII, iv)',
+          'Micro-ritmo y swing humano vs. cuantización estricta',
+          'Análisis partitural y producción editorial',
+        ],
+        metersAllowed: ['2/4', '3/4', '4/4', '6/8', '5/8', '7/8'],
+      },
+    ],
+  },
+] as const;
+
+/**
+ * Exact ROUND_HALF_UP rounding to 1 decimal place (avoids binary float `.x5` drift).
+ */
+export function roundHalfUp1(value: number): number {
+  const scaled = value * 10;
+  const rounded = Math.floor(scaled + 0.5 + 1e-12);
+  return rounded / 10;
+}
+
+/**
+ * Opt-in teacher report helper converting a 0..100% score to the Chilean 2.0–7.0 scale
+ * at the specified pass threshold (default 60%, i.e., 60.0% => 4.0) using ROUND_HALF_UP.
+ */
+export function scorePctToChileanGrade(scorePct: number, exigencia = 0.6): number {
+  const safePct = Number.isFinite(scorePct) ? Math.max(0, Math.min(100, scorePct)) : 0;
+  const safeExigencia = Math.max(0.1, Math.min(0.95, exigencia));
+  const frac = safePct / 100;
+  const raw =
+    frac < safeExigencia
+      ? 2.0 + 2.0 * (frac / safeExigencia)
+      : 4.0 + 3.0 * ((frac - safeExigencia) / (1.0 - safeExigencia));
+  const clamped = Math.max(2.0, Math.min(7.0, raw));
+  return roundHalfUp1(clamped);
+}
+
+// Sober mastery bands (WCAG 2.1 AA/AAA verified against #FFFFFF; preserves league IDs for icon compat).
 const LEAGUE_TIERS: Array<{ id: EloLeagueInfo['id']; title: string; min: number; color: string }> = [
-  { id: 'bronce', title: 'Bronce Acústico', min: 0, color: '#b45309' },
-  { id: 'plata', title: 'Plata Rítmica', min: 1100, color: '#64748b' },
-  { id: 'oro', title: 'Oro Armónico', min: 1250, color: '#ca8a04' },
-  { id: 'platino', title: 'Platino Polirrítmico', min: 1450, color: '#0284c7' },
-  { id: 'diamante', title: 'Diamante Sinfónico', min: 1700, color: '#6d28d9' },
-  { id: 'maestro', title: 'Maestro Concertista', min: 1950, color: '#111111' },
+  { id: 'bronce', title: 'Fundamentos', min: 0, color: '#5c5c5c' },
+  { id: 'plata', title: 'Inicial', min: 1100, color: '#005a8d' },
+  { id: 'oro', title: 'Intermedio', min: 1250, color: '#0e6027' },
+  { id: 'platino', title: 'Avanzado', min: 1450, color: '#5b21b6' },
+  { id: 'diamante', title: 'Pre-profesional', min: 1700, color: '#b24600' },
+  { id: 'maestro', title: 'Concertista', min: 1950, color: '#111111' },
 ];
 
 export const ACADEMY_COURSES: readonly AcademyCourse[] = [
   {
     id: 'course_1_pulso',
     order: 1,
-    code: 'C1',
-    title: 'Fundamentos del Pulso y Polirritmia 3:2',
-    levelTag: '7° Básico',
-    description: 'Estabilidad del pulso interno, contraste binario/ternario y lectura bimanual.',
-    accentColor: '#1d4ed8',
+    code: 'E1.1',
+    title: 'Sound-Before-Sight 1A: Pulso y Compases Simples',
+    levelTag: '7° Básico · T1',
+    description: 'Pulso estable, compases simples 2/4, 3/4 y 4/4, canon y silencio guiado.',
+    accentColor: '#005a8d',
     nodes: [
       {
         id: 'c1_n1',
@@ -49,7 +211,7 @@ export const ACADEMY_COURSES: readonly AcademyCourse[] = [
         title: 'Pulso Base 4/4',
         subtitle: 'Negras y corcheas (L1_01)',
         icon: 'metro',
-        domain: 'rhythm',
+        domain: 'pulse',
         challengeElo: 1020,
         xpReward: 40,
         target: { workspace: 'score', scoreId: 'curr:L1_01_pulso_negras_corcheas.musicxml', minScore: 70, goalHint: 'Alcanza ≥70% en L1_01 (A Tempo)' },
@@ -58,81 +220,81 @@ export const ACADEMY_COURSES: readonly AcademyCourse[] = [
         id: 'c1_n2',
         courseId: 'course_1_pulso',
         order: 2,
-        title: 'Preserve 8th & Gap',
-        subtitle: 'PulsoLab binario / ternario',
+        title: 'Pulso Interno y Pausa',
+        subtitle: 'PulsoLab 3:2 sin cronómetro',
         icon: 'wave',
-        domain: 'rhythm',
+        domain: 'pulse',
         challengeElo: 1080,
         xpReward: 45,
-        target: { workspace: 'portfolio', microAppId: 'pulsolab-3-2', requiredMilestone: 'gap_click_practiced', goalHint: 'Activa Bar Silencing o Random Silence en PulsoLab' },
+        target: { workspace: 'portfolio', microAppId: 'pulsolab-3-2', requiredMilestone: 'gap_click_practiced', goalHint: 'Activa supresión periódica de compases en PulsoLab' },
       },
       {
         id: 'c1_n3',
         courseId: 'course_1_pulso',
         order: 3,
-        title: 'Polirritmia 3:2',
-        subtitle: 'Independencia 2 manos (L4_01)',
+        title: 'Subdivisión y Canon',
+        subtitle: 'Contraste binario en 2/4',
         icon: 'metro',
-        domain: 'rhythm',
-        challengeElo: 1180,
-        xpReward: 65,
-        target: { workspace: 'score', scoreId: 'curr:L4_01_polirritmia_dos_manos.musicxml', minScore: 70, goalHint: 'Ejecuta 2 voces (F / J) alcanzando ≥70%' },
+        domain: 'subdivision',
+        challengeElo: 1140,
+        xpReward: 55,
+        target: { workspace: 'score', scoreId: 'curr:L1_01_pulso_negras_corcheas.musicxml', minScore: 75, mutePreset: '2_2', goalHint: 'Sostén el pulso durante 2 compases en silencio' },
       },
       {
         id: 'c1_n4',
         courseId: 'course_1_pulso',
         order: 4,
-        title: 'Prueba de Fuego',
-        subtitle: 'L1_01 con Mute Bars 2+2',
+        title: 'Polirritmia 3:2 y ABA',
+        subtitle: 'Independencia 2 voces (L4_01)',
         icon: 'rings',
-        domain: 'rhythm',
-        challengeElo: 1240,
-        xpReward: 80,
-        target: { workspace: 'score', scoreId: 'curr:L1_01_pulso_negras_corcheas.musicxml', minScore: 75, mutePreset: '2_2', goalHint: 'Sostén el pulso durante 2 compases en silencio' },
+        domain: 'polyphony',
+        challengeElo: 1200,
+        xpReward: 75,
+        target: { workspace: 'score', scoreId: 'curr:L4_01_polirritmia_dos_manos.musicxml', minScore: 70, goalHint: 'Ejecuta 2 voces (F / J) alcanzando ≥70%' },
       },
     ],
   },
   {
     id: 'course_2_diatonica',
     order: 2,
-    code: 'C2',
-    title: 'Lectura Diatónica, Síncopa y Metalófono DUA',
-    levelTag: '8° Básico',
-    description: 'Semitonos naturales, solfeo en Do Mayor, síncopa y progresión I–V–vi–IV.',
-    accentColor: '#15803d',
+    code: 'E2.1',
+    title: 'Lectura Diatónica Do4–Do5, Síncopa y Metalófono DUA',
+    levelTag: '8° Básico · T1 (sin 6/8)',
+    description: 'Semitonos naturales, síncopa y cifrado C–G–Am–F (sin 6/8 para evitar sobrecarga cognitiva).',
+    accentColor: '#0e6027',
     nodes: [
       {
         id: 'c2_n1',
         courseId: 'course_2_diatonica',
         order: 1,
         title: 'Semitonos Naturales',
-        subtitle: 'Metalófono 25 placas (Mi–Fa / Si–Do)',
+        subtitle: 'Metalófono 25 notas (Mi–Fa / Si–Do)',
         icon: 'pipe',
-        domain: 'ear_harmony',
+        domain: 'intonation',
         challengeElo: 1080,
         xpReward: 40,
-        target: { workspace: 'portfolio', microAppId: 'metalofono-25', requiredMilestone: 'natural_semitones_explored', goalHint: 'Resalta y explora semitonos naturales en el Metalófono' },
+        target: { workspace: 'portfolio', microAppId: 'metalofono-25', requiredMilestone: 'natural_semitones_explored', goalHint: 'Explora los semitonos naturales en el Metalófono de 25 notas' },
       },
       {
         id: 'c2_n2',
         courseId: 'course_2_diatonica',
         order: 2,
-        title: 'Solfeo Do Mayor',
-        subtitle: 'Lectura melódica (L_MEL_01)',
+        title: 'Solfeo Do4–Do5',
+        subtitle: 'Lectura diatónica (L_MEL_01)',
         icon: 'staff',
-        domain: 'intonation',
+        domain: 'sight_reading',
         challengeElo: 1150,
         xpReward: 55,
-        target: { workspace: 'score', scoreId: 'curr:L_MEL_01_solfeo_do_mayor.musicxml', minScore: 70, melodic: true, goalHint: 'Completa el solfeo con ≥70%' },
+        target: { workspace: 'score', scoreId: 'curr:L_MEL_01_solfeo_do_mayor.musicxml', minScore: 70, melodic: true, goalHint: 'Completa la lectura diatónica con ≥70%' },
       },
       {
         id: 'c2_n3',
         courseId: 'course_2_diatonica',
         order: 3,
         title: 'Síncopa y D.C. al Fine',
-        subtitle: 'Navegación estructural (L2_01)',
+        subtitle: 'Compases simples (L2_01)',
         icon: 'metro',
-        domain: 'rhythm',
+        domain: 'subdivision',
         challengeElo: 1220,
         xpReward: 65,
         target: { workspace: 'score', scoreId: 'curr:L2_01_sincopa_ligaduras_dc.musicxml', minScore: 70, goalHint: 'Supera L2_01 con ≥70%' },
@@ -141,31 +303,31 @@ export const ACADEMY_COURSES: readonly AcademyCourse[] = [
         id: 'c2_n4',
         courseId: 'course_2_diatonica',
         order: 4,
-        title: 'Rueda I–V–vi–IV',
-        subtitle: 'Tríadas y bicordios DUA',
+        title: 'Rueda C–G–Am–F',
+        subtitle: 'Tríadas M/m y 2ª voz en 3as',
         icon: 'harmonic',
-        domain: 'ear_harmony',
+        domain: 'polyphony',
         challengeElo: 1260,
         xpReward: 75,
-        target: { workspace: 'portfolio', microAppId: 'metalofono-25', requiredMilestone: 'progression_1564_completed', goalHint: 'Reproduce los 4 acordes C–G–Am–F en el Metalófono' },
+        target: { workspace: 'portfolio', microAppId: 'metalofono-25', requiredMilestone: 'progression_1564_completed', goalHint: 'Reproduce C–G–Am–F en el Metalófono de 25 notas' },
       },
     ],
   },
   {
     id: 'course_3_te_acustico',
     order: 3,
-    code: 'C3',
-    title: 'Intonación Pura, Cuerdas y Espectro TE',
-    levelTag: 'Núcleo TE',
-    description: 'Dominio microtonal (±0.1c), Temperamento Justo, cuerdas orquestales y análisis espectral.',
-    accentColor: '#0284c7',
+    code: 'E2.2',
+    title: 'Afinación Pura, Lead Sheets y Escucha Espectral',
+    levelTag: '8° Básico · T2–T3',
+    description: 'Centro tonal (±0,1 c), Temperamento Justo, cuerdas orquestales y análisis de parciales.',
+    accentColor: '#005a8d',
     nodes: [
       {
         id: 'c3_n1',
         courseId: 'course_3_te_acustico',
         order: 1,
         title: 'Centro de Tono ±5c',
-        subtitle: 'Target Wheel & Drone pedal',
+        subtitle: 'Target Wheel y Drone pedal',
         icon: 'target',
         domain: 'intonation',
         challengeElo: 1180,
@@ -194,16 +356,16 @@ export const ACADEMY_COURSES: readonly AcademyCourse[] = [
         domain: 'intonation',
         challengeElo: 1320,
         xpReward: 70,
-        target: { workspace: 'studio', studioTab: 'strings', goalHint: 'Explora y comprueba cuerdas al aire en Cuerdas TE' },
+        target: { workspace: 'studio', studioTab: 'strings', goalHint: 'Comprueba cuerdas al aire en Cuerdas TE' },
       },
       {
         id: 'c3_n4',
         courseId: 'course_3_te_acustico',
         order: 4,
-        title: 'Espectro & 8 Parciales',
-        subtitle: 'Dominancia 1er parcial + Freeze A/B',
+        title: 'Espectro y Balance',
+        subtitle: '8 parciales + Freeze A/B',
         icon: 'spectral',
-        domain: 'space_timbre',
+        domain: 'dynamics',
         challengeElo: 1380,
         xpReward: 85,
         target: { workspace: 'studio', studioTab: 'spectral', goalHint: 'Revisa el espectro 0–10 kHz y usa Freeze comparativo' },
@@ -213,32 +375,32 @@ export const ACADEMY_COURSES: readonly AcademyCourse[] = [
   {
     id: 'course_4_armonia_3d',
     order: 4,
-    code: 'C4',
-    title: 'Armonía Funcional y Espacio 3D',
-    levelTag: 'I° Medio',
-    description: 'Funciones T–SD–D, lectura formal de Charts y escucha espacial en 4 stems.',
-    accentColor: '#6d28d9',
+    code: 'E3.1',
+    title: 'Armonía Funcional T–SD–D y Espacio 3D',
+    levelTag: 'I°–II° Medio',
+    description: 'Funciones T–SD–D, navegación de Charts, intercambio modal básico y escucha espacial.',
+    accentColor: '#5b21b6',
     nodes: [
       {
         id: 'c4_n1',
         courseId: 'course_4_armonia_3d',
         order: 1,
         title: 'Funciones T–SD–D',
-        subtitle: 'Entrenador auditivo sin estrés',
+        subtitle: 'Percepción sin cronómetro',
         icon: 'pipe',
-        domain: 'ear_harmony',
+        domain: 'sight_reading',
         challengeElo: 1220,
         xpReward: 55,
-        target: { workspace: 'portfolio', microAppId: 'oido-funcional', requiredMilestone: 'cadence_3_correct', goalHint: 'Logra una racha de 3 cadencias correctas' },
+        target: { workspace: 'portfolio', microAppId: 'oido-funcional', requiredMilestone: 'cadence_3_correct', goalHint: 'Logra una secuencia de 3 cadencias correctas' },
       },
       {
         id: 'c4_n2',
         courseId: 'course_4_armonia_3d',
         order: 2,
         title: 'Navegación de Charts',
-        subtitle: 'Intro → A → B → Drop → Coda',
+        subtitle: 'Intro → A → B → Stop → Coda',
         icon: 'staff',
-        domain: 'ear_harmony',
+        domain: 'sight_reading',
         challengeElo: 1260,
         xpReward: 55,
         target: { workspace: 'portfolio', microAppId: 'oido-funcional', requiredMilestone: 'chart_navigation_completed', goalHint: 'Recorre las secciones formales del Chart' },
@@ -250,7 +412,7 @@ export const ACADEMY_COURSES: readonly AcademyCourse[] = [
         title: 'Contraste 3D A → B',
         subtitle: 'EQ vertical, paneo y profundidad',
         icon: 'harmonic',
-        domain: 'space_timbre',
+        domain: 'dynamics',
         challengeElo: 1350,
         xpReward: 75,
         target: { workspace: 'portfolio', microAppId: 'radar-3d', requiredMilestone: 'scene_b_customized', goalHint: 'Personaliza la Escena B en Radar 3D' },
@@ -262,21 +424,21 @@ export const ACADEMY_COURSES: readonly AcademyCourse[] = [
         title: 'Diagnóstico Ciego A/B',
         subtitle: 'Detección auditiva de eje alterado',
         icon: 'spectral',
-        domain: 'space_timbre',
+        domain: 'dynamics',
         challengeElo: 1440,
         xpReward: 90,
-        target: { workspace: 'portfolio', microAppId: 'radar-3d', requiredMilestone: 'blind_test_solved', goalHint: 'Acierta el stem alterado en el reto ciego' },
+        target: { workspace: 'portfolio', microAppId: 'radar-3d', requiredMilestone: 'blind_test_solved', goalHint: 'Identifica el stem alterado en la comparación ciega' },
       },
     ],
   },
   {
     id: 'course_5_expresion',
     order: 5,
-    code: 'C5',
-    title: 'Expresión, Soundpainting y Métricas Mixtas',
-    levelTag: 'II° Medio',
-    description: 'Dinámicas reales, articulaciones (Gate Ratio), dirección por señas y compases aditivos.',
-    accentColor: '#b45309',
+    code: 'E3.2',
+    title: 'Expresión, Cortes (Stop) y Métricas Mixtas',
+    levelTag: 'II°–III° Medio',
+    description: 'Articulaciones (Gate Ratio), reguladores, dirección gestual, cortes y swing humano.',
+    accentColor: '#b24600',
     nodes: [
       {
         id: 'c5_n1',
@@ -285,19 +447,19 @@ export const ACADEMY_COURSES: readonly AcademyCourse[] = [
         title: 'Articulación y Dinámica',
         subtitle: 'Reguladores y Gate Ratio (L3_01)',
         icon: 'domes',
-        domain: 'intonation',
+        domain: 'articulation',
         challengeElo: 1340,
         xpReward: 70,
-        target: { workspace: 'score', scoreId: 'curr:L3_01_dinamicas_articulaciones.musicxml', minScore: 70, goalHint: 'Controla staccato/tenuto/crescendo en L3_01' },
+        target: { workspace: 'score', scoreId: 'curr:L3_01_dinamicas_articulaciones.musicxml', minScore: 70, goalHint: 'Controla picado, tenuto y reguladores en L3_01' },
       },
       {
         id: 'c5_n2',
         courseId: 'course_5_expresion',
         order: 2,
         title: 'Dirección por Señas',
-        subtitle: 'Tablero Soundpainting (8 tarjetas)',
+        subtitle: 'Tablero Soundpainting',
         icon: 'academy',
-        domain: 'creation',
+        domain: 'polyphony',
         challengeElo: 1360,
         xpReward: 65,
         target: { workspace: 'portfolio', microAppId: 'stop-engine', requiredMilestone: 'gesture_sequence_directed', goalHint: 'Dirige una secuencia en el tablero Soundpainting' },
@@ -306,10 +468,10 @@ export const ACADEMY_COURSES: readonly AcademyCourse[] = [
         id: 'c5_n3',
         courseId: 'course_5_expresion',
         order: 3,
-        title: 'Drop / Stop Tiempo 1',
+        title: 'Corte / Stop Tiempo 1',
         subtitle: 'Reingreso exacto tras silencio',
         icon: 'metro',
-        domain: 'rhythm',
+        domain: 'pulse',
         challengeElo: 1460,
         xpReward: 85,
         target: { workspace: 'portfolio', microAppId: 'stop-engine', requiredMilestone: 'drop_stop_reentry_hit', goalHint: 'Reingresa con desvío ≤150 ms tras el Stop' },
@@ -319,9 +481,9 @@ export const ACADEMY_COURSES: readonly AcademyCourse[] = [
         courseId: 'course_5_expresion',
         order: 4,
         title: 'Métricas 5/8 y 7/8',
-        subtitle: 'Agrupación aditiva + tempo (L5_01)',
+        subtitle: 'Agrupación aditiva y tempo (L5_01)',
         icon: 'wave',
-        domain: 'rhythm',
+        domain: 'subdivision',
         challengeElo: 1580,
         xpReward: 100,
         target: { workspace: 'score', scoreId: 'curr:L5_01_metricas_irregulares.musicxml', minScore: 70, goalHint: 'Supera L5_01 con ≥70%' },
@@ -331,10 +493,10 @@ export const ACADEMY_COURSES: readonly AcademyCourse[] = [
   {
     id: 'course_6_maestria',
     order: 6,
-    code: 'C6',
-    title: 'Creación AEC, Spotting ABP y Maestría',
+    code: 'E3.3',
+    title: 'Análisis Partitural, AEC y Portafolio Editorial',
     levelTag: 'III°–IV° Medio',
-    description: 'Síntesis profesional: generación de ejercicios AEC, diseño formal y crítica ética.',
+    description: 'Generación de estudios propios, spotting audiovisual, defensa técnica y ética IA.',
     accentColor: '#111111',
     nodes: [
       {
@@ -342,12 +504,12 @@ export const ACADEMY_COURSES: readonly AcademyCourse[] = [
         courseId: 'course_6_maestria',
         order: 1,
         title: 'Estudio Propio AEC',
-        subtitle: 'Generar MusicXML y abrir en Verovio',
+        subtitle: 'Generar partitura y validar código',
         icon: 'staff',
-        domain: 'creation',
+        domain: 'articulation',
         challengeElo: 1420,
         xpReward: 80,
-        target: { workspace: 'studio', studioTab: 'aec', goalHint: 'Genera un ejercicio (escala/intervalo/lip slur) y envíalo a Partitura' },
+        target: { workspace: 'studio', studioTab: 'aec', goalHint: 'Genera un ejercicio propio y ábrelo en Partitura' },
       },
       {
         id: 'c6_n2',
@@ -356,10 +518,10 @@ export const ACADEMY_COURSES: readonly AcademyCourse[] = [
         title: 'Spotting Audiovisual',
         subtitle: 'Mapa de ≥3 marcadores temporales',
         icon: 'spectral',
-        domain: 'creation',
+        domain: 'sight_reading',
         challengeElo: 1480,
         xpReward: 80,
-        target: { workspace: 'portfolio', microAppId: 'spotting-abp', requiredMilestone: 'spotting_3_markers', goalHint: 'Registra ≥3 marcadores con el cronómetro de audio' },
+        target: { workspace: 'portfolio', microAppId: 'spotting-abp', requiredMilestone: 'spotting_3_markers', goalHint: 'Registra ≥3 marcadores con el reloj de audio' },
       },
       {
         id: 'c6_n3',
@@ -368,7 +530,7 @@ export const ACADEMY_COURSES: readonly AcademyCourse[] = [
         title: '5 Decisiones Técnicas',
         subtitle: 'Defensa estético-formal del arreglo',
         icon: 'harmonic',
-        domain: 'space_timbre',
+        domain: 'dynamics',
         challengeElo: 1540,
         xpReward: 90,
         target: { workspace: 'portfolio', microAppId: 'spotting-abp', requiredMilestone: 'decisions_5_logged', goalHint: 'Documenta ≥5 decisiones técnico-estéticas' },
@@ -377,10 +539,10 @@ export const ACADEMY_COURSES: readonly AcademyCourse[] = [
         id: 'c6_n4',
         courseId: 'course_6_maestria',
         order: 4,
-        title: 'Peer Critique + Ética IA',
+        title: 'Revisión por Pares + Ética IA',
         subtitle: 'Dossier final de portafolio',
         icon: 'rings',
-        domain: 'creation',
+        domain: 'polyphony',
         challengeElo: 1620,
         xpReward: 120,
         target: { workspace: 'portfolio', microAppId: 'spotting-abp', requiredMilestone: 'peer_critique_completed', goalHint: 'Guarda una revisión estructurada con Declaración Ética de IA' },
@@ -422,23 +584,47 @@ export function getEloLeague(elo: number): EloLeagueInfo {
 }
 
 /**
- * Fórmula ELO real adaptada a práctica deliberada musical.
+ * Computes per-axis K-factor (independent per domain) and calibrated Elo/IRT uncertainty.
+ */
+export function getDomainKFactor(domainMatchesPlayed: number): number {
+  if (domainMatchesPlayed < 10) return 32;
+  if (domainMatchesPlayed < 30) return 24;
+  return 16;
+}
+
+export function computeDomainUncertainty(domainMatchesPlayed: number): number {
+  return Math.max(28, Math.round(120 / Math.sqrt(1 + Math.max(0, domainMatchesPlayed) * 0.6)));
+}
+
+/**
+ * Calibrated Elo/IRT match update with NO inflationary floor.
+ * If playerElo >> challengeElo and observed performance falls short of expected probability,
+ * delta is allowed to be 0 or negative.
  */
 export function computeEloMatchUpdate(
   playerElo: number,
   challengeElo: number,
   scorePct0To100: number,
-  matchesPlayed: number
-): { nextElo: number; delta: number; expected: number } {
+  domainMatchesPlayed: number
+): { nextElo: number; delta: number; expected: number; kFactor: number } {
   const s = Math.max(0, Math.min(1, scorePct0To100 / 100));
   const expected = 1 / (1 + Math.pow(10, (challengeElo - playerElo) / 400));
-  const k = matchesPlayed < 10 ? 32 : matchesPlayed < 30 ? 24 : 16;
-  let delta = Math.round(k * (s - expected));
-  if (scorePct0To100 >= 85 && delta < 2) {
-    delta = 2;
-  }
+  const kFactor = getDomainKFactor(domainMatchesPlayed);
+  const delta = Math.round(kFactor * (s - expected));
   const nextElo = Math.max(600, Math.min(2800, Math.round(playerElo + delta)));
-  return { nextElo, delta: nextElo - Math.round(playerElo), expected };
+  return { nextElo, delta: nextElo - Math.round(playerElo), expected, kFactor };
+}
+
+function makeAxisRecord(value: number): Record<EloDomainAxis, number> {
+  return {
+    pulse: value,
+    subdivision: value,
+    articulation: value,
+    dynamics: value,
+    intonation: value,
+    polyphony: value,
+    sight_reading: value,
+  };
 }
 
 export function createInitialGamificationState(): AcademyGamificationState {
@@ -448,20 +634,16 @@ export function createInitialGamificationState(): AcademyGamificationState {
     totalXp: 0,
     level: 1,
     globalElo: baseElo,
-    domainElo: {
-      rhythm: baseElo,
-      intonation: baseElo,
-      ear_harmony: baseElo,
-      space_timbre: baseElo,
-      creation: baseElo,
-    },
+    domainElo: makeAxisRecord(baseElo),
+    domainMatchesPlayed: makeAxisRecord(0),
+    domainUncertainty: makeAxisRecord(computeDomainUncertainty(0)),
     matchesPlayed: 0,
     eloHistory: [
       {
         timestampIso: new Date().toISOString(),
         globalElo: baseElo,
         delta: 0,
-        domain: 'rhythm',
+        domain: 'pulse',
         label: 'Inicio',
       },
     ],
@@ -472,6 +654,37 @@ export function createInitialGamificationState(): AcademyGamificationState {
     bestInTuneSustainSec: 0,
     aecExercisesGenerated: 0,
     stringTunerChecks: 0,
+  };
+}
+
+/**
+ * Migrates legacy 5-axis domainElo records (`rhythm`, `ear_harmony`, `space_timbre`, `creation`)
+ * into the 7 orthogonal axes without discarding historical ratings.
+ */
+function migrateDomainElo(
+  raw: Record<string, number> | undefined,
+  base: Record<EloDomainAxis, number>
+): Record<EloDomainAxis, number> {
+  if (!raw || typeof raw !== 'object') return { ...base };
+  const legacy = raw as Partial<Record<LegacyEloDomainAxis, number>> &
+    Partial<Record<EloDomainAxis, number>>;
+  return {
+    pulse: typeof legacy.pulse === 'number' ? legacy.pulse : (legacy.rhythm ?? base.pulse),
+    subdivision:
+      typeof legacy.subdivision === 'number' ? legacy.subdivision : (legacy.rhythm ?? base.subdivision),
+    articulation:
+      typeof legacy.articulation === 'number'
+        ? legacy.articulation
+        : (legacy.space_timbre ?? base.articulation),
+    dynamics:
+      typeof legacy.dynamics === 'number' ? legacy.dynamics : (legacy.ear_harmony ?? base.dynamics),
+    intonation: typeof legacy.intonation === 'number' ? legacy.intonation : base.intonation,
+    polyphony:
+      typeof legacy.polyphony === 'number' ? legacy.polyphony : (legacy.creation ?? base.polyphony),
+    sight_reading:
+      typeof legacy.sight_reading === 'number'
+        ? legacy.sight_reading
+        : (legacy.ear_harmony ?? base.sight_reading),
   };
 }
 
@@ -501,15 +714,33 @@ export function loadGamificationState(storage?: StorageLike): AcademyGamificatio
   try {
     const raw = store.getItem(GAMIFICATION_STORAGE_KEY);
     if (!raw) return createInitialGamificationState();
-    const parsed = JSON.parse(raw) as Partial<AcademyGamificationState>;
+    const parsed = JSON.parse(raw) as Partial<AcademyGamificationState> & {
+      domainElo?: Record<string, number>;
+    };
     const base = createInitialGamificationState();
+    const domainElo = migrateDomainElo(parsed.domainElo, base.domainElo);
+    const domainMatchesPlayed: Record<EloDomainAxis, number> = {
+      ...base.domainMatchesPlayed,
+      ...(parsed.domainMatchesPlayed ?? {}),
+    };
+    const domainUncertainty: Record<EloDomainAxis, number> = { ...base.domainUncertainty };
+    for (const axis of ELO_DOMAIN_ORDER) {
+      domainUncertainty[axis] = computeDomainUncertainty(domainMatchesPlayed[axis] ?? 0);
+    }
     return {
       ...base,
       ...parsed,
-      domainElo: { ...base.domainElo, ...(parsed.domainElo ?? {}) },
-      eloHistory: Array.isArray(parsed.eloHistory) && parsed.eloHistory.length > 0 ? parsed.eloHistory : base.eloHistory,
+      domainElo,
+      domainMatchesPlayed,
+      domainUncertainty,
+      globalElo: computeGlobalEloFromDomains(domainElo),
+      eloHistory:
+        Array.isArray(parsed.eloHistory) && parsed.eloHistory.length > 0
+          ? parsed.eloHistory
+          : base.eloHistory,
       weeklyActivityDays: Array.isArray(parsed.weeklyActivityDays) ? parsed.weeklyActivityDays : [],
-      nodeProgress: parsed.nodeProgress && typeof parsed.nodeProgress === 'object' ? parsed.nodeProgress : {},
+      nodeProgress:
+        parsed.nodeProgress && typeof parsed.nodeProgress === 'object' ? parsed.nodeProgress : {},
     };
   } catch {
     return createInitialGamificationState();
@@ -536,7 +767,7 @@ export function crownsForScorePct(scorePct: number): 0 | 1 | 2 | 3 {
 }
 
 export function computeGlobalEloFromDomains(domainElo: Record<EloDomainAxis, number>): number {
-  const vals = Object.values(domainElo);
+  const vals = ELO_DOMAIN_ORDER.map((axis) => domainElo[axis] ?? 1000);
   return Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
 }
 
@@ -556,17 +787,28 @@ export function recordMissionOrPerformanceResult(
   const now = params.now ?? new Date();
   const prevLeague = getEloLeague(state.globalElo);
   const currentDomainElo = state.domainElo[params.domain] ?? 1000;
-  const { nextElo: nextDomainElo } = computeEloMatchUpdate(
+  const currentDomainMatches = state.domainMatchesPlayed[params.domain] ?? 0;
+
+  const { nextElo: nextDomainElo, delta: domainEloDelta } = computeEloMatchUpdate(
     currentDomainElo,
     params.challengeElo,
     params.scorePct,
-    state.matchesPlayed
+    currentDomainMatches
   );
 
   const nextDomainMap: Record<EloDomainAxis, number> = {
     ...state.domainElo,
     [params.domain]: nextDomainElo,
   };
+  const nextDomainMatches: Record<EloDomainAxis, number> = {
+    ...state.domainMatchesPlayed,
+    [params.domain]: currentDomainMatches + 1,
+  };
+  const nextDomainUncertainty: Record<EloDomainAxis, number> = {
+    ...state.domainUncertainty,
+    [params.domain]: computeDomainUncertainty(currentDomainMatches + 1),
+  };
+
   const nextGlobalElo = computeGlobalEloFromDomains(nextDomainMap);
   const globalDelta = nextGlobalElo - state.globalElo;
 
@@ -604,7 +846,6 @@ export function recordMissionOrPerformanceResult(
   const weeklySet = new Set(state.weeklyActivityDays);
   weeklySet.add(todayKey);
 
-  // Reward 1 Streak Freeze every 5 completed matches (max 3 held)
   const nextMatches = state.matchesPlayed + 1;
   const nextFreezes =
     nextMatches % 5 === 0 ? Math.min(3, state.streakFreezes + 1) : state.streakFreezes;
@@ -615,6 +856,8 @@ export function recordMissionOrPerformanceResult(
     level: nextLevel,
     globalElo: nextGlobalElo,
     domainElo: nextDomainMap,
+    domainMatchesPlayed: nextDomainMatches,
+    domainUncertainty: nextDomainUncertainty,
     matchesPlayed: nextMatches,
     eloHistory: [
       ...state.eloHistory.slice(-29),
@@ -636,6 +879,7 @@ export function recordMissionOrPerformanceResult(
   return {
     state: nextState,
     eloDelta: globalDelta,
+    domainEloDelta,
     xpGained,
     newCrowns: earnedCrowns > 0 ? earnedCrowns : newCrowns,
     previousLeague: prevLeague,
@@ -679,7 +923,7 @@ function makeAch(
 }
 
 /**
- * Evalúa el progreso exacto (%) de los 18 Logros de la Academia.
+ * Evalúa el progreso exacto (%) de los 18 hitos de competencia musical.
  */
 export function evaluateAchievements(
   gam: AcademyGamificationState,
@@ -694,32 +938,32 @@ export function evaluateAchievements(
   const maxCrownNodes = Object.values(gam.nodeProgress).filter((n) => n.crowns === 3).length;
 
   return [
-    // Racha & Disciplina (4)
+    // Constancia (4)
     makeAch('streak_1', 'Primer Paso', 'Inicia tu primera sesión diaria de práctica.', 'racha', streak.current_streak_days, 1, ' d'),
-    makeAch('streak_3', 'Constancia 3 Días', 'Mantén una racha activa de 3 días.', 'racha', streak.best_streak_days, 3, ' d'),
-    makeAch('streak_7', 'Semana Perfecta', 'Alcanza 7 días consecutivos de práctica.', 'racha', streak.best_streak_days, 7, ' d'),
-    makeAch('goal_ring', 'Anillo Dorado', 'Completa el 100% de tu meta diaria de práctica.', 'racha', streak.rings_completion_percentage.practice_time, 100, '%'),
+    makeAch('streak_3', 'Constancia 3 Días', 'Mantén una secuencia activa de 3 días.', 'racha', streak.best_streak_days, 3, ' d'),
+    makeAch('streak_7', 'Semana de Estudio', 'Alcanza 7 días consecutivos de estudio.', 'racha', streak.best_streak_days, 7, ' d'),
+    makeAch('goal_ring', 'Meta Diaria', 'Completa el 100% de tu meta diaria de práctica.', 'racha', streak.rings_completion_percentage.practice_time, 100, '%'),
 
     // Precisión Rítmica (4)
-    makeAch('matches_3', 'Pulso en Marcha', 'Completa 3 evaluaciones o misiones.', 'ritmo', gam.matchesPlayed, 3),
-    makeAch('matches_10', 'Disciplina de Metrónomo', 'Completa 10 evaluaciones o misiones.', 'ritmo', gam.matchesPlayed, 10),
-    makeAch('elo_1100', 'Liga Plata Rítmica', 'Supera los 1100 puntos de ELO Global.', 'ritmo', gam.globalElo, 1100, ' ELO'),
-    makeAch('elo_1250', 'Liga Oro Armónico', 'Supera los 1250 puntos de ELO Global.', 'ritmo', gam.globalElo, 1250, ' ELO'),
+    makeAch('matches_3', 'Pulso en Marcha', 'Completa 3 evaluaciones o estudios.', 'ritmo', gam.matchesPlayed, 3),
+    makeAch('matches_10', 'Disciplina de Metrónomo', 'Completa 10 evaluaciones o estudios.', 'ritmo', gam.matchesPlayed, 10),
+    makeAch('elo_1100', 'Banda Inicial', 'Supera los 1100 puntos de ELO Global.', 'ritmo', gam.globalElo, 1100, ' ELO'),
+    makeAch('elo_1250', 'Banda Intermedio', 'Supera los 1250 puntos de ELO Global.', 'ritmo', gam.globalElo, 1250, ' ELO'),
 
-    // Oído & Afinación (4)
+    // Oído y Afinación (4)
     makeAch('sustain_3s', 'Columna Estable', 'Sostén una nota afinada por ≥3 segundos.', 'afinacion', gam.bestInTuneSustainSec, 3, ' s'),
-    makeAch('strings_check', 'Lutier Digital', 'Comprueba cuerdas al aire en el módulo Cuerdas TE.', 'afinacion', gam.stringTunerChecks, 1),
+    makeAch('strings_check', 'Cuerdas Al Aire', 'Comprueba cuerdas al aire en el módulo Cuerdas TE.', 'afinacion', gam.stringTunerChecks, 1),
     makeAch('ear_3', 'Oído Funcional', 'Consigue 3 aciertos seguidos T–SD–D.', 'afinacion', portfolio.modules['oido-funcional']?.milestonesUnlocked.includes('cadence_3_correct') ? 3 : 0, 3),
-    makeAch('metal_1564', 'Piso Cromático DUA', 'Completa la rueda I–V–vi–IV en el Metalófono 25.', 'afinacion', portfolio.modules['metalofono-25']?.milestonesUnlocked.includes('progression_1564_completed') ? 4 : 0, 4),
+    makeAch('metal_1564', 'Piso Cromático DUA', 'Completa la rueda C–G–Am–F en el Metalófono de 25 notas.', 'afinacion', portfolio.modules['metalofono-25']?.milestonesUnlocked.includes('progression_1564_completed') ? 4 : 0, 4),
 
-    // Espacio & Timbre (3)
-    makeAch('radar_ab', 'Arquitecto 3D', 'Resuelve el reto auditivo ciego en Radar 3D.', 'espacio', portfolio.modules['radar-3d']?.milestonesUnlocked.includes('blind_test_solved') ? 1 : 0, 1),
-    makeAch('aec_gen', 'Compositor AEC', 'Genera un ejercicio propio MusicXML con el AEC.', 'espacio', gam.aecExercisesGenerated, 1),
-    makeAch('stop_hit', 'Director de Cortes', 'Reingresa con precisión tras Drop/Stop.', 'espacio', portfolio.modules['stop-engine']?.milestonesUnlocked.includes('drop_stop_reentry_hit') ? 1 : 0, 1),
+    // Espacio y Timbre (3)
+    makeAch('radar_ab', 'Escucha Espacial 3D', 'Resuelve la comparación auditiva ciega en Radar 3D.', 'espacio', portfolio.modules['radar-3d']?.milestonesUnlocked.includes('blind_test_solved') ? 1 : 0, 1),
+    makeAch('aec_gen', 'Autoría AEC', 'Genera un estudio propio MusicXML con el AEC.', 'espacio', gam.aecExercisesGenerated, 1),
+    makeAch('stop_hit', 'Control de Cortes', 'Reingresa con precisión tras Stop.', 'espacio', portfolio.modules['stop-engine']?.milestonesUnlocked.includes('drop_stop_reentry_hit') ? 1 : 0, 1),
 
-    // Portafolio Maestro (3)
-    makeAch('crowns_12', 'Doce Coronas', 'Acumula 12 coronas en el árbol de cursos.', 'portafolio', totalCrowns, 12),
-    makeAch('courses_2', 'Doble Dominio', 'Completa todos los nodos de 2 cursos guiados.', 'portafolio', coursesWithAllNodes, 2),
-    makeAch('portfolio_50', 'Portafolio Profesional', 'Alcanza 50% de avance global o 5 hitos en Portafolio.', 'portafolio', Math.max(pSummary.overallProgressPct, maxCrownNodes * 20), 50, '%'),
+    // Portafolio Editorial (3)
+    makeAch('crowns_12', 'Doce Niveles', 'Acumula 12 niveles logrados en la ruta curricular.', 'portafolio', totalCrowns, 12),
+    makeAch('courses_2', 'Doble Dominio', 'Completa todos los nodos de 2 módulos guiados.', 'portafolio', coursesWithAllNodes, 2),
+    makeAch('portfolio_50', 'Portafolio Editorial', 'Alcanza 50% de avance global o 5 hitos en Portafolio.', 'portafolio', Math.max(pSummary.overallProgressPct, maxCrownNodes * 20), 50, '%'),
   ];
 }

@@ -3,9 +3,13 @@ import {
   PROFILE_WINDOWS,
   type ErrorCategory,
   type PedagogicalReport,
-  type StructuralErrorType,
   type VisualFeedbackStatus,
 } from '@rhythm-academy/judge-core';
+import {
+  ERROR_CATEGORY_LABELS_ES,
+  STRUCTURAL_ERROR_LABELS_ES,
+  TENDENCY_LABELS_ES,
+} from '../i18n/esMusicGlossary';
 import {
   downloadTextFile,
   printEditorialReport,
@@ -26,26 +30,11 @@ interface ReportViewProps {
   hideRawExports?: boolean;
 }
 
-const TENDENCY_LABELS: Record<PedagogicalReport['tendency'], string> = {
-  rushing: 'Apurado (temprano)',
-  dragging: 'Atrasado (tarde)',
-  balanced: 'Equilibrado',
-};
+const TENDENCY_LABELS = TENDENCY_LABELS_ES;
 
-const ERROR_LABELS: Record<ErrorCategory, string> = {
-  timing: 'Tiempo',
-  articulation_duration: 'Articulación / duración',
-  dynamics: 'Dinámica',
-  ghost_note: 'Notas fantasma',
-  pitch: 'Altura (afinación)',
-};
+const ERROR_LABELS = ERROR_CATEGORY_LABELS_ES;
 
-const STRUCTURAL_LABELS: Record<StructuralErrorType, string> = {
-  subdivision_stretched: 'Subdivisión estirada',
-  subdivision_compressed: 'Subdivisión comprimida',
-  rushed_rest: 'Silencio apurado',
-  omitted_figure: 'Figura omitida',
-};
+const STRUCTURAL_LABELS = STRUCTURAL_ERROR_LABELS_ES;
 
 const STATUS_COLORS: Record<VisualFeedbackStatus, string> = {
   green: '#0E6027',

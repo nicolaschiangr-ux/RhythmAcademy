@@ -425,7 +425,7 @@ export default function App() {
   const handleCompleteMissionOrScore = useCallback(
     (scorePct: number, label: string, domainOverride?: AcademyMissionNode['domain']) => {
       const targetNode = activeMission;
-      const domain = domainOverride ?? targetNode?.domain ?? 'rhythm';
+      const domain = domainOverride ?? targetNode?.domain ?? 'pulse';
       const challengeElo = targetNode?.challengeElo ?? 1120;
       setGamification((prev) => {
         const outcome = recordMissionOrPerformanceResult(prev, {

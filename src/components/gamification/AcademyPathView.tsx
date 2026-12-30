@@ -9,6 +9,7 @@ import type { PracticeStreakPayload } from '../../contracts/v4StudioTypes';
 import {
   ACADEMY_COURSES,
   ELO_DOMAIN_LABELS,
+  ELO_DOMAIN_ORDER,
   evaluateAchievements,
   getEloLeague,
   getRecommendedMission,
@@ -29,13 +30,7 @@ export interface AcademyPathViewProps {
   onLaunchMission: (node: AcademyMissionNode) => void;
 }
 
-const DOMAIN_ORDER: EloDomainAxis[] = [
-  'rhythm',
-  'intonation',
-  'ear_harmony',
-  'space_timbre',
-  'creation',
-];
+const DOMAIN_ORDER: readonly EloDomainAxis[] = ELO_DOMAIN_ORDER;
 
 const RING_SPECS = [
   { key: 'practice_time', label: 'Práctica', color: '#5c5c5c', r: 52 },
@@ -80,21 +75,23 @@ export function AcademyPathView({
     Math.min(100, Math.round(((gamification.totalXp - currentLevelFloor) / Math.max(1, nextLevelFloor - currentLevelFloor)) * 100))
   );
 
-  // Pentagonal Radar SVG points (ELO 800..1800 mapped to radius 22..72)
+  // Heptagonal Radar SVG points (7 orthogonal Elo/IRT axes, 800..1800 -> radius 12..68)
   const radarCenter = 96;
-  const radarMaxR = 68;
+  const radarMaxR = 62;
   const radarPoints = DOMAIN_ORDER.map((axis, idx) => {
-    const angle = (Math.PI * 2 * idx) / 5 - Math.PI / 2;
+    const angle = (Math.PI * 2 * idx) / DOMAIN_ORDER.length - Math.PI / 2;
     const elo = gamification.domainElo[axis] ?? 1000;
+    const uncertainty = gamification.domainUncertainty?.[axis] ?? 120;
     const norm = Math.max(0.18, Math.min(1, (elo - 800) / 1000));
     return {
       axis,
       label: ELO_DOMAIN_LABELS[axis],
       elo,
+      uncertainty,
       x: radarCenter + Math.cos(angle) * radarMaxR * norm,
       y: radarCenter + Math.sin(angle) * radarMaxR * norm,
-      lx: radarCenter + Math.cos(angle) * (radarMaxR + 18),
-      ly: radarCenter + Math.sin(angle) * (radarMaxR + 18),
+      lx: radarCenter + Math.cos(angle) * (radarMaxR + 22),
+      ly: radarCenter + Math.sin(angle) * (radarMaxR + 22),
     };
   });
 
@@ -190,7 +187,7 @@ export function AcademyPathView({
       </section>
 
       <div className="academy-main-grid">
-        {/* LEFT COLUMN: 6 GUIDED COURSES (24 NODES, DUOLINGO STYLE) */}
+        {/* LEFT COLUMN: 6 GUIDED MODULES ALIGNED TO PLAN MAESTRO 2027 */}
         <div className="academy-courses-col">
           {ACADEMY_COURSES.map((course) => {
             const courseCrowns = course.nodes.reduce(
@@ -284,13 +281,13 @@ export function AcademyPathView({
 
         {/* RIGHT COLUMN: DEEP STATS (RADAR ELO, SPARKLINE, RINGS, 18 ACHIEVEMENTS) */}
         <aside className="academy-stats-col">
-          {/* Radar ELO 5 Ejes */}
+          {/* Radar ELO 7 Ejes (Plan Maestro 2027) */}
           <section className="studio-card">
-            <h3 className="studio-section-title">Radar ELO por Dominio</h3>
-            <svg viewBox="0 0 192 192" className="elo-radar-svg">
+            <h3 className="studio-section-title">Perfil de Competencia (7 Ejes)</h3>
+            <svg viewBox="0 0 192 192" className="elo-radar-svg" aria-label="Radar heptagonal de 7 ejes Elo/IRT">
               {[0.35, 0.65, 1.0].map((lvl) => {
                 const poly = DOMAIN_ORDER.map((_, i) => {
-                  const a = (Math.PI * 2 * i) / 5 - Math.PI / 2;
+                  const a = (Math.PI * 2 * i) / DOMAIN_ORDER.length - Math.PI / 2;
                   return `${(radarCenter + Math.cos(a) * radarMaxR * lvl).toFixed(1)},${(radarCenter + Math.sin(a) * radarMaxR * lvl).toFixed(1)}`;
                 }).join(' ');
                 return (
@@ -299,18 +296,18 @@ export function AcademyPathView({
               })}
               <polygon
                 points={radarPolygon}
-                fill="rgba(29, 78, 216, 0.14)"
-                stroke="#1d4ed8"
+                fill="rgba(0, 90, 141, 0.14)"
+                stroke="#005a8d"
                 strokeWidth="2"
               />
               {radarPoints.map((p) => (
                 <g key={p.axis}>
                   <circle cx={p.x} cy={p.y} r="3.5" fill="#111111" />
-                  <text x={p.lx} y={p.ly} textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#111111">
+                  <text x={p.lx} y={p.ly} textAnchor="middle" fontSize="8.2" fontWeight="700" fill="#111111">
                     {p.label}
                   </text>
-                  <text x={p.lx} y={p.ly + 10} textAnchor="middle" fontSize="8.5" fill="#5c5c5c">
-                    {p.elo}
+                  <text x={p.lx} y={p.ly + 9.5} textAnchor="middle" fontSize="7.4" fill="#5c5c5c">
+                    {p.elo} ±{p.uncertainty}
                   </text>
                 </g>
               ))}

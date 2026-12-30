@@ -1,11 +1,60 @@
 import type { MicroAppId } from './v4PortfolioTypes';
 
+/**
+ * 7 orthogonal musical axes for calibrated Elo/IRT progression (no inflationary floor).
+ */
 export type EloDomainAxis =
+  | 'pulse'
+  | 'subdivision'
+  | 'articulation'
+  | 'dynamics'
+  | 'intonation'
+  | 'polyphony'
+  | 'sight_reading';
+
+export type LegacyEloDomainAxis =
   | 'rhythm'
   | 'intonation'
   | 'ear_harmony'
   | 'space_timbre'
   | 'creation';
+
+export type EvaluatedCompetency2027 =
+  | 'rhythmic_pulse_precision'
+  | 'melodic_pitch_precision'
+  | 'score_chart_fluency'
+  | 'listening_balance_dynamics'
+  | 'written_code_application';
+
+export interface CurriculumTrimester2027 {
+  trimester: 'T1' | 'T2' | 'T3' | 'Anual';
+  focus: string;
+  topics: readonly string[];
+  metersAllowed: readonly string[];
+  forbiddenMeters?: readonly string[];
+}
+
+export interface CurriculumStage2027 {
+  stage: 1 | 2 | 3;
+  gradeLabel: string;
+  title: string;
+  forbidCompound68InInitial8th?: boolean;
+  instrumentFloor: string;
+  microAppsSynergy: readonly MicroAppId[];
+  trimesters: readonly CurriculumTrimester2027[];
+}
+
+export interface TrainingModeConfig2027 {
+  perceptionComprehensionTimed: boolean;
+  instrumentFloor: 'metallophone_25_chromatic';
+  duaTracks: 4;
+  optInChileanGradeScale: {
+    min: 2.0;
+    max: 7.0;
+    passThreshold: 0.6;
+    rounding: 'ROUND_HALF_UP';
+  };
+}
 
 export type EloLeagueId =
   | 'bronce'
@@ -109,6 +158,8 @@ export interface AcademyGamificationState {
   level: number;
   globalElo: number;
   domainElo: Record<EloDomainAxis, number>;
+  domainMatchesPlayed: Record<EloDomainAxis, number>;
+  domainUncertainty: Record<EloDomainAxis, number>;
   matchesPlayed: number;
   eloHistory: EloHistoryPoint[];
   streakFreezes: number;
@@ -123,6 +174,7 @@ export interface AcademyGamificationState {
 export interface MissionCompletionOutcome {
   state: AcademyGamificationState;
   eloDelta: number;
+  domainEloDelta: number;
   xpGained: number;
   newCrowns: 0 | 1 | 2 | 3;
   previousLeague: EloLeagueInfo;
