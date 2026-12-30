@@ -54,5 +54,16 @@
   - [x] Guía paso a paso en español `docs/DEPLOY_CLASSROOM_GUIDE.md`
 - [x] Verificación final v3: `npm test` (`8/8` archivos, `60/60` tests), `npm run build:student` OK, `npm run build:teacher` OK, `cargo test` (`22/22` tests Rust OK)
 
+## v4.0.0 Fork `fork/v4-iclg-studio` — TonalEnergy Studio & Micro-Apps ICLG 2027 (Completado — Ola 1)
+- [x] Rama fork dedicada `fork/v4-iclg-studio` (manteniendo `main` `v3.0.0` intacta) y versión sincronizada `4.0.0`
+- [x] Especificación maestra unificada `docs/V4_TE_ICLG_STUDIO_SPEC.md`
+- [x] Contratos aditivos `src/contracts/v4StudioTypes.ts` (`@current_pitch`, `@harmonic_partials`, `@practice_streak`, `@metronome_preset`, `@audio_buffer`)
+- [x] Motores DSP puros: `temperament.ts`, `spectralAnalyzer.ts` (FFT `0–10 kHz` + 8 armónicos), `waveformEnvelope.ts` (legato + `R²` + corte `> 1.5 s`)
+- [x] Hábitos (`practiceStreaks.ts`: 5 anillos, rachas, Activity Page, Practice Timer por `audioTimeSec`) y FSM Pedagógica (`pedagogicalFsm.ts` + 7 comandos `/`)
+- [x] Extensiones AudioWorklet/AudioBridge: Drones (3 intervalos), stream espectral y `Bluetooth Keep-Alive` (`-78 dBFS`)
+- [x] Vista editorial `TonalStudioView.tsx` integrada en `src/App.tsx`
+- [x] Exportador offline `scripts/export-micro-apps.mjs` (`npm run build:micro-apps` → `dist-micro-apps/01_MICRO_APPS_MUSICALES/`)
+- [x] Suite real `tests/v4-tonal-studio.test.ts`
+
 ## Toolchain Nativo (Verificado)
 - [x] `Rust` (`cargo test --manifest-path src-tauri/Cargo.toml`): **22/22** tests pasando en local

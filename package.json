@@ -1,7 +1,7 @@
 {
   "name": "rhythm-academy",
   "private": true,
-  "version": "3.0.0",
+  "version": "4.0.0",
   "type": "module",
   "workspaces": [
     "packages/*"
@@ -13,6 +13,7 @@
     "build": "tsc --noEmit && vite build",
     "build:student": "node scripts/build-role.mjs student",
     "build:teacher": "node scripts/build-role.mjs teacher",
+    "build:micro-apps": "node scripts/export-micro-apps.mjs",
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",

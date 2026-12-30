@@ -197,6 +197,20 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
     this.lastPitch = null;
     this.maxPitchAgeFrames = Math.floor(sampleRate * 0.12); // 120 ms
 
+    // v4 Studio: continuous drones (up to 3 simultaneous harmonics), spectral stream, BT keep-alive
+    this.droneGain = 0;
+    this.droneTargetGain = 0;
+    this.droneVoices = [
+      { freq: 0, phase: 0, active: false },
+      { freq: 0, phase: 0, active: false },
+      { freq: 0, phase: 0, active: false },
+    ];
+    this.analysisStreamEnabled = false;
+    this.analysisHopCounter = 0;
+    this.analysisHopSize = 2048;
+    this.bluetoothKeepAlive = false;
+    this.btNoiseSeed = 0x51a9c3d7;
+
     // Handle control messages from main thread
     this.port.onmessage = (event) => this.handleMessage(event.data);
   }
@@ -372,6 +386,39 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
         if (!this.melodicPitchEnabled) {
           this.lastPitch = null;
         }
+        break;
+      }
+
+      case 'set-drone': {
+        const freqs = Array.isArray(msg.frequenciesHz) ? msg.frequenciesHz : [];
+        const targetGain =
+          typeof msg.gain === 'number' && Number.isFinite(msg.gain)
+            ? Math.max(0, Math.min(0.45, msg.gain))
+            : 0.14;
+        this.droneTargetGain = freqs.length > 0 ? targetGain : 0;
+        for (let i = 0; i < 3; i++) {
+          const f = Number(freqs[i]);
+          if (Number.isFinite(f) && f >= 32 && f <= 4200) {
+            this.droneVoices[i].freq = f;
+            this.droneVoices[i].active = true;
+          } else {
+            this.droneVoices[i].active = false;
+          }
+        }
+        break;
+      }
+
+      case 'set-analysis-stream': {
+        this.analysisStreamEnabled = Boolean(msg.enabled);
+        if (typeof msg.hopSize === 'number' && msg.hopSize >= 512) {
+          this.analysisHopSize = Math.floor(msg.hopSize);
+        }
+        this.analysisHopCounter = 0;
+        break;
+      }
+
+      case 'set-bluetooth-keepalive': {
+        this.bluetoothKeepAlive = Boolean(msg.enabled);
         break;
       }
 
@@ -875,16 +922,40 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
       const absSample = Math.abs(sample);
       const frame = blockStartFrame + i;
 
-      // Update YIN ring buffer when melodic pitch tracking is enabled
-      if (this.melodicPitchEnabled && !this.loopbackActive) {
+      // Update YIN / Spectral ring buffer when melodic pitch or analysis stream is enabled
+      if ((this.melodicPitchEnabled || this.analysisStreamEnabled) && !this.loopbackActive) {
         this.pitchRing[this.pitchRingPos] = sample;
         this.pitchRingPos++;
         if (this.pitchRingPos >= YIN_WINDOW_SIZE) this.pitchRingPos = 0;
-        this.pitchHopCounter++;
-        if (this.pitchHopCounter >= YIN_HOP_SIZE) {
-          this.pitchHopCounter = 0;
-          if (!this.isInsideEchoGate(frame)) {
-            this.runYinPitch(frame / sampleRate, frame);
+
+        if (this.melodicPitchEnabled) {
+          this.pitchHopCounter++;
+          if (this.pitchHopCounter >= YIN_HOP_SIZE) {
+            this.pitchHopCounter = 0;
+            if (!this.isInsideEchoGate(frame)) {
+              this.runYinPitch(frame / sampleRate, frame);
+            }
+          }
+        }
+
+        if (this.analysisStreamEnabled) {
+          this.analysisHopCounter++;
+          if (this.analysisHopCounter >= this.analysisHopSize) {
+            this.analysisHopCounter = 0;
+            const snapshot = new Float32Array(YIN_WINDOW_SIZE);
+            const pos = this.pitchRingPos;
+            for (let k = 0; k < YIN_WINDOW_SIZE; k++) {
+              snapshot[k] = this.pitchRing[(pos + k) % YIN_WINDOW_SIZE];
+            }
+            this.port.postMessage(
+              {
+                type: 'analysis-window',
+                samples: snapshot,
+                sampleRate,
+                audioTimeSec: frame / sampleRate,
+              },
+              [snapshot.buffer]
+            );
           }
         }
       }
@@ -1204,6 +1275,41 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
 
       // Render reference playback synth voices
       this.renderReferenceVoices(ch0, blockSize);
+
+      // Render continuous reference drone voices (up to 3 intervals, smooth anti-click ramp)
+      const droneSmooth = 0.0025;
+      if (this.droneGain > 0.0001 || this.droneTargetGain > 0.0001) {
+        let activeCount = 0;
+        for (let d = 0; d < 3; d++) {
+          if (this.droneVoices[d].active) activeCount++;
+        }
+        const normDiv = activeCount > 0 ? Math.sqrt(activeCount) : 1;
+        for (let i = 0; i < blockSize; i++) {
+          this.droneGain += (this.droneTargetGain - this.droneGain) * droneSmooth;
+          if (this.droneGain <= 0.00005 && this.droneTargetGain === 0) continue;
+          let droneSum = 0;
+          for (let d = 0; d < 3; d++) {
+            const dv = this.droneVoices[d];
+            if (!dv.active || dv.freq <= 0) continue;
+            const inc = (2 * Math.PI * dv.freq) / sampleRate;
+            droneSum +=
+              Math.sin(dv.phase) * 0.72 +
+              Math.sin(dv.phase * 2) * 0.2 +
+              Math.sin(dv.phase * 3) * 0.08;
+            dv.phase += inc;
+            if (dv.phase >= 2 * Math.PI) dv.phase -= 2 * Math.PI;
+          }
+          ch0[i] += (droneSum / normDiv) * this.droneGain;
+        }
+      }
+
+      // Optional Bluetooth keep-alive noise (-78 dBFS ≈ 0.000125) to prevent speaker auto-sleep
+      if (this.bluetoothKeepAlive) {
+        for (let i = 0; i < blockSize; i++) {
+          this.btNoiseSeed = (this.btNoiseSeed * 1664525 + 1013904223) >>> 0;
+          ch0[i] += ((this.btNoiseSeed / 0xffffffff) * 2 - 1) * 0.000125;
+        }
+      }
 
       // Soft limiter clamp & copy mono output to remaining channels
       for (let i = 0; i < blockSize; i++) {

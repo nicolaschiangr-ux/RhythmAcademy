@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-pages/
+dist-micro-apps/
 release-out/
 src-tauri/target/
 .env

@@ -4,6 +4,21 @@ Todos los cambios notables de este proyecto se documentan aquí siguiendo [Keep 
 
 ## [Unreleased]
 
+## [4.0.0] — 2026-12-29
+### Agregado
+- **Rama fork dedicada `fork/v4-iclg-studio`** (respaldo inmutable `main` en `v3.0.0`).
+- **Núcleo TonalEnergy Studio (Ola 1):**
+  - Contratos aditivos `src/contracts/v4StudioTypes.ts` compatibles con los handles `@current_pitch`, `@harmonic_partials`, `@practice_streak`, `@metronome_preset` y `@audio_buffer`.
+  - Motor de temperamentos y notación (`src/engine/dsp/temperament.ts`): Igual, Justo (`P5 +2.0c`, `M3 -14.0c`, `m3 +16.0c`), Cuerdas Orquestales (`5as` puras encadenadas desde `A`), Custom, calibración `A4`, transposición instrumental (`Concierto`, `Si♭`, `Mi♭`, `Fa`, `Metalófono DUA`), Inglés/Solfeo Fijo/Solfeo Movible/Germánico, `detectTriadKeyCenter` (fundamental, 1ª y 2ª inversión) y `DampedPitchTracker` gobernado por `audioTimeSec`.
+  - Analizador espectral FFT Radix-2 Cooley-Tukey (`src/engine/dsp/spectralAnalyzer.ts`): `0–10,000 Hz`, interpolación parabólica de los primeros 8 parciales armónicos (`dB` y `cents_offset`), criterio de dominancia del 1er parcial (vientos sinfónicos), `Tone Meter` calibrable y `Freeze` comparativo A/B.
+  - Envolvente y legato (`src/engine/dsp/waveformEnvelope.ts`): buffer circular `20 ms – 60 s`, linealidad dinámica `R²`, conteo de gaps de legato (`35–1500 ms`) y segmentación de `Timed Events` por silencio `> 1.5 s`.
+  - Hábitos y actividad (`src/studio/practiceStreaks.ts`): racha `Current`/`Best`, 5 Anillos Concéntricos Diarios (Práctica, Metrónomo, Grabador, Análisis, Sonidos TE), estado `line_smile`/`open_big_smile`, `Chromatic Tile Grid`, `Vertical Pitch List` ordenable y `PracticeCountdownTimer` por `audioTimeSec`.
+  - FSM Pedagógica Orchestrator Neon (`src/studio/pedagogicalFsm.ts`): transiciones `DIAGNOSTIC_STATE → REMEDIATION_STATE → EVALUATION_STATE → LOGGING_STATE` y ejecutor de los 7 comandos `/`.
+  - Extensiones retrocompatibles en `public/rhythm-audio-worklet.js` y `src/engine/AudioBridge.ts`: Drones/Auto Reference Notes (hasta 3 intervalos), streaming espectral `analysis-window` y `Bluetooth Keep-Alive` (`-78 dBFS`).
+  - Vista editorial `src/components/studio/TonalStudioView.tsx` integrada en `src/App.tsx`.
+- **Exportador Offline ICLG 2027 (`scripts/export-micro-apps.mjs`, `npm run build:micro-apps`):** genera 3 Micro-Apps HTML5/JS/WebAudio 100% autónomas en `dist-micro-apps/01_MICRO_APPS_MUSICALES/` (TE Tuner & Espectral, PulsoLab 3:2 Asistente, Metalófono Virtual 25 Placas DUA) sin CDN externos ni `setInterval`.
+- **Documentación y tests:** `docs/V4_TE_ICLG_STUDIO_SPEC.md` y suite real `tests/v4-tonal-studio.test.ts`.
+
 ## [3.0.0] — 2026-12-29
 ### Agregado
 - **Classroom Cloud (esquema relacional v3):** 6 entidades normalizadas (`Courses`, `Units`, `Assignments`, `Students`, `Submissions`, `AuditLog`) congeladas en `docs/CLASSROOM_CLOUD_SPEC.md` y `src/contracts/classroomTypes.ts`.

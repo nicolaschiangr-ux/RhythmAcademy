@@ -96,6 +96,15 @@ import type {
 import { StudentPortal } from './components/StudentPortal';
 import { CertificationModal } from './components/CertificationModal';
 import { TeacherDashboard } from './components/TeacherDashboard';
+import { TonalStudioView } from './components/studio/TonalStudioView';
+import {
+  buildPracticeStreakPayload,
+  loadStreaksState,
+  registerDailySessionActivity,
+  saveStreaksState,
+  type ActivityMetricCategory,
+  type PersistedStreaksState,
+} from './studio/practiceStreaks';
 
 // Vite eager globs for the 5 Golden Scores and the 6 curriculum works
 const FIXTURE_MODULES = import.meta.glob<string>('../tests/fixtures/*.musicxml', {
@@ -339,6 +348,43 @@ export default function App() {
   // Modals / Report
   const [calibrationOpen, setCalibrationOpen] = useState<boolean>(false);
   const [report, setReport] = useState<PedagogicalReport | null>(null);
+
+  // v4.0.0: TonalEnergy Studio & Practice Streaks state
+  const [workspaceMode, setWorkspaceMode] = useState<'score' | 'studio'>('score');
+  const [streaksState, setStreaksState] = useState<PersistedStreaksState>(() =>
+    loadStreaksState()
+  );
+  const practiceSessionStartAudioSecRef = useRef<number | null>(null);
+
+  const recordStudioActivity = useCallback(
+    (category: ActivityMetricCategory, amount: number) => {
+      setStreaksState((prev) => {
+        const next = registerDailySessionActivity(prev, category, amount);
+        saveStreaksState(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleUpdateGoalMinutes = useCallback((minutes: number) => {
+    setStreaksState((prev) => {
+      const next: PersistedStreaksState = {
+        ...prev,
+        goals: {
+          ...prev.goals,
+          practice_time_minutes: Math.max(5, Math.min(180, Math.round(minutes))),
+        },
+      };
+      saveStreaksState(next);
+      return next;
+    });
+  }, []);
+
+  const streakPayload = useMemo(
+    () => buildPracticeStreakPayload(streaksState),
+    [streaksState]
+  );
 
   // Phase 3: Classroom Cloud & Dual-Role state
   const buildRole = useMemo(() => getAppRole(), []);
@@ -1314,6 +1360,26 @@ export default function App() {
   const beatsPerBar = scoreIr?.metadata.initial_meter.numerator || 4;
   const engineLabel =
     engine.backend === 'tauri-native-dsp' ? 'Tauri Native DSP' : 'Web AudioWorklet';
+  // Track metronome / practice session duration via hardware audio clock
+  useEffect(() => {
+    if (isPlaying && !isReferencePlaying) {
+      practiceSessionStartAudioSecRef.current =
+        engine.getClockSnapshot().audioTimeMs / 1000;
+      return;
+    }
+    if (!isPlaying && practiceSessionStartAudioSecRef.current !== null) {
+      const endAudioSec = engine.getClockSnapshot().audioTimeMs / 1000;
+      const elapsedSec = Math.max(0, endAudioSec - practiceSessionStartAudioSecRef.current);
+      practiceSessionStartAudioSecRef.current = null;
+      if (elapsedSec >= 1) {
+        recordStudioActivity(metronomeMuted ? 'practice_time' : 'metronome', elapsedSec);
+      }
+      if (report) {
+        recordStudioActivity('recorder', 1);
+      }
+    }
+  }, [isPlaying, isReferencePlaying, metronomeMuted, report, engine, recordStudioActivity]);
+
   const showMicHeadphonesWarning = inputSource === 'microphone' && !metronomeMuted;
 
   return (
@@ -1360,6 +1426,27 @@ export default function App() {
         </div>
 
         <div className="top-actions">
+          {!(activeCloudAssignment?.role_mode === 'assessment' && isPlaying) && (
+            <div className="segmented" role="group" aria-label="Espacio de trabajo">
+              <button
+                type="button"
+                className={`seg-btn ${workspaceMode === 'score' ? 'active' : ''}`}
+                disabled={isPlaying}
+                onClick={() => setWorkspaceMode('score')}
+              >
+                Partitura &amp; Juez
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${workspaceMode === 'studio' ? 'active' : ''}`}
+                disabled={isPlaying}
+                onClick={() => setWorkspaceMode('studio')}
+              >
+                Estudio TE &amp; Análisis
+              </button>
+            </div>
+          )}
+
           {buildRole === 'hybrid' && (
             <div className="segmented role-switcher" role="group" aria-label="Vista de rol">
               <button
@@ -1462,7 +1549,21 @@ export default function App() {
         </div>
       </header>
 
-      {activeRoleView === 'student' && !activeCloudAssignment ? (
+      {workspaceMode === 'studio' ? (
+        <main className="workspace-main">
+          <TonalStudioView
+            engine={engine}
+            streakPayload={streakPayload}
+            onRecordActivity={recordStudioActivity}
+            onStopExternalMetronome={() => {
+              if (isPlayingRef.current) {
+                void handleStop(false);
+              }
+            }}
+            onUpdateGoalMinutes={handleUpdateGoalMinutes}
+          />
+        </main>
+      ) : activeRoleView === 'student' && !activeCloudAssignment ? (
         <main className="workspace-main">
           <StudentPortal
             backend={classroomBackend}

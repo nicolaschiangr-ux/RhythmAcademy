@@ -163,6 +163,12 @@ export interface SessionTimingBounds {
   scoreEndMs: number;
 }
 
+export interface AnalysisWindowPayload {
+  samples: Float32Array;
+  sampleRate: number;
+  audioTimeSec: number;
+}
+
 export interface IAudioEngine {
   readonly backend: EngineBackend;
   init(): Promise<void>;
@@ -206,6 +212,10 @@ export interface IAudioEngine {
   onLatencyBeat(cb: (beatIndex: number) => void): () => void;
   onPitchSample(cb: (sample: DetectedPitchSample) => void): () => void;
   onReferenceEnded(cb: () => void): () => void;
+  setAnalysisStreamEnabled(enabled: boolean): void;
+  onAnalysisWindow(cb: (payload: AnalysisWindowPayload) => void): () => void;
+  setDroneFrequencies(frequenciesHz: number[], gain?: number): void;
+  setBluetoothKeepAlive(enabled: boolean): void;
   dispose(): void;
 }
 
@@ -850,6 +860,9 @@ class WebAudioEngine implements IAudioEngine {
   private latencyBeatListeners = new Set<(beatIndex: number) => void>();
   private pitchListeners = new Set<(sample: DetectedPitchSample) => void>();
   private referenceEndedListeners = new Set<() => void>();
+  private analysisWindowListeners = new Set<(payload: AnalysisWindowPayload) => void>();
+  private analysisStreamEnabled = false;
+  private bluetoothKeepAlive = false;
 
   private boundKeyDown = (e: KeyboardEvent) => this.handleKeyEvent(e, 'onset');
   private boundKeyUp = (e: KeyboardEvent) => this.handleKeyEvent(e, 'release');
@@ -1036,6 +1049,20 @@ class WebAudioEngine implements IAudioEngine {
           audioTimeSec: Number(msg.audioTimeSec) || 0,
         };
         this.micLevelListeners.forEach((cb) => cb(sample));
+        break;
+      }
+
+      case 'analysis-window': {
+        const samples =
+          msg.samples instanceof Float32Array
+            ? msg.samples
+            : new Float32Array((msg.samples as ArrayLike<number>) || []);
+        const payload: AnalysisWindowPayload = {
+          samples,
+          sampleRate: Number(msg.sampleRate) || 44100,
+          audioTimeSec: Number(msg.audioTimeSec) || 0,
+        };
+        this.analysisWindowListeners.forEach((cb) => cb(payload));
         break;
       }
 
@@ -1844,6 +1871,35 @@ class WebAudioEngine implements IAudioEngine {
     return () => this.referenceEndedListeners.delete(cb);
   }
 
+  setAnalysisStreamEnabled(enabled: boolean): void {
+    this.analysisStreamEnabled = Boolean(enabled);
+    this.workletNode?.port.postMessage({
+      type: 'set-analysis-stream',
+      enabled: this.analysisStreamEnabled,
+    });
+  }
+
+  onAnalysisWindow(cb: (payload: AnalysisWindowPayload) => void): () => void {
+    this.analysisWindowListeners.add(cb);
+    return () => this.analysisWindowListeners.delete(cb);
+  }
+
+  setDroneFrequencies(frequenciesHz: number[], gain = 0.14): void {
+    this.workletNode?.port.postMessage({
+      type: 'set-drone',
+      frequenciesHz,
+      gain,
+    });
+  }
+
+  setBluetoothKeepAlive(enabled: boolean): void {
+    this.bluetoothKeepAlive = Boolean(enabled);
+    this.workletNode?.port.postMessage({
+      type: 'set-bluetooth-keepalive',
+      enabled: this.bluetoothKeepAlive,
+    });
+  }
+
   dispose(): void {
     this.isPlaying = false;
     this.waitModePaused = false;
@@ -1912,6 +1968,9 @@ class TauriAudioEngine implements IAudioEngine {
   private latencyBeatListeners = new Set<(beatIndex: number) => void>();
   private pitchListeners = new Set<(sample: DetectedPitchSample) => void>();
   private referenceEndedListeners = new Set<() => void>();
+  private analysisWindowListeners = new Set<(payload: AnalysisWindowPayload) => void>();
+  private analysisStreamEnabled = false;
+  private bluetoothKeepAlive = false;
 
   private boundKeyDown = (e: KeyboardEvent) => this.handleKeyEvent(e, 'onset');
   private boundKeyUp = (e: KeyboardEvent) => this.handleKeyEvent(e, 'release');
@@ -2555,6 +2614,22 @@ class TauriAudioEngine implements IAudioEngine {
   onReferenceEnded(cb: () => void): () => void {
     this.referenceEndedListeners.add(cb);
     return () => this.referenceEndedListeners.delete(cb);
+  }
+
+  setAnalysisStreamEnabled(_enabled: boolean): void {
+    // Fallback no-op en Tauri nativo hasta que el IPC exponga ventana espectral dedicada.
+  }
+
+  onAnalysisWindow(_cb: (payload: AnalysisWindowPayload) => void): () => void {
+    return () => undefined;
+  }
+
+  setDroneFrequencies(_frequenciesHz: number[], _gain?: number): void {
+    // Fallback no-op en Tauri nativo.
+  }
+
+  setBluetoothKeepAlive(_enabled: boolean): void {
+    // Fallback no-op en Tauri nativo.
   }
 
   dispose(): void {
