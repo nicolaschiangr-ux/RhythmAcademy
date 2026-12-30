@@ -375,7 +375,7 @@ describe('v4.0.0 — TonalEnergy Studio DSP, Streaks, FSM & Offline Micro-Apps',
     );
   });
 
-  it('exports 3 offline HTML5 Micro-Apps with zero CDN references and zero setInterval', () => {
+  it('exports offline HTML5 Micro-Apps launcher + 7 apps with zero CDN references and zero setInterval', () => {
     execFileSync(process.execPath, [resolve(ROOT_DIR, 'scripts/export-micro-apps.mjs')], {
       cwd: ROOT_DIR,
       encoding: 'utf8',
@@ -383,9 +383,14 @@ describe('v4.0.0 — TonalEnergy Studio DSP, Streaks, FSM & Offline Micro-Apps',
 
     const outDir = resolve(ROOT_DIR, 'dist-micro-apps/01_MICRO_APPS_MUSICALES');
     const files = [
+      '00_Portafolio_Musical_ICLG_Launcher.html',
       '01_TE_Tuner_Espectral_ICLG.html',
       '02_PulsoLab_3_2_Asistente.html',
       '03_Metalofono_Virtual_25_DUA.html',
+      '04_Oido_Funcional_Charts_TSDD.html',
+      '05_Radar_3D_4Stems_AB.html',
+      '06_Soundpainting_Stop_Engine.html',
+      '07_Spotting_Critica_ABP_IA.html',
       'INDEX_MICRO_APPS_2027.json',
       'README_01_MICRO_APPS_MUSICALES.md',
     ];

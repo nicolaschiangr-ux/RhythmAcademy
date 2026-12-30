@@ -16,8 +16,14 @@ Todos los cambios notables de este proyecto se documentan aquí siguiendo [Keep 
   - FSM Pedagógica Orchestrator Neon (`src/studio/pedagogicalFsm.ts`): transiciones `DIAGNOSTIC_STATE → REMEDIATION_STATE → EVALUATION_STATE → LOGGING_STATE` y ejecutor de los 7 comandos `/`.
   - Extensiones retrocompatibles en `public/rhythm-audio-worklet.js` y `src/engine/AudioBridge.ts`: Drones/Auto Reference Notes (hasta 3 intervalos), streaming espectral `analysis-window` y `Bluetooth Keep-Alive` (`-78 dBFS`).
   - Vista editorial `src/components/studio/TonalStudioView.tsx` integrada en `src/App.tsx`.
-- **Exportador Offline ICLG 2027 (`scripts/export-micro-apps.mjs`, `npm run build:micro-apps`):** genera 3 Micro-Apps HTML5/JS/WebAudio 100% autónomas en `dist-micro-apps/01_MICRO_APPS_MUSICALES/` (TE Tuner & Espectral, PulsoLab 3:2 Asistente, Metalófono Virtual 25 Placas DUA) sin CDN externos ni `setInterval`.
-- **Documentación y tests:** `docs/V4_TE_ICLG_STUDIO_SPEC.md` y suite real `tests/v4-tonal-studio.test.ts`.
+- **Portafolio Profesional Convergente de Micro-Apps (`Portfolio Hub v4`):**
+  - Enfoque complementario basado en el avance real en la app (sin escala chilena de notas ni matrices sumativas individuales).
+  - Contratos y almacén unificado (`src/contracts/v4PortfolioTypes.ts`, `src/portfolio/portfolioStore.ts`) compartiendo `localStorage['rhythm_academy_portfolio_v4']`, exportación/importación `.json` y dossier `.md`.
+  - Vista integrada `src/components/portfolio/MicroAppsPortfolioView.tsx` con los 7 módulos (TE Tuner, PulsoLab 3:2/Gap-Click, Metalófono 25 DUA, Oído Funcional `T–SD–D` & Charts, Radar 3D `4 Stems A→B`, Soundpainting/Stop-Engine, Spotting & Crítica ABP + Ética IA).
+  - Coprocesador WebAudio en `TauriAudioEngine` (`src/engine/AudioBridge.ts`) para paridad total de afinación, espectro y drones dentro del ejecutable `.exe`.
+  - Compilador de escritorio `scripts/build-exe.mjs` (`npm run build:exe`).
+- **Exportador Offline ICLG 2027 (`scripts/export-micro-apps.mjs`, `npm run build:micro-apps`):** genera el launcher `00_Portafolio_Musical_ICLG_Launcher.html` + las 7 Micro-Apps HTML5/JS/WebAudio 100% autónomas en `dist-micro-apps/01_MICRO_APPS_MUSICALES/` sin CDN externos ni `setInterval`.
+- **Documentación y tests:** `docs/V4_TE_ICLG_STUDIO_SPEC.md`, `tests/v4-tonal-studio.test.ts` y `tests/v4-portfolio-microapps.test.ts`.
 
 ## [3.0.0] — 2026-12-29
 ### Agregado

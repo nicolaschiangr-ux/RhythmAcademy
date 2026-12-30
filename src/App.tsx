@@ -97,6 +97,7 @@ import { StudentPortal } from './components/StudentPortal';
 import { CertificationModal } from './components/CertificationModal';
 import { TeacherDashboard } from './components/TeacherDashboard';
 import { TonalStudioView } from './components/studio/TonalStudioView';
+import { MicroAppsPortfolioView } from './components/portfolio/MicroAppsPortfolioView';
 import {
   buildPracticeStreakPayload,
   loadStreaksState,
@@ -350,7 +351,7 @@ export default function App() {
   const [report, setReport] = useState<PedagogicalReport | null>(null);
 
   // v4.0.0: TonalEnergy Studio & Practice Streaks state
-  const [workspaceMode, setWorkspaceMode] = useState<'score' | 'studio'>('score');
+  const [workspaceMode, setWorkspaceMode] = useState<'score' | 'studio' | 'portfolio'>('score');
   const [streaksState, setStreaksState] = useState<PersistedStreaksState>(() =>
     loadStreaksState()
   );
@@ -1444,6 +1445,14 @@ export default function App() {
               >
                 Estudio TE &amp; Análisis
               </button>
+              <button
+                type="button"
+                className={`seg-btn ${workspaceMode === 'portfolio' ? 'active' : ''}`}
+                disabled={isPlaying}
+                onClick={() => setWorkspaceMode('portfolio')}
+              >
+                Portafolio Micro-Apps
+              </button>
             </div>
           )}
 
@@ -1549,7 +1558,13 @@ export default function App() {
         </div>
       </header>
 
-      {workspaceMode === 'studio' ? (
+      {workspaceMode === 'portfolio' ? (
+        <main className="workspace-main">
+          <MicroAppsPortfolioView
+            onOpenStudioTuner={() => setWorkspaceMode('studio')}
+          />
+        </main>
+      ) : workspaceMode === 'studio' ? (
         <main className="workspace-main">
           <TonalStudioView
             engine={engine}

@@ -43,21 +43,25 @@
 - **Carril 3 (Melodía Principal):** Voz, metalófono, melódica, teclado o guitarra melódica → apoyado por **TE Tuner & Espectral**.
 - **Carril 4 (Contramelodía / Solista / Dirección):** Segunda voz, riffs, improvisación o dirección por señas → apoyado por **Stop-Engine / Soundpainting** (Ola 2).
 
-### 4.2 Catálogo `01_MICRO_APPS_MUSICALES/` (Exportación Offline v4.0.0)
-| Archivo generado en `dist-micro-apps/01_MICRO_APPS_MUSICALES/` | Nivel ICLG 2027 | Estado en v4.0.0 |
-| :--- | :--- | :--- |
-| `01_TE_Tuner_Espectral_ICLG.html` | Transversal (`7°–IV° Medio`) | **Exportable offline** |
-| `02_PulsoLab_3_2_Asistente.html` | `7° Básico` T1–T3 (y transversal) | **Exportable offline** |
-| `03_Metalofono_Virtual_25_DUA.html` | `7° Básico` T2–T3 / `8° Básico` T1–T3 | **Exportable offline** |
-| `INDEX_MICRO_APPS_2027.json` | Índice curricular y metadatos | **Generado automáticamente** |
-| `README_01_MICRO_APPS_MUSICALES.md` | Guía de despliegue en Drive/sala | **Generado automáticamente** |
+### 4.2 Catálogo `01_MICRO_APPS_MUSICALES/` — Convergencia en Portafolio Profesional (`Portfolio Hub v4`)
+El ecosistema **no calcula calificaciones escolares chilenas (`2,0–7,0`) ni matrices sumativas de 30 pts**, sino que actúa como **plataforma complementaria basada en el avance real dentro de la app** (minutos efectivos medidos por reloj de hardware, hitos técnicos desbloqueados por módulo, escenas/dossiers guardados y evidencia sonora/estética).
 
-### 4.3 Hoja de Ruta Olas 2 y 3 (Planificada)
-- **Ola 2 — Evaluación Chilena & Rúbricas Oficiales 2027:**
-  - Calculadora inmutable `2,0–7,0` al `60%` de exigencia con redondeo `ROUND_HALF_UP` a 1 decimal (cortes exactos: `20→12,0`, `24→14,4`, `30→18,0`, `40→24,0`).
-  - Las **4 Matrices Oficiales de Rúbrica Nota 2 (30 pts, 80% Docente / 10% Auto / 10% Co, sin "Ambiente de aula propicio")**: Tipo 1 Interpretación/Ensamble, Tipo 2 Creación Escrita/Híbrida, Tipo 3 Producción DAW, Tipo 4 Obra de Egreso ABP.
-  - Micro-App **Oído Funcional & Charts (`T–SD–D`)** (`8° T3` – `I° T1`).
-- **Ola 3 — Vanguardia Media (`I°–IV° Medio`):**
-  - **Radar 3D Interactivo** (`EQ` vertical, `Paneo` horizontal, `Volumen/Reverb` profundidad, contraste `A→B`).
-  - **Tablero Soundpainting / Stop-Engine** (`II° T1`) y **Spotting & Crítica ABP** (`II° T2–IV° S2`, protocolo *Peer Critique* y *Declaración Ética de IA*).
-  - **Auto Exercise Creator (AEC)** completo (intervalos, escalas con *Galamian Turn*, *Lip Slurs* y colecciones exportables) + **TE String Tuner** visual.
+Cada módulo opera tanto **integrado en `RhythmAcademy v4`** (`.exe` y Web) como **exportable a `.html` offline autónomo** compartiendo la clave `localStorage['rhythm_academy_portfolio_v4']`:
+
+| Archivo generado en `dist-micro-apps/01_MICRO_APPS_MUSICALES/` | Nivel ICLG 2027 | Carriles / Competencias | Estado en v4.0.0 |
+| :--- | :--- | :--- | :--- |
+| `00_Portafolio_Musical_ICLG_Launcher.html` | Transversal (`7°–IV°`) | Hub unificado de avance + export `.json`/`.md` | **Integrado y exportable** |
+| `01_TE_Tuner_Espectral_ICLG.html` | Transversal (`7°–IV°`) | Afinación `±0.1c`, Igual/Justo, FFT `0–10 kHz`, 8 parciales | **Integrado y exportable** |
+| `02_PulsoLab_3_2_Asistente.html` | `7° Básico` T1–T3 (y transversal) | Carril 1 · Polirritmia `3:2`, Bar/Random Silencing, Tap SD | **Integrado y exportable** |
+| `03_Metalofono_Virtual_25_DUA.html` | `7°–8° Básico` T1–T3 | Carril 2/3 · 25 placas `C4–C6`, Clave de Sol, `I–V–vi–IV` | **Integrado y exportable** |
+| `04_Oido_Funcional_Charts_TSDD.html` | `8° T3` – `I° T1` | Funciones `T–SD–D` sin cronómetro + navegación de Charts | **Integrado y exportable** |
+| `05_Radar_3D_4Stems_AB.html` | `I° T2` – `II° T2` | 4 stems (`EQ`/`Pan`/`Profundidad`), escenas `A→B` y reto ciego | **Integrado y exportable** |
+| `06_Soundpainting_Stop_Engine.html` | `II° T1` – `II° T3` | Carril 4 · 8 señas + Count-In 2 comp. + Drop/Stop `1–4` comp. | **Integrado y exportable** |
+| `07_Spotting_Critica_ABP_IA.html` | `II° T2` – `IV° S2` | Spotting (`45–180s`), `≥5` decisiones, *Peer Critique* y Ética IA | **Integrado y exportable** |
+| `INDEX_MICRO_APPS_2027.json` | Índice curricular y metadatos | Esquema unificado `ICLG_2027_MICRO_APPS_v2` | **Generado automáticamente** |
+| `README_01_MICRO_APPS_MUSICALES.md` | Guía de despliegue en Drive/sala | Instrucciones de uso offline y respaldo | **Generado automáticamente** |
+
+### 4.3 Arquitectura de Convergencia hacia un Solo Portafolio Profesional
+- **Bus de progreso único (`src/contracts/v4PortfolioTypes.ts` + `src/portfolio/portfolioStore.ts`):** Todas las Micro-Apps escriben sobre `ProfessionalPortfolioState` (`modules[appId]`, `radarScenes`, `spottingMarkers`, `technicalDecisions`, `peerCritiques`).
+- **Portabilidad total:** Exportación/importación en **`.json`** (respaldo y migración entre salas/equipos o hacia la app `.exe`) y dossier legible en **`.md`** (resumen profesional de avance, decisiones técnico-estéticas, Peer Critique y Declaración Ética de IA).
+- **Compilación nativa de escritorio (`npm run build:exe`):** Empaqueta `Partitura & Juez` + `Estudio TE & Análisis` + `Portafolio Micro-Apps` en un ejecutable Windows x64 (`RhythmAcademy-v4.0.0-Portfolio-Suite-win-x64.exe`).

@@ -1969,8 +1969,8 @@ class TauriAudioEngine implements IAudioEngine {
   private pitchListeners = new Set<(sample: DetectedPitchSample) => void>();
   private referenceEndedListeners = new Set<() => void>();
   private analysisWindowListeners = new Set<(payload: AnalysisWindowPayload) => void>();
-  private analysisStreamEnabled = false;
-  private bluetoothKeepAlive = false;
+  private studioWebEngine: WebAudioEngine | null = null;
+  private studioAnalysisActive = false;
 
   private boundKeyDown = (e: KeyboardEvent) => this.handleKeyEvent(e, 'onset');
   private boundKeyUp = (e: KeyboardEvent) => this.handleKeyEvent(e, 'release');
@@ -2269,11 +2269,36 @@ class TauriAudioEngine implements IAudioEngine {
     }).catch(() => undefined);
   }
 
+  private ensureStudioWebEngine(): WebAudioEngine {
+    if (!this.studioWebEngine) {
+      const we = new WebAudioEngine();
+      we.onPitchSample((sample) => {
+        if (!this.isPlaying) {
+          this.pitchListeners.forEach((cb) => cb(sample));
+        }
+      });
+      we.onMicLevel((sample) => {
+        if (!this.isPlaying) {
+          this.micLevelListeners.forEach((cb) => cb(sample));
+        }
+      });
+      we.onAnalysisWindow((payload) => {
+        if (!this.isPlaying) {
+          this.analysisWindowListeners.forEach((cb) => cb(payload));
+        }
+      });
+      this.studioWebEngine = we;
+    }
+    return this.studioWebEngine;
+  }
+
   getClockSnapshot(): ClockSnapshot {
     if (!this.isPlaying) {
       return {
         isPlaying: false,
-        audioTimeMs: 0,
+        audioTimeMs: this.studioWebEngine
+          ? this.studioWebEngine.getClockSnapshot().audioTimeMs
+          : performance.now(),
         sessionRealTimeMs: 0,
         scoreTimeMs: this.loopEnabled ? this.loopStartScoreMs : 0,
         countInRemainingBeats: 0,
@@ -2384,6 +2409,9 @@ class TauriAudioEngine implements IAudioEngine {
     void invoke('audio_set_melodic_pitch', { enabled: this.melodicPitchEnabled }).catch(
       () => undefined
     );
+    if (this.studioWebEngine || (!this.isPlaying && this.studioAnalysisActive)) {
+      this.ensureStudioWebEngine().setMelodicPitchEnabled(this.melodicPitchEnabled);
+    }
   }
 
   setEchoGateMs(ms: number): void {
@@ -2415,6 +2443,19 @@ class TauriAudioEngine implements IAudioEngine {
   }
 
   async startMic(): Promise<boolean> {
+    if (!this.isPlaying) {
+      try {
+        const we = this.ensureStudioWebEngine();
+        const ok = await we.startMic();
+        if (ok) {
+          we.setMelodicPitchEnabled(this.melodicPitchEnabled);
+          we.setAnalysisStreamEnabled(this.studioAnalysisActive);
+          return true;
+        }
+      } catch {
+        // Fallback to native cpal mic stream below
+      }
+    }
     try {
       await invoke('audio_start_mic');
       return true;
@@ -2424,7 +2465,9 @@ class TauriAudioEngine implements IAudioEngine {
   }
 
   async stopMic(): Promise<void> {
-    // Native DSP stops mic with session
+    if (this.studioWebEngine) {
+      await this.studioWebEngine.stopMic().catch(() => undefined);
+    }
   }
 
   async setMicCalibration(cal: MicCalibration): Promise<void> {
@@ -2616,26 +2659,42 @@ class TauriAudioEngine implements IAudioEngine {
     return () => this.referenceEndedListeners.delete(cb);
   }
 
-  setAnalysisStreamEnabled(_enabled: boolean): void {
-    // Fallback no-op en Tauri nativo hasta que el IPC exponga ventana espectral dedicada.
+  setAnalysisStreamEnabled(enabled: boolean): void {
+    this.studioAnalysisActive = Boolean(enabled);
+    if (this.studioWebEngine || this.studioAnalysisActive) {
+      this.ensureStudioWebEngine().setAnalysisStreamEnabled(this.studioAnalysisActive);
+    }
   }
 
-  onAnalysisWindow(_cb: (payload: AnalysisWindowPayload) => void): () => void {
-    return () => undefined;
+  onAnalysisWindow(cb: (payload: AnalysisWindowPayload) => void): () => void {
+    this.analysisWindowListeners.add(cb);
+    return () => this.analysisWindowListeners.delete(cb);
   }
 
-  setDroneFrequencies(_frequenciesHz: number[], _gain?: number): void {
-    // Fallback no-op en Tauri nativo.
+  setDroneFrequencies(frequenciesHz: number[], gain = 0.14): void {
+    if (frequenciesHz.length === 0 && !this.studioWebEngine) return;
+    const we = this.ensureStudioWebEngine();
+    void we
+      .init()
+      .then(() => we.setDroneFrequencies(frequenciesHz, gain))
+      .catch(() => undefined);
   }
 
-  setBluetoothKeepAlive(_enabled: boolean): void {
-    // Fallback no-op en Tauri nativo.
+  setBluetoothKeepAlive(enabled: boolean): void {
+    if (!enabled && !this.studioWebEngine) return;
+    const we = this.ensureStudioWebEngine();
+    void we
+      .init()
+      .then(() => we.setBluetoothKeepAlive(enabled))
+      .catch(() => undefined);
   }
 
   dispose(): void {
     this.isPlaying = false;
     this.waitModePaused = false;
     this.calibratingLatency = false;
+    this.studioWebEngine?.dispose();
+    this.studioWebEngine = null;
     window.removeEventListener('keydown', this.boundKeyDown);
     window.removeEventListener('keyup', this.boundKeyUp);
     if (this.unlistenInput) {

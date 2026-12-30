@@ -14,6 +14,7 @@
     "build:student": "node scripts/build-role.mjs student",
     "build:teacher": "node scripts/build-role.mjs teacher",
     "build:micro-apps": "node scripts/export-micro-apps.mjs",
+    "build:exe": "node scripts/build-exe.mjs",
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
