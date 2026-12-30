@@ -18,20 +18,20 @@
     "-dwarning-as-error"
   ],
   "source_file": "assets/lilypond/sources/09_3m_4m_microritmo_swing.ly",
-  "source_hash_sha256": "3189167fa08e2c6e488dd01f69bc4dd20c2128bd3fe098aeb9a448603421dbc5",
-  "generated_at_iso": "2026-12-30T22:12:39+00:00",
+  "source_hash_sha256": "f7e3eccfc4ca3b26c25b87cf236c45caff27832c09488155496af6df7f8608c6",
+  "generated_at_iso": "2026-12-30T22:28:24+00:00",
   "assets": {
     "svg_file": "assets/lilypond/compiled/09_3m_4m_microritmo_swing.svg",
     "svg_bytes": 49966,
-    "svg_sha256": "23cc1df6fc229031a873501af0a4bb6aad0c5c357e0815646970521aac15f301",
+    "svg_sha256": "ec91fd20429cb6dca0eb4cd8609b2d83663747ce88ca610682ccfc4b7701ab3c",
     "midi_file": "assets/lilypond/compiled/09_3m_4m_microritmo_swing.midi",
     "midi_bytes": 672,
     "midi_sha256": "772bbbb35e0494adea9b50edda537025e271111a12685ecb7d5f395beb7b49de",
     "textedit_links": 0,
     "svg_dimensions": {
       "width": "297.00mm",
-      "height": "76.54mm",
-      "viewBox": "0.0000 -0.0000 177.9046 45.8458"
+      "height": "82.01mm",
+      "viewBox": "0.0000 -0.0000 177.9046 49.1258"
     }
   },
   "pedagogy": {

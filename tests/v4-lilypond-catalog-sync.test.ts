@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { gcd } from '@rhythm-academy/score-compiler';
 import type { EventJudgment } from '@rhythm-academy/judge-core';
@@ -7,7 +9,9 @@ import {
   computeDictationMaskIds,
   findLilyPondScoreById,
   formatChileanGrade,
+  getEffectiveMaskedIds,
   lilypondManifestToScoreIR,
+  resolveDiagnosticModeTransition,
   resolveLilyPondEloDomain,
 } from '../src/lilypond/lilypondCatalog';
 import {
@@ -156,5 +160,37 @@ describe('LilyPond catalog & ScoreIR v1.1 synchronization contract', () => {
     expect(formatChileanGrade(scorePctToChileanGrade(60, 0.6))).toBe('4,0');
     expect(formatChileanGrade(scorePctToChileanGrade(80, 0.6))).toBe('5,5');
     expect(formatChileanGrade(scorePctToChileanGrade(100, 0.6))).toBe('7,0');
+  });
+
+  it('clears active dictation masks automatically when switching directly from Dictation to Audit SVG', () => {
+    const s4 = findLilyPondScoreById('lp:04_8b_t1_diatonica_sincopa')!;
+    const maskedIds = computeDictationMaskIds(s4.manifest.events, 'odd');
+    expect(maskedIds.size).toBeGreaterThan(0);
+
+    const auditState = resolveDiagnosticModeTransition(
+      { mode: 'dictation', maskedIds, initialMaskedCount: maskedIds.size },
+      'audit'
+    );
+    expect(auditState.mode).toBe('audit');
+    expect(auditState.maskedIds.size).toBe(0);
+    expect(auditState.initialMaskedCount).toBe(0);
+    expect(getEffectiveMaskedIds('audit', maskedIds).size).toBe(0);
+    expect(getEffectiveMaskedIds('dictation', maskedIds).size).toBe(maskedIds.size);
+
+    const offState = resolveDiagnosticModeTransition(
+      { mode: 'dictation', maskedIds, initialMaskedCount: maskedIds.size },
+      'off'
+    );
+    expect(offState.mode).toBe('off');
+    expect(offState.maskedIds.size).toBe(0);
+    expect(offState.initialMaskedCount).toBe(0);
+
+    const rendererSrc = readFileSync(
+      resolve(__dirname, '../src/lilypond/LilyPondRenderer.tsx'),
+      'utf8'
+    );
+    expect(rendererSrc).toContain("handleSwitchDiagnosticMode('audit')");
+    expect(rendererSrc).toContain('if (effectiveMaskedIds.has(raId))');
+    expect(rendererSrc).toContain("diagnosticMode === 'dictation' && maskedSlots.length > 0");
   });
 });

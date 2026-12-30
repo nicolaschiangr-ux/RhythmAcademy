@@ -6,6 +6,40 @@ import type { LilyPondScoreEntry, RaManifestEvent, RaScoreManifest } from './typ
 export type LilyPondFeedbackKind = 'exact' | 'early' | 'late' | 'wrong-pitch' | 'missed';
 export type DictationMaskPreset = 'odd' | 'even_measures' | 'cadence' | 'manual';
 export type AuditMarkKind = 'pulse' | 'pitch' | 'reading';
+export type DiagnosticMode = 'off' | 'dictation' | 'audit';
+
+export interface DiagnosticModeState {
+  mode: DiagnosticMode;
+  maskedIds: Set<string>;
+  initialMaskedCount: number;
+}
+
+const EMPTY_MASK_SET: ReadonlySet<string> = new Set();
+
+export function resolveDiagnosticModeTransition(
+  prev: DiagnosticModeState,
+  nextMode: DiagnosticMode
+): DiagnosticModeState {
+  if (nextMode !== 'dictation') {
+    return {
+      mode: nextMode,
+      maskedIds: new Set<string>(),
+      initialMaskedCount: 0,
+    };
+  }
+  return {
+    mode: 'dictation',
+    maskedIds: new Set(prev.maskedIds),
+    initialMaskedCount: prev.initialMaskedCount,
+  };
+}
+
+export function getEffectiveMaskedIds(
+  mode: DiagnosticMode,
+  maskedIds: ReadonlySet<string>
+): ReadonlySet<string> {
+  return mode === 'dictation' ? maskedIds : EMPTY_MASK_SET;
+}
 
 const SVG_MODULES = import.meta.glob<string>('../../assets/lilypond/compiled/*.svg', {
   query: '?raw',

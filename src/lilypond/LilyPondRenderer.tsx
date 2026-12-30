@@ -15,7 +15,10 @@ import {
   classifyLilyPondFeedback,
   computeDictationMaskIds,
   formatChileanGrade,
+  getEffectiveMaskedIds,
+  resolveDiagnosticModeTransition,
   type AuditMarkKind,
+  type DiagnosticMode,
   type DictationMaskPreset,
   type LilyPondFeedbackKind,
 } from './lilypondCatalog';
@@ -117,8 +120,6 @@ const AUDIT_LETTER: Record<AuditMarkKind, string> = {
   pitch: 'A',
   reading: 'L',
 };
-
-type DiagnosticMode = 'off' | 'dictation' | 'audit';
 
 function escapeAttrValue(value: string): string {
   if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
@@ -242,6 +243,10 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
       () => resolveEffectiveVoiceSet(voices, mutedVoices, soloVoice),
       [voices, mutedVoices, soloVoice]
     );
+    const effectiveMaskedIds = useMemo(
+      () => getEffectiveMaskedIds(diagnosticMode, maskedIds),
+      [diagnosticMode, maskedIds]
+    );
 
     const eventById = useMemo(() => {
       const map = new Map<string, RaManifestEvent>();
@@ -309,9 +314,9 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
 
       // Masked slots (Dictation)
       const slots: MaskedSlotItem[] = [];
-      if (maskedIds.size > 0) {
+      if (effectiveMaskedIds.size > 0) {
         for (const a of anchors) {
-          if (maskedIds.has(a.raId)) {
+          if (effectiveMaskedIds.has(a.raId)) {
             slots.push({
               raId: a.raId,
               x: a.x - 3,
@@ -342,7 +347,7 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
         }
       }
       setAuditBadges(badges);
-    }, [loopEnabled, loopStartMeasure, loopEndMeasure, maskedIds, auditMarks]);
+    }, [loopEnabled, loopStartMeasure, loopEndMeasure, effectiveMaskedIds, auditMarks]);
 
     const measureAnchors = useCallback(() => {
       const svgRoot = svgHostRef.current?.querySelector('svg');
@@ -420,7 +425,7 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
       if (!svgRoot) return;
       svgRoot.querySelectorAll('[data-ra-id]').forEach((node) => {
         const raId = node.getAttribute('data-ra-id') || '';
-        if (maskedIds.has(raId)) {
+        if (effectiveMaskedIds.has(raId)) {
           node.setAttribute('data-ra-masked', 'true');
         } else {
           node.removeAttribute('data-ra-masked');
@@ -433,7 +438,7 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
         }
       });
       syncOverlayPositions();
-    }, [entry.id, maskedIds, auditMarks, syncOverlayPositions]);
+    }, [entry.id, effectiveMaskedIds, auditMarks, syncOverlayPositions]);
 
     // Reset state strictly when the active score ID changes
     useEffect(() => {
@@ -718,6 +723,16 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
         if (rafId) cancelAnimationFrame(rafId);
       };
     }, [isPlaying, getScoreTimeMs, onFrameTick, entry.manifest.events, voices.length, effectiveVoices, applyActiveHighlights]);
+
+    const handleSwitchDiagnosticMode = (nextMode: DiagnosticMode) => {
+      const next = resolveDiagnosticModeTransition(
+        { mode: diagnosticMode, maskedIds, initialMaskedCount },
+        nextMode
+      );
+      setDiagnosticMode(next.mode);
+      setMaskedIds(next.maskedIds);
+      setInitialMaskedCount(next.initialMaskedCount);
+    };
 
     const applyDictationPreset = (preset: DictationMaskPreset) => {
       setDictationPreset(preset);
@@ -1096,14 +1111,14 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
               <button
                 type="button"
                 className={`chip-btn ${diagnosticMode === 'audit' ? 'active' : ''}`}
-                onClick={() => setDiagnosticMode('audit')}
+                onClick={() => handleSwitchDiagnosticMode('audit')}
               >
                 Auditoría SVG (marcar errores)
               </button>
               <button
                 type="button"
                 className={`chip-btn ${diagnosticMode === 'off' ? 'active' : ''}`}
-                onClick={() => setDiagnosticMode('off')}
+                onClick={() => handleSwitchDiagnosticMode('off')}
               >
                 Inspector
               </button>
@@ -1244,7 +1259,7 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
               </div>
             )}
 
-            {maskedSlots.length > 0 && (
+            {diagnosticMode === 'dictation' && maskedSlots.length > 0 && (
               <div className="ra-dictation-layer">
                 {maskedSlots.map((slot) => (
                   <button

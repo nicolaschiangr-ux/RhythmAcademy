@@ -42,6 +42,14 @@ swingMelody = \fixed c' {
     \context {
       \Score
       \consists #ra-id-engraver
+      \override RehearsalMark.padding = #2.2
+      \override RehearsalMark.outside-staff-padding = #1.6
+      \override MetronomeMark.padding = #1.8
+      \override MetronomeMark.outside-staff-padding = #1.2
+    }
+    \context {
+      \ChordNames
+      \override VerticalAxisGroup.nonstaff-relatedstaff-spacing.padding = #1.2
     }
   }
 }

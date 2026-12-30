@@ -215,7 +215,7 @@
       "svg_file": "assets/lilypond/compiled/09_3m_4m_microritmo_swing.svg",
       "midi_file": "assets/lilypond/compiled/09_3m_4m_microritmo_swing.midi",
       "manifest_file": "assets/lilypond/compiled/09_3m_4m_microritmo_swing.ra-manifest.json",
-      "source_hash_sha256": "3189167fa08e2c6e488dd01f69bc4dd20c2128bd3fe098aeb9a448603421dbc5",
+      "source_hash_sha256": "f7e3eccfc4ca3b26c25b87cf236c45caff27832c09488155496af6df7f8608c6",
       "svg_bytes": 49966,
       "midi_bytes": 672,
       "total_event_count": 47,
