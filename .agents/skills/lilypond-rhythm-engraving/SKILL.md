@@ -32,3 +32,12 @@ description: >-
    - Never use `-dbackend=cairo --svg` for interactive SVGs (drops `output-attributes`).
    - For `musicxml2ly.py`, always use the bundle's `bin\python.exe` (`3.14.3`), never system Python `3.15.0`.
 4. **Validate outputs**: parse SVG with XML DOM (confirm unique `data-ra-id`, valid `num/den` `data-ra-onset`, zero `textedit://`) and verify `.mid` event count/length with `mido`.
+5. **Verify incremental AOT pipeline**: run `npm run score:build` twice (2nd run must report `0 compiled, N cached`), then `npm run score:verify` (stdlib-only check suitable for CI without `lilypond.exe` or `mido`).
+6. **Verify live DOM overlays in browser**: after changing `LilyPondRenderer.tsx`, confirm `0` console errors (no `Maximum update depth exceeded`), test `Dictado`/`Auditoría SVG` toggles, and check `Proyector Aula` pill wrapping with zero clipping.
+
+## Verified Scheme & Engraving Pitfalls (2.26.0)
+- **No `ly:duration-length`:** use `ly:duration->moment`.
+- **Score-level counter:** `\context { \Score \consists #ra-id-engraver }` prevents polyphonic ID collisions.
+- **ChordNames layout-only:** keep `\new ChordNames` out of `\midi` so MIDI `note_on` alignment stays `≤ 0.001 ms`.
+- **Explicit swing:** author `\tuplet 3/2 { c4 d8 }` for verifiable `2:1` MIDI/SVG rationals.
+- **Binary path:** bundle nests inside `lilypond-2.26.0-mingw-x86_64\lilypond-2.26.0\bin\lilypond.exe` (honor `LILYPOND_BIN` first).
