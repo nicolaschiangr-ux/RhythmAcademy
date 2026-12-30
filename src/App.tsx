@@ -2201,7 +2201,7 @@ export default function App() {
                         setSelectedScoreId(e.target.value);
                       }}
                     >
-                      <optgroup label="Banco LilyPond 2.26 AOT (6 obras 2027)">
+                      <optgroup label="Banco LilyPond 2.26 AOT (9 obras 2027)">
                         {LILYPOND_SCORES.map((lp) => (
                           <option key={lp.optionId} value={lp.optionId}>
                             {lp.label}

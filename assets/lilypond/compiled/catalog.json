@@ -7,7 +7,7 @@
     "-dno-point-and-click",
     "-dwarning-as-error"
   ],
-  "score_count": 6,
+  "score_count": 9,
   "scores": [
     {
       "id": "01_7b_t1_lectura_1a",
@@ -153,6 +153,78 @@
         "1"
       ],
       "max_onset_diff_ms": 0.0,
+      "textedit_links": 0
+    },
+    {
+      "id": "07_8b_t2_lead_sheet_modal",
+      "order": 7,
+      "title": "Lead Sheet Modal: Cápsula Dórico y Mixolidio",
+      "subtitle": "Cifra americana · Re dórico (6ªM) y Sol mixolidio (7ªm)",
+      "grade": "8° Básico",
+      "trimester": "T2",
+      "level_tag": "8° Básico · T2",
+      "short_label": "8° T2",
+      "svg_file": "assets/lilypond/compiled/07_8b_t2_lead_sheet_modal.svg",
+      "midi_file": "assets/lilypond/compiled/07_8b_t2_lead_sheet_modal.midi",
+      "manifest_file": "assets/lilypond/compiled/07_8b_t2_lead_sheet_modal.ra-manifest.json",
+      "source_hash_sha256": "570034d1b3cdbf62fed10d466f987902db9a9dec181bc8fe55824846d9d379a2",
+      "svg_bytes": 28295,
+      "midi_bytes": 489,
+      "total_event_count": 30,
+      "note_event_count": 30,
+      "total_duration_sec": 19.2,
+      "voices": [
+        "1"
+      ],
+      "max_onset_diff_ms": 0.0,
+      "textedit_links": 0
+    },
+    {
+      "id": "08_2m_t2_contraste_ab_modal",
+      "order": 8,
+      "title": "Contraste A→B con Intercambio Modal (bVII, iv)",
+      "subtitle": "Dinámicas progresivas, intercambio modal y corte rítmico (stop)",
+      "grade": "II° Medio",
+      "trimester": "T2",
+      "level_tag": "II° Medio · T2",
+      "short_label": "II° M",
+      "svg_file": "assets/lilypond/compiled/08_2m_t2_contraste_ab_modal.svg",
+      "midi_file": "assets/lilypond/compiled/08_2m_t2_contraste_ab_modal.midi",
+      "manifest_file": "assets/lilypond/compiled/08_2m_t2_contraste_ab_modal.ra-manifest.json",
+      "source_hash_sha256": "23eaef4fc45f400c6fe0b8c4e2ef7d936e10fa38781f6f27a3017632d09f9d21",
+      "svg_bytes": 33036,
+      "midi_bytes": 483,
+      "total_event_count": 31,
+      "note_event_count": 29,
+      "total_duration_sec": 18.461536,
+      "voices": [
+        "1"
+      ],
+      "max_onset_diff_ms": 0.0,
+      "textedit_links": 0
+    },
+    {
+      "id": "09_3m_4m_microritmo_swing",
+      "order": 9,
+      "title": "Cuantización Estricta vs. Síncopa / Swing (2:1)",
+      "subtitle": "Estudio comparativo A (1:1) vs. B (tresillo 2:1) · Media Superior",
+      "grade": "III°–IV° Medio",
+      "trimester": "Anual",
+      "level_tag": "III°–IV° Medio",
+      "short_label": "III°–IV° M",
+      "svg_file": "assets/lilypond/compiled/09_3m_4m_microritmo_swing.svg",
+      "midi_file": "assets/lilypond/compiled/09_3m_4m_microritmo_swing.midi",
+      "manifest_file": "assets/lilypond/compiled/09_3m_4m_microritmo_swing.ra-manifest.json",
+      "source_hash_sha256": "3189167fa08e2c6e488dd01f69bc4dd20c2128bd3fe098aeb9a448603421dbc5",
+      "svg_bytes": 49966,
+      "midi_bytes": 672,
+      "total_event_count": 47,
+      "note_event_count": 47,
+      "total_duration_sec": 17.77776,
+      "voices": [
+        "1"
+      ],
+      "max_onset_diff_ms": 0.0005,
       "textedit_links": 0
     }
   ]
