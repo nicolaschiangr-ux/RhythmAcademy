@@ -4,6 +4,20 @@ Todos los cambios notables de este proyecto se documentan aquí siguiendo [Keep 
 
 ## [Unreleased]
 
+### Agregado (Fase 4B — sin bump de versión, se mantiene `4.2.1` hasta Fase 4C)
+- **Generador CLI local de guías `.pdf` institucionales Carta (`assets/lilypond/includes/ra_print_sheet.ily`, `scripts/build_lilypond_pdfs.py`, `npm run score:pdf`):**
+  - Compila las **15** fuentes `.ly` existentes a PDF tamaño **Carta (US Letter)** en `dist-print/` (ignorado por Git) con encabezado institucional configurable, recuadro `1 pt` de `Nombre / Curso / Fecha / Nivel / Puntaje / Nota (2,0–7,0 · 60%)` y pie editorial con numeración.
+  - Benchmark verificado en LilyPond `2.26.0` (`npm run score:pdf:sample`): **`-dbackend=cairo --pdf`** seleccionado por defecto frente a `--pdf` (PS + Ghostscript) por eliminar la dependencia de Ghostscript, embeber *Emmentaler/Feta*, reducir el peso **`29,2%–35,4%`** (`52–59 KB` vs. `74–89 KB`) y compilar ~17% más rápido.
+  - `compute_source_hash` en `scripts/build_lilypond_assets.py` excluye `ra_print_sheet.ily` preservando intacto el caché SHA-256 de las `15/15` obras SVG/MIDI (`0 compiled, 15 cached`).
+- **Hoja imprimible Carta client-side (`src/print/institutionalPrint.ts`, `src/components/InstitutionalPrintModal.tsx`):**
+  - Vista previa y botón **`Imprimir / PDF Guía`** directo en `Partitura & Juez` (`LilyPondRenderer`), `Proyector Aula` y `Consola Docente` (`TeacherDashboard`), reutilizando los SVG vectoriales *Emmentaler/Feta* ya empaquetados (`0 KB` extra en Git) con sanitización estricta de campos/SVG y reglas `@page { size: letter; margin: 14mm; }`.
+- **Flujo docente mejorado en `Proyector Aula` (`src/lilypond/projectorHelpers.ts`, `src/App.tsx`, `src/styles.css`):**
+  - Filtros por nivel sobre las `15` obras AOT (`Todos`, `7° Básico`, `8° Básico`, `I°–IV° Medio`, `Currículo Base`), **Pantalla completa** real (`Fullscreen API`), presets visuales de sala (`Estándar`, `Alto contraste`, `Atril grande`) y atajos documentados sin colisión con el metalófono `A–K` (`Espacio`, `R`, `M`, `G`, `L`, `F`).
+- **Exportación editorial unificada en `Reporte Pedagógico v2` y `Libro de Notas` (`src/classroom/exporters.ts`, `ReportView.tsx`, `TeacherDashboard.tsx`):**
+  - `buildEditorialReportHTML` migrado a formato Carta con rigor académico unificado (escala chilena `2,0–7,0` al `60%`, 0 `cents`/`¢` en entrada discreta, `¢` continuo en micrófono, dispersión SVG WCAG, desglose de voces y tabla completa por compás).
+  - Añadidos `buildGradebookSummaryHTML`, **`Imprimir / PDF Resumen`** y **`Vista previa Carta`** en `TeacherDashboard` (`/RhythmAcademy/docente/`).
+- **Tests:** nueva suite `tests/v4-phase4b-print-projector.test.ts` cubriendo filtros, colisiones de atajos, sanitización SVG/HTML, salida Carta de reportes y `--self-test` stdlib del generador PDF CLI.
+
 ### Agregado (Fase 4A — sin bump de versión, se mantiene `4.2.1` hasta Fase 4C)
 - **Migración curricular AOT `9 → 15` obras GNU LilyPond 2.26.0 (`assets/lilypond/`):**
   - Creadas las 6 fuentes `.ly` fieles al contenido musical exacto: `10_L1_01_pulso_negras_corcheas`, `11_L2_01_sincopa_ligaduras_dc`, `12_L3_01_dinamicas_articulaciones`, `13_L4_01_polirritmia_dos_manos`, `14_L5_01_metricas_irregulares` y `15_L_MEL_01_solfeo_do_mayor`.

@@ -90,7 +90,7 @@
 - [x] Controles Velocidad/Bucle sin duplicados y exclusión de teclado `Espacio/J/F` vs `A–K`
 - [x] Verificado contra el build de producción servido bajo `/RhythmAcademy/` (0 errores 404 y 0 errores de consola)
 
-## v4.3.0 — Fase 4 (En progreso — 4A completada)
+## v4.3.0 — Fase 4 (En progreso — 4A y 4B completadas)
 > Formalización oficial basada en auditoría real sobre `04884dc`, alineada al Plan Maestro 2027 y a `lilypond_rhythm_academy_master_plan.md`. Versión mantenida en `4.2.1` hasta el cierre de **Fase 4C**.
 
 ### Cobertura real tras Fase 4A (GNU LilyPond 2.26.0 AOT vs. Verovio / SMuFL)
@@ -109,9 +109,12 @@
   - [x] Migradas las 6 obras curriculares prioritarias (`L1_01`, `L2_01`, `L3_01`, `L4_01`, `L5_01`, `L_MEL_01`) a fuentes `.ly` AOT (`10_L1_01`–`15_L_MEL_01`) con `data-ra-id` único, `data-ra-tie-stop`, `0 textedit://`, LF puro y paridad MIDI `≤ 0.001 ms` (`15/15` en `catalog.json`, `0 compiled, 15 cached` en 2.ª corrida).
   - [x] Expuesto el banco completo de `15` obras LilyPond AOT en `LIBRARY_OPTIONS` (Estudiante y Docente / Classroom Cloud), Evaluación certificada nativa sobre `LilyPondRenderer.tsx` y seed `DEMO-2026` (`asg_demo_1` → `L1_01`, `asg_demo_2` → `L_MEL_01`).
   - [x] Conservado **Verovio WASM** únicamente para MusicXML/`.mxl` dinámicos subidos por el usuario, ejercicios AEC y Golden Scores de regresión del compilador (ADR-001).
-- [ ] **Fase 4B — Exportación pedagógica imprimible (`.pdf` institucional desde las mismas fuentes `.ly`) y mejoras de flujo docente:**
-  - [ ] Pipeline AOT/local para generar guías y partituras `.pdf` institucionales con tipografía *Emmentaler/Feta* directamente desde las mismas fuentes `.ly` del catálogo.
-  - [ ] Mejoras de flujo docente en `Proyector Aula` y exportación editorial de reportes con el mismo rigor académico unificado (fracciones/porcentajes separados, entrada discreta vs. continua en `cents`).
+- [x] **Fase 4B — Exportación pedagógica imprimible (`.pdf` institucional desde las mismas fuentes `.ly`) y mejoras de flujo docente:**
+  - [x] Plantilla `assets/lilypond/includes/ra_print_sheet.ily` + generador CLI `scripts/build_lilypond_pdfs.py` (`npm run score:pdf`, salida en `dist-print/` ignorada por Git) generando **15/15** PDFs institucionales **Carta (US Letter)** con tipografía *Emmentaler/Feta* y tabla `Nombre/Curso/Fecha/Puntaje/Nota 2,0–7,0 (60%)` desde las mismas fuentes `.ly` (`--self-test` 100 % stdlib Python; `compute_source_hash` preserva caché `0 compiled, 15 cached` en SVGs).
+  - [x] Hallazgo técnico verificado en GNU LilyPond `2.26.0`: **`-dbackend=cairo --pdf`** supera a `--pdf` (PS + Ghostscript) con salida Carta limpia, fuentes *Emmentaler* embebidas, **0** warnings, **0** dependencia de Ghostscript, **`29,2%–35,4%` menor tamaño** y **~17% más rápido** (`01`: `52,4 KB` vs. `73,9 KB`; `06`: `56,1 KB` vs. `86,9 KB`; `13`: `58,5 KB` vs. `89,3 KB`).
+  - [x] Hoja imprimible Carta client-side (`src/print/institutionalPrint.ts` + `InstitutionalPrintModal.tsx`) con **`Imprimir / PDF Guía`** directo en `Partitura & Juez`, `Proyector Aula` y `Consola Docente` (`0 KB` extra en el repo).
+  - [x] `Proyector Aula` actualizado (`src/lilypond/projectorHelpers.ts`): filtros por nivel (`Todos`, `7° Básico`, `8° Básico`, `I°–IV° Medio`, `Currículo Base`), modo **Pantalla completa** (`Fullscreen API`), presets de contraste/escala (`Estándar`, `Alto contraste`, `Atril grande`) y atajos de sala sin colisiones con metalófono `A–K` (`Espacio`, `R`, `M`, `G`, `L`, `F`).
+  - [x] Exportación editorial unificada tamaño Carta para **`Reporte Pedagógico v2`** (`ReportView.tsx` / `buildEditorialReportHTML`: 0 `cents`/`¢` en entrada discreta, continuo en micrófono, dispersión SVG, tabla completa por compás y nota `2,0–7,0` al `60%`) y resumen docente de calificaciones (`TeacherDashboard.tsx` / `buildGradebookSummaryHTML` + vista previa Carta).
 - [ ] **Fase 4C — Validación en hardware real y empaquetado Desktop Tauri (`v4.3.0`):**
   - [ ] Pruebas *end-to-end* con hardware MIDI físico y micrófono acústico/YIN (incluyendo validación real de `cents` continuos y calibración loopback).
   - [ ] Verificación de `lilypond_detect_local` en Tauri v2, configuración explícita de CSP y `bundle.active` en `src-tauri/tauri.conf.json`.
