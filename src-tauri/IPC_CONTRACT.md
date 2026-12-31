@@ -179,20 +179,20 @@ Actualiza y persiste manualmente el offset de latencia (y opcionalmente los lím
 - **20. `audio_set_calibration_device_type`** (`{ deviceType }`) — Persiste tipo de dispositivo para alertas físicas.
 - **21. `audio_set_teacher_lock`** (`{ locked: boolean; pin?: string | null }`) — Bloquea/desbloquea el offset de calibración con PIN docente.
 - **22. `audio_verify_teacher_pin`** (`{ pin: string }`) — Verifica el PIN docente almacenado (hash FNV-1a).
+- **23. `lilypond_detect_local`** — Detección opcional de solo lectura de una instalación local de GNU LilyPond (`LILYPOND_BIN` → rutas estándar de usuario → `PATH`). Devuelve `{ available: boolean; path: string | null; version: string | null; source: string }`. En Windows usa `CREATE_NO_WINDOW` (`0x0800_0000`) para evitar destellos de consola. **Cero** binarios GPLv3/AGPLv3 se redistribuyen en el repositorio o el instalador Tauri.
 
 ---
 
-## Notas de compilación nativa (Windows)
+## Compilación y pruebas nativas (Windows Tauri v2)
 
-`rustc`, `cargo` y Visual Studio C++ Build Tools no están instalados en el entorno de desarrollo actual. Cuando el usuario los instale:
+El backend nativo está verificado en Windows con `rustc`, `cargo` y Visual Studio 2022 Build Tools (`x64`):
 
 ```powershell
-cd src-tauri
-cargo test
+cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-Y desde la raíz de `RhythmAcademy`:
+Para compilar el ejecutable e instalador NSIS (con CSP estricta y `bundle.active: true`):
 
-```powershell
-npx tauri dev
+```cmd
+"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 && npx --yes @tauri-apps/cli@2 build --bundles nsis
 ```

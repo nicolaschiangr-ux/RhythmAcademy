@@ -620,10 +620,14 @@ pub fn resolve_lilypond_candidates(env_override: Option<String>) -> Vec<(std::pa
 }
 
 pub(crate) fn probe_lilypond_version(bin: &std::path::Path) -> Option<String> {
-    let output = std::process::Command::new(bin)
-        .arg("--version")
-        .output()
-        .ok()?;
+    let mut cmd = std::process::Command::new(bin);
+    cmd.arg("--version");
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let output = cmd.output().ok()?;
     if !output.status.success() {
         return None;
     }
@@ -636,17 +640,16 @@ pub(crate) fn probe_lilypond_version(bin: &std::path::Path) -> Option<String> {
     }
 }
 
-/// Optional read-only detection of a user-installed local GNU LilyPond binary.
-#[tauri::command]
-pub fn lilypond_detect_local() -> LocalLilyPondStatus {
-    let env_bin = std::env::var("LILYPOND_BIN").ok();
-    for (candidate, source) in resolve_lilypond_candidates(env_bin) {
-        if let Some(version) = probe_lilypond_version(&candidate) {
+pub fn detect_lilypond_from_candidates(
+    candidates: &[(std::path::PathBuf, &'static str)],
+) -> LocalLilyPondStatus {
+    for (candidate, source) in candidates {
+        if let Some(version) = probe_lilypond_version(candidate) {
             return LocalLilyPondStatus {
                 available: true,
                 path: Some(candidate.to_string_lossy().to_string()),
                 version: Some(version),
-                source: source.to_string(),
+                source: (*source).to_string(),
             };
         }
     }
@@ -656,6 +659,18 @@ pub fn lilypond_detect_local() -> LocalLilyPondStatus {
         version: None,
         source: "none".to_string(),
     }
+}
+
+pub fn detect_lilypond_with_env(env_override: Option<String>) -> LocalLilyPondStatus {
+    let candidates = resolve_lilypond_candidates(env_override);
+    detect_lilypond_from_candidates(&candidates)
+}
+
+/// Optional read-only detection of a user-installed local GNU LilyPond binary.
+#[tauri::command]
+pub fn lilypond_detect_local() -> LocalLilyPondStatus {
+    let env_bin = std::env::var("LILYPOND_BIN").ok();
+    detect_lilypond_with_env(env_bin)
 }
 }
 
@@ -711,7 +726,10 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::commands::{probe_lilypond_version, resolve_lilypond_candidates};
+    use super::commands::{
+        detect_lilypond_from_candidates, detect_lilypond_with_env, probe_lilypond_version,
+        resolve_lilypond_candidates,
+    };
 
     #[test]
     fn env_override_has_highest_priority_for_lilypond_detection() {
@@ -725,5 +743,47 @@ mod tests {
     fn missing_lilypond_binary_reports_none_gracefully() {
         let missing = std::path::Path::new("non_existent_lilypond_binary_ra_check.exe");
         assert!(probe_lilypond_version(missing).is_none());
+    }
+
+    #[test]
+    fn detect_lilypond_from_missing_candidates_fails_cleanly() {
+        let candidates = vec![(
+            std::path::PathBuf::from("non_existent_lilypond_a_ra_check.exe"),
+            "env:LILYPOND_BIN",
+        )];
+        let status = detect_lilypond_from_candidates(&candidates);
+        assert!(!status.available);
+        assert!(status.path.is_none());
+        assert!(status.version.is_none());
+        assert_eq!(status.source, "none");
+    }
+
+    #[test]
+    fn detect_local_lilypond_2_26_when_installed() {
+        let verified_path = std::path::Path::new(
+            r"C:\Users\Nico Chiang\Downloads\lilypond-2.26.0-mingw-x86_64\lilypond-2.26.0\bin\lilypond.exe",
+        );
+        if !verified_path.exists() {
+            // Skip cleanly on CI runners without local GNU LilyPond installed.
+            return;
+        }
+
+        let by_env = detect_lilypond_with_env(Some(verified_path.to_string_lossy().to_string()));
+        assert!(by_env.available, "expected LILYPOND_BIN detection to succeed");
+        assert_eq!(by_env.source, "env:LILYPOND_BIN");
+        assert!(
+            by_env.version.as_deref().unwrap_or("").contains("2.26.0"),
+            "unexpected version: {:?}",
+            by_env.version
+        );
+
+        let by_scan = detect_lilypond_with_env(None);
+        assert!(by_scan.available, "expected automatic local scan to succeed");
+        assert!(by_scan.path.is_some());
+        assert!(
+            by_scan.version.as_deref().unwrap_or("").contains("2.26.0"),
+            "unexpected scanned version: {:?}",
+            by_scan.version
+        );
     }
 }

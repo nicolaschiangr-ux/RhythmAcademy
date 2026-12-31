@@ -32,6 +32,11 @@ import { scorePctToChileanGrade } from '../gamification/eloAcademyStore';
 import { formatChileanGrade } from '../lilypond/lilypondCatalog';
 import { parseRhythmPack, serializeRhythmPack } from '../classroom/rhythmpack';
 import { findLilyPondScoreById } from '../lilypond/lilypondCatalog';
+import {
+  detectLocalLilyPond,
+  formatLocalLilyPondBadge,
+  type LocalLilyPondStatus,
+} from '../lilypond/localLilyPondBridge';
 import { InstitutionalPrintModal } from './InstitutionalPrintModal';
 import type { LibraryScoreOption } from './RhythmPackModal';
 
@@ -207,6 +212,12 @@ export function TeacherDashboard({
   const [verifying, setVerifying] = useState(false);
   const [printGuideOpen, setPrintGuideOpen] = useState(false);
   const [gradebookPreviewOpen, setGradebookPreviewOpen] = useState(false);
+  const [localLpStatus, setLocalLpStatus] = useState<LocalLilyPondStatus | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    void detectLocalLilyPond().then((status) => setLocalLpStatus(status));
+  }, [open]);
 
   const effectiveApiKey = useMemo(() => {
     const trimmed = cloudSettings.teacherApiKey.trim();
@@ -882,6 +893,29 @@ export function TeacherDashboard({
                   {connectionStatus.message}
                 </div>
               )}
+
+              {localLpStatus && (() => {
+                const badge = formatLocalLilyPondBadge(localLpStatus);
+                return (
+                  <div className={`lp-detect-badge ${badge.tone}`} title={badge.detail}>
+                    <div>
+                      <strong className="lp-detect-title">Grabado local GNU LilyPond</strong>
+                      <div className="lp-detect-text">{badge.label}</div>
+                    </div>
+                    {localLpStatus.runtime === 'tauri' && (
+                      <button
+                        type="button"
+                        className="lp-detect-retry"
+                        onClick={() => {
+                          void detectLocalLilyPond().then((s) => setLocalLpStatus(s));
+                        }}
+                      >
+                        Reverificar
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
             </form>
           )}
 

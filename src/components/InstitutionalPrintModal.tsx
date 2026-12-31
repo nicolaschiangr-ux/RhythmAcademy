@@ -1,5 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { LILYPOND_SCORES, findLilyPondScoreById } from '../lilypond/lilypondCatalog';
+import {
+  detectLocalLilyPond,
+  formatLocalLilyPondBadge,
+  type LocalLilyPondStatus,
+} from '../lilypond/localLilyPondBridge';
 import {
   DEFAULT_INSTITUTIONAL_PRINT_CONFIG,
   loadSavedPrintConfig,
@@ -34,6 +39,16 @@ export function InstitutionalPrintModal({
   }));
   const [customObjective, setCustomObjective] = useState<string>('');
   const [printFeedback, setPrintFeedback] = useState<string | null>(null);
+  const [localLpStatus, setLocalLpStatus] = useState<LocalLilyPondStatus | null>(null);
+
+  const refreshLocalLilyPond = useCallback(() => {
+    void detectLocalLilyPond().then((status) => setLocalLpStatus(status));
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    refreshLocalLilyPond();
+  }, [open, refreshLocalLilyPond]);
 
   useEffect(() => {
     if (!open) return;
@@ -321,6 +336,24 @@ export function InstitutionalPrintModal({
                 Restaurar preset
               </button>
             </div>
+
+            {localLpStatus && (() => {
+              const badge = formatLocalLilyPondBadge(localLpStatus);
+              return (
+                <div className={`lp-detect-badge ${badge.tone}`} title={badge.detail}>
+                  <span className="lp-detect-text">{badge.label}</span>
+                  {localLpStatus.runtime === 'tauri' && (
+                    <button
+                      type="button"
+                      className="lp-detect-retry"
+                      onClick={refreshLocalLilyPond}
+                    >
+                      Reverificar
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
           </aside>
 
           <section

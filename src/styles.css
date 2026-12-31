@@ -4929,6 +4929,66 @@ kbd {
   margin-bottom: 12px;
 }
 
+.lp-detect-badge {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--ink-muted);
+}
+
+.lp-detect-badge.ok {
+  border-color: rgba(14, 96, 39, 0.35);
+  background: rgba(14, 96, 39, 0.06);
+  color: #0e6027;
+}
+
+.lp-detect-badge.info {
+  border-color: rgba(0, 90, 141, 0.28);
+  background: rgba(0, 90, 141, 0.05);
+  color: #005a8d;
+}
+
+.lp-detect-badge.muted {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--ink-muted);
+}
+
+.lp-detect-title {
+  display: block;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.85;
+}
+
+.lp-detect-text {
+  font-weight: 500;
+}
+
+.lp-detect-retry {
+  appearance: none;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  border-radius: 4px;
+  font-size: 10px;
+  padding: 2px 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.lp-detect-retry:hover {
+  opacity: 0.8;
+}
+
 @media (max-width: 960px) {
   .inst-print-layout {
     grid-template-columns: 1fr;
