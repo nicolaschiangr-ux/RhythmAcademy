@@ -18,6 +18,13 @@ import {
   reportToCSV,
   reportToJSON,
 } from '../classroom/exporters';
+import type { InputSource } from '../engine/AudioBridge';
+import {
+  buildPitchSummaryViewModel,
+  formatDiagnosticSummaryForInput,
+  formatVoiceBreakdownStats,
+  resolveVoiceDisplayLabel,
+} from './reportFormatting';
 
 interface ReportViewProps {
   report: PedagogicalReport;
@@ -32,6 +39,9 @@ interface ReportViewProps {
   hideRawExports?: boolean;
   initialChileanGradeScale?: boolean;
   untimedTrainingMode?: boolean;
+  inputSource?: InputSource;
+  twoHandMode?: boolean;
+  hasMelodicPitch?: boolean;
 }
 
 const TENDENCY_LABELS = TENDENCY_LABELS_ES;
@@ -268,6 +278,9 @@ export function ReportView({
   hideRawExports = false,
   initialChileanGradeScale = false,
   untimedTrainingMode = false,
+  inputSource = 'keyboard',
+  twoHandMode = false,
+  hasMelodicPitch,
 }: ReportViewProps) {
   const [scatterCentered, setScatterCentered] = useState(false);
   const [showChileanGrade, setShowChileanGrade] = useState(initialChileanGradeScale);
@@ -281,6 +294,22 @@ export function ReportView({
   const structuralErrors = report.structural_errors ?? [];
   const windowCfg = PROFILE_WINDOWS[report.profile];
   const exportMeta = { scoreTitle, studentName, studentCourse, speedFactor };
+  const isMelodicReport = hasMelodicPitch ?? Boolean(report.pitch_summary);
+  const totalExactPct =
+    report.total_events > 0
+      ? Math.round((report.perfect_events / report.total_events) * 100)
+      : 0;
+  const totalGradablePitchEvents =
+    report.events.filter((ev) => ev.expected_midi !== null && ev.expected_midi !== undefined)
+      .length || report.total_events;
+  const pitchVm = report.pitch_summary
+    ? buildPitchSummaryViewModel(report.pitch_summary, totalGradablePitchEvents, inputSource)
+    : null;
+  const diagnosticProse = formatDiagnosticSummaryForInput(
+    report.diagnostic_summary,
+    inputSource,
+    report.pitch_summary
+  );
 
   const handleExportJSON = () => {
     const filename = `${sanitizeFilename(scoreTitle)}_reporte.json`;
@@ -390,22 +419,22 @@ export function ReportView({
             </div>
 
             <div className="kpi-card">
-              <span className="metric-label">Notas acertadas</span>
+              <span className="metric-label">Notas respondidas</span>
               <span className="kpi-number tabular">
                 {report.hit_events}
                 <small>/{report.total_events}</small>
               </span>
               <span className="kpi-sub">
-                {report.perfect_events} exactas · {report.missed_events} omitidas
+                {report.perfect_events}/{report.total_events} exactas ({totalExactPct}%) · {report.missed_events} omitidas
               </span>
             </div>
           </div>
 
           {/* Pedagogical Diagnostic Summary */}
-          {report.diagnostic_summary && (
+          {diagnosticProse && (
             <div className="diagnostic-card">
               <span className="metric-label">Diagnóstico pedagógico</span>
-              <p>{report.diagnostic_summary}</p>
+              <p>{diagnosticProse}</p>
             </div>
           )}
 
@@ -487,73 +516,147 @@ export function ReportView({
             <section className="report-section">
               <h3>Desglose por voz</h3>
               <div className="voice-breakdown-grid">
-                {voiceEntries.map((vb) => (
-                  <div key={vb.voice} className="voice-card">
-                    <div className="voice-card-header">
-                      <strong>{vb.label}</strong>
-                      <span
-                        className={`tabular strong ${
-                          vb.score >= 85
-                            ? 'accent-green'
-                            : vb.score >= 60
-                              ? 'accent-yellow'
-                              : 'accent-red'
-                        }`}
-                      >
-                        {vb.score.toFixed(1)}/100
-                      </span>
+                {voiceEntries.map((vb) => {
+                  const stats = formatVoiceBreakdownStats(vb);
+                  const voiceLabel = resolveVoiceDisplayLabel(vb.voice, vb.label, {
+                    twoHandMode,
+                    hasMelodicPitch: isMelodicReport,
+                    totalVoices: voiceEntries.length,
+                    scoreTitle,
+                  });
+                  return (
+                    <div key={vb.voice} className="voice-card">
+                      <div className="voice-card-header">
+                        <strong>{voiceLabel}</strong>
+                        <span
+                          className={`tabular strong ${
+                            vb.score >= 85
+                              ? 'accent-green'
+                              : vb.score >= 60
+                                ? 'accent-yellow'
+                                : 'accent-red'
+                          }`}
+                        >
+                          {vb.score.toFixed(1)}/100
+                        </span>
+                      </div>
+                      <div className="voice-card-stats tabular">
+                        <span>
+                          Respondidas: {stats.respondedEvents}/{stats.totalEvents} ({stats.respondedPct}%)
+                        </span>
+                        <span>
+                          Exactas en tiempo: {stats.exactEvents}/{stats.totalEvents} ({stats.exactPct}%)
+                        </span>
+                        <span>
+                          Aprobadas en tolerancia: {stats.approvedInToleranceEvents}/{stats.totalEvents} ({stats.approvedInTolerancePct}%)
+                        </span>
+                        <span>
+                          Desvío: {vb.mean_offset_ms > 0 ? '+' : ''}
+                          {vb.mean_offset_ms.toFixed(1)} ms
+                        </span>
+                        <span>SD: {vb.std_dev_ms.toFixed(1)} ms</span>
+                      </div>
                     </div>
-                    <div className="voice-card-stats tabular">
-                      <span>
-                        Aciertos: {vb.hit_events}/{vb.total_events} ({vb.accuracy_pct.toFixed(0)}%)
-                      </span>
-                      <span>
-                        Desvío: {vb.mean_offset_ms > 0 ? '+' : ''}
-                        {vb.mean_offset_ms.toFixed(1)} ms
-                      </span>
-                      <span>SD: {vb.std_dev_ms.toFixed(1)} ms</span>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </section>
           )}
 
           {/* Pitch Summary (when melodic evaluation active) */}
-          {report.pitch_summary && (
+          {pitchVm && (
             <section className="report-section">
-              <h3>Resumen de altura (afinación)</h3>
-              <div className="report-kpi-grid">
-                <div className="kpi-card">
-                  <span className="metric-label">Precisión tonal</span>
-                  <span className="kpi-number tabular accent-green">
-                    {report.pitch_summary.pitch_accuracy_pct.toFixed(1)}
-                    <small>%</small>
-                  </span>
-                </div>
-                <div className="kpi-card">
-                  <span className="metric-label">Notas evaluadas</span>
-                  <span className="kpi-number tabular">
-                    {report.pitch_summary.pitch_hit_events}
-                    <small>/{report.pitch_summary.evaluated_events}</small>
-                  </span>
-                </div>
-                <div className="kpi-card">
-                  <span className="metric-label">Error medio</span>
-                  <span className="kpi-number tabular">
-                    {report.pitch_summary.mean_cents_error > 0 ? '+' : ''}
-                    {report.pitch_summary.mean_cents_error.toFixed(1)}
-                    <small> ¢</small>
-                  </span>
-                </div>
-                <div className="kpi-card">
-                  <span className="metric-label">Error absoluto medio</span>
-                  <span className="kpi-number tabular">
-                    {report.pitch_summary.abs_cents_error.toFixed(1)}
-                    <small> ¢</small>
-                  </span>
-                </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+                <h3 style={{ margin: 0 }}>Resumen de altura (afinación)</h3>
+                <span className="score-feature-pill">{pitchVm.captureModeLabel}</span>
               </div>
+              {pitchVm.showCents ? (
+                <div className="report-kpi-grid">
+                  <div className="kpi-card">
+                    <span className="metric-label">Notas evaluadas</span>
+                    <span className="kpi-number tabular">
+                      {pitchVm.evaluatedEvents}
+                      <small>/{pitchVm.totalGradablePitchEvents}</small>
+                    </span>
+                    <span className="kpi-sub">Con altura registrada</span>
+                  </div>
+                  <div className="kpi-card">
+                    <span className="metric-label">Alturas correctas</span>
+                    <span className="kpi-number tabular accent-green">
+                      {pitchVm.correctPitchEvents}
+                      <small>/{pitchVm.evaluatedEvents}</small>
+                    </span>
+                    <span className="kpi-sub">{pitchVm.accuracyPct.toFixed(1)}% exactas</span>
+                  </div>
+                  <div className="kpi-card">
+                    <span className="metric-label">Error medio</span>
+                    <span className="kpi-number tabular">
+                      {(pitchVm.meanCentsError ?? 0) > 0 ? '+' : ''}
+                      {(pitchVm.meanCentsError ?? 0).toFixed(1)}
+                      <small> ¢</small>
+                    </span>
+                    <span className="kpi-sub">Afinación continua</span>
+                  </div>
+                  <div className="kpi-card">
+                    <span className="metric-label">Error absoluto medio</span>
+                    <span className="kpi-number tabular">
+                      {(pitchVm.absCentsError ?? 0).toFixed(1)}
+                      <small> ¢</small>
+                    </span>
+                    <span className="kpi-sub">Afinación continua</span>
+                  </div>
+                </div>
+              ) : (
+                <div className="report-kpi-grid">
+                  <div className="kpi-card">
+                    <span className="metric-label">Notas evaluadas</span>
+                    <span className="kpi-number tabular">
+                      {pitchVm.evaluatedEvents}
+                      <small>/{pitchVm.totalGradablePitchEvents}</small>
+                    </span>
+                    <span className="kpi-sub">Con altura registrada</span>
+                  </div>
+                  <div className="kpi-card">
+                    <span className="metric-label">Alturas correctas</span>
+                    <span className="kpi-number tabular accent-green">
+                      {pitchVm.correctPitchEvents}
+                      <small>/{pitchVm.evaluatedEvents}</small>
+                    </span>
+                    <span className="kpi-sub">{pitchVm.accuracyPct.toFixed(1)}% exactas</span>
+                  </div>
+                  <div className="kpi-card">
+                    <span className="metric-label">Desvíos de nota / semitono</span>
+                    <span
+                      className={`kpi-number tabular ${
+                        pitchVm.pitchErrors > 0 ? 'accent-red' : 'accent-green'
+                      }`}
+                    >
+                      {pitchVm.pitchErrors}
+                    </span>
+                    <span className="kpi-sub">
+                      {pitchVm.pitchErrors === 1
+                        ? '1 error de altura'
+                        : `${pitchVm.pitchErrors} errores de altura`}
+                    </span>
+                  </div>
+                  <div className="kpi-card">
+                    <span className="metric-label">Precisión tonal</span>
+                    <span
+                      className={`kpi-number tabular ${
+                        pitchVm.accuracyPct >= 85
+                          ? 'accent-green'
+                          : pitchVm.accuracyPct >= 60
+                            ? 'accent-yellow'
+                            : 'accent-red'
+                      }`}
+                    >
+                      {pitchVm.accuracyPct.toFixed(1)}
+                      <small>%</small>
+                    </span>
+                    <span className="kpi-sub">Captura discreta</span>
+                  </div>
+                </div>
+              )}
             </section>
           )}
 
@@ -584,9 +687,9 @@ export function ReportView({
                 <thead>
                   <tr>
                     <th>Compás</th>
-                    <th>Eventos</th>
-                    <th>Exactas</th>
-                    <th>Precisión</th>
+                    <th>Respondidas (notas)</th>
+                    <th>Exactas en tiempo</th>
+                    <th>% Exactas</th>
                     <th>Desvío medio</th>
                     <th>Fantasmas</th>
                   </tr>
@@ -599,9 +702,11 @@ export function ReportView({
                     >
                       <td className="tabular strong">C. {m.unrolled_measure}</td>
                       <td className="tabular">
-                        {m.hit_events}/{m.total_events}
+                        {m.hit_events}/{m.total_events} notas
                       </td>
-                      <td className="tabular">{m.perfect_events}</td>
+                      <td className="tabular">
+                        {m.perfect_events}/{m.total_events}
+                      </td>
                       <td>
                         <div className="bar-cell">
                           <div className="bar-track">

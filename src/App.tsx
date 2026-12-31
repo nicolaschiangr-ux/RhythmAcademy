@@ -67,6 +67,7 @@ import { scorePctToChileanGrade } from './gamification/eloAcademyStore';
 import type { LilyPondScoreEntry } from './lilypond/types';
 import { CalibrationModal } from './components/CalibrationModal';
 import { ReportView } from './components/ReportView';
+import { resolveHeaderContextBadge } from './components/reportFormatting';
 import {
   RhythmPackModal,
   type LibraryScoreOption,
@@ -414,6 +415,7 @@ export default function App() {
   // Modals / Report
   const [calibrationOpen, setCalibrationOpen] = useState<boolean>(false);
   const [report, setReport] = useState<PedagogicalReport | null>(null);
+  const [reportInputSource, setReportInputSource] = useState<InputSource>('keyboard');
 
   // v4.1.0: Gamified ELO Academy, Sonic Backdrop & Ear-Candy state
   const buildRoleEarly = useMemo(() => getAppRole(), []);
@@ -518,6 +520,9 @@ export default function App() {
     setActiveMission(node);
     const t = node.target;
     if (t.workspace === 'score') {
+      setActivePack(null);
+      setActivePackItemId(null);
+      setActiveCloudAssignment(null);
       setSelectedScoreId(t.scoreId);
       if (t.melodic !== undefined) setMelodicMode(t.melodic);
       if (t.mutePreset) setMutePreset(t.mutePreset);
@@ -559,7 +564,9 @@ export default function App() {
       const compiled = compileMusicXML(xml);
       const nextExercise = createMusicXmlExercise(compiled, xml);
       setSelectedScoreId('');
+      setActivePack(null);
       setActivePackItemId(null);
+      setActiveCloudAssignment(null);
       setActiveLilyPondScore(null);
       setActiveExercise(nextExercise);
       setScoreIr(nextExercise.scoreIr);
@@ -676,6 +683,18 @@ export default function App() {
   const isAssessmentMode =
     activeCloudAssignment?.role_mode === 'assessment' || packLocked;
   const hasMelodicPitch = Boolean(scoreIr?.has_melodic_pitch);
+  const headerContext = useMemo(
+    () =>
+      resolveHeaderContextBadge({
+        activePack,
+        activePackItemId,
+        activeAssignmentTitle: activeCloudAssignment?.title ?? null,
+        activeAssignmentRoleMode: activeCloudAssignment?.role_mode ?? null,
+        activeExerciseTitle: activeExercise?.title || scoreIr?.metadata.title || '',
+        workspaceMode,
+      }),
+    [activePack, activePackItemId, activeCloudAssignment, activeExercise, scoreIr, workspaceMode]
+  );
 
   const sessionPolicy = useMemo(
     () =>
@@ -903,6 +922,7 @@ export default function App() {
         if (openReport) {
           setLastScorePct(finalReport.total_score);
           recordReportToHistory(finalReport, activeScoreRef.current?.metadata.title || 'Sesión');
+          setReportInputSource(inputSourceRef.current);
           setReport(finalReport);
           handleCompleteMissionOrScore(
             finalReport.total_score,
@@ -1027,6 +1047,7 @@ export default function App() {
         rendererRef.current?.applyJudgments(eventsOut);
         setLastScorePct(totalScore);
         recordReportToHistory(untimedReport, activeScoreRef.current?.metadata.title || 'Sesión guiada');
+        setReportInputSource(inputSourceRef.current);
         setReport(untimedReport);
         handleCompleteMissionOrScore(
           totalScore,
@@ -1635,7 +1656,9 @@ export default function App() {
         compiled = compileMusicXML(text);
       }
       setSelectedScoreId('');
+      setActivePack(null);
       setActivePackItemId(null);
+      setActiveCloudAssignment(null);
       loadCompiledScore(compiled, fallbackXml);
     } catch (err) {
       setScoreError(
@@ -2022,9 +2045,9 @@ export default function App() {
           >
             {engineLabel}
           </span>
-          {activePack && (
+          {headerContext.packPillLabel && (
             <span className="score-feature-pill">
-              Pack: {activePack.title}
+              {headerContext.packPillLabel}
             </span>
           )}
         </div>
@@ -2138,6 +2161,8 @@ export default function App() {
                 onClick={() => {
                   setActiveRoleView('teacher');
                   setActiveCloudAssignment(null);
+                  setActivePack(null);
+                  setActivePackItemId(null);
                 }}
               >
                 Docente
@@ -2330,7 +2355,9 @@ export default function App() {
                       value={selectedScoreId}
                       disabled={isPlaying || packLocked}
                       onChange={(e) => {
+                        setActivePack(null);
                         setActivePackItemId(null);
+                        setActiveCloudAssignment(null);
                         setSelectedScoreId(e.target.value);
                       }}
                     >
@@ -2383,10 +2410,18 @@ export default function App() {
                         ? 'Evaluación'
                         : 'Práctica'}
                     </span>
-                    <strong style={{ fontSize: 13 }}>{activeCloudAssignment.title}</strong>
+                    <strong style={{ fontSize: 13 }}>{headerContext.sessionSubtitle}</strong>
                     <span className="field-label tabular">
                       Perfil: {activeCloudAssignment.locked_profile} ·{' '}
                       {Math.round(speedFactor * 100)}%
+                    </span>
+                  </div>
+                ) : headerContext.sessionSubtitle ? (
+                  <div className="control-group">
+                    <span className="status-pill status-neutral">Práctica</span>
+                    <strong style={{ fontSize: 13 }}>{headerContext.sessionSubtitle}</strong>
+                    <span className="field-label tabular">
+                      Perfil: {profile} · {Math.round(speedFactor * 100)}%
                     </span>
                   </div>
                 ) : null}
@@ -2802,7 +2837,9 @@ export default function App() {
                   disabled={isPlaying}
                   className={`chip-btn ${selectedScoreId === lp.optionId ? 'active' : ''}`}
                   onClick={() => {
+                    setActivePack(null);
                     setActivePackItemId(null);
+                    setActiveCloudAssignment(null);
                     setSelectedScoreId(lp.optionId);
                   }}
                 >
@@ -3054,6 +3091,9 @@ export default function App() {
           hideRawExports={!capabilities.canExportRawFiles}
           initialChileanGradeScale={true}
           untimedTrainingMode={sessionPolicy.effectiveUntimedTraining}
+          inputSource={reportInputSource}
+          twoHandMode={twoHandMode}
+          hasMelodicPitch={hasMelodicPitch}
           onCertifySubmission={
             activeRoleView === 'student' && activeCloudAssignment && studentCourseView
               ? () => {
