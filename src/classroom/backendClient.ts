@@ -611,8 +611,12 @@ export class LocalMockBackend implements IClassroomBackend {
       visible: true,
     };
 
-    const score1 = libraryScores?.[0];
-    const score2 = libraryScores?.[1];
+    const score1 =
+      libraryScores?.find((s) => s.id.includes('L1_01')) ?? libraryScores?.[0];
+    const score2 =
+      libraryScores?.find((s) => s.id.includes('L2_01')) ??
+      libraryScores?.find((s) => s.id !== score1?.id) ??
+      libraryScores?.[1];
 
     const pack1 = serializeRhythmPack({
       schema_version: '1.0',

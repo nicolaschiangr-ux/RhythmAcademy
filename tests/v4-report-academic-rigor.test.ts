@@ -168,5 +168,9 @@ describe('Pedagogical Report v2 Academic Rigor & Header Context Sync', () => {
     expect(appSrc).toContain('inputSource={reportInputSource}');
     expect(appSrc).toContain('twoHandMode={twoHandMode}');
     expect(appSrc).toContain('hasMelodicPitch={hasMelodicPitch}');
+
+    // Ensure demo "Práctica: Pulso Base 4/4" binds L1_01 instead of locale-sorted L_MEL_01
+    const backendSrc = readFileSync(resolve(ROOT_DIR, 'src/classroom/backendClient.ts'), 'utf8');
+    expect(backendSrc).toContain("libraryScores?.find((s) => s.id.includes('L1_01'))");
   });
 });
