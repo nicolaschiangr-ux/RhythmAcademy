@@ -246,6 +246,7 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
         this.referenceEvents = [];
         this.nextRefIdx = 0;
         this.refLoopIteration = 0;
+        this.silenceClickVoices();
         this.isPlaying = true;
 
         this.port.postMessage({
@@ -314,6 +315,11 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
         this.isPlaying = false;
         this.waitPaused = false;
         this.referenceActive = false;
+        this.loopbackActive = false;
+        this.loopbackPlayBuffer = null;
+        this.loopbackCaptureBuffer = null;
+        this.loopbackPlayIdx = 0;
+        this.loopbackCapIdx = 0;
         this.countInEvents = [];
         this.scoreEvents = [];
         this.referenceEvents = [];
@@ -322,6 +328,7 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
         this.nextRefIdx = 0;
         this.refLoopIteration = 0;
         this.loopIteration = 0;
+        this.silenceClickVoices();
         this.silenceRefVoices();
         break;
       }
@@ -485,11 +492,19 @@ class RhythmAudioProcessor extends AudioWorkletProcessor {
         this.loopbackCaptureBuffer = null;
         this.loopbackPlayIdx = 0;
         this.loopbackCapIdx = 0;
+        this.silenceClickVoices();
         break;
       }
 
       default:
         break;
+    }
+  }
+
+  silenceClickVoices() {
+    for (let i = 0; i < this.voices.length; i++) {
+      this.voices[i].active = false;
+      this.voices[i].env = 0;
     }
   }
 

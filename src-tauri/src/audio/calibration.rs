@@ -599,6 +599,10 @@ impl CalibrationAssistant {
         self.raw_deltas_ms.clear();
     }
 
+    pub fn stop(&mut self) {
+        self.active = false;
+    }
+
     pub fn record_tap_at(&mut self, tap_raw_ms: f64) -> Result<CalibrationTapResult, String> {
         if !self.active {
             return Err("Calibration session is not active".to_string());

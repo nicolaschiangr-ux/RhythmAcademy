@@ -2356,6 +2356,7 @@ export class WebAudioEngine implements IAudioEngine {
   }
 
   async runLoopbackCalibration(): Promise<CalibrationResultV2> {
+    await this.stopLatencyCalibration();
     await this.init();
     const micOk = await this.startMic();
     if (!micOk || !this.ctx || !this.workletNode) {
@@ -2399,6 +2400,7 @@ export class WebAudioEngine implements IAudioEngine {
   }
 
   async startLatencyCalibration(bpm = 100): Promise<void> {
+    await this.stopLatencyCalibration();
     await this.init();
     if (!this.ctx) return;
     await this.resumeContextIfNeeded();
@@ -2445,6 +2447,25 @@ export class WebAudioEngine implements IAudioEngine {
   }
 
   async tapCalibration(): Promise<CalibrationStatus> {
+    if (!this.calibratingLatency) {
+      return {
+        totalTaps: this.calibrationErrorsMs.length,
+        discardedTaps: Math.min(this.calibrationErrorsMs.length, CALIBRATION_DISCARD_TAPS),
+        targetTaps: CALIBRATION_TARGET_TAPS,
+        lastErrorMs:
+          this.calibrationErrorsMs.length > 0
+            ? this.calibrationErrorsMs[this.calibrationErrorsMs.length - 1]
+            : null,
+        medianOffsetMs: computeCalibrationMedianMs(
+          this.calibrationErrorsMs,
+          CALIBRATION_DISCARD_TAPS
+        ),
+        rawErrorsMs: [...this.calibrationErrorsMs],
+        complete: this.calibrationErrorsMs.length >= CALIBRATION_TARGET_TAPS,
+        result: this.lastCalibrationResult,
+      };
+    }
+
     const nowSec = this.getPreciseAudioTimeMs() / 1000;
     const elapsedSec = nowSec - this.calibrationStartAudioSec;
     const nearestBeatIdx = Math.round(elapsedSec / this.calibrationStepSec);
@@ -2464,9 +2485,7 @@ export class WebAudioEngine implements IAudioEngine {
     let result: CalibrationResultV2 | null = null;
 
     if (complete) {
-      this.calibratingLatency = false;
-      this.stopFallbackScheduler();
-      this.workletNode?.port.postMessage({ type: 'stop' });
+      await this.stopLatencyCalibration();
 
       result = evaluateHumanCalibration(
         this.calibrationErrorsMs,
@@ -2824,7 +2843,7 @@ export class TauriClockSynchronizer {
  * Tauri v2 Native DSP engine bridge (Rust cpal/midir/rustfft backend).
  * Matches IPC contract commands defined in `src-tauri/IPC_CONTRACT.md`.
  */
-class TauriAudioEngine implements IAudioEngine {
+export class TauriAudioEngine implements IAudioEngine {
   readonly backend: EngineBackend = 'tauri-native-dsp';
 
   private inputSource: InputSource = 'keyboard';
@@ -3466,6 +3485,9 @@ class TauriAudioEngine implements IAudioEngine {
   }
 
   async runLoopbackCalibration(): Promise<CalibrationResultV2> {
+    if (this.calibratingLatency) {
+      await this.stopLatencyCalibration();
+    }
     try {
       const result = await invoke<CalibrationResultV2>('audio_run_loopback_calibration');
       this.lastCalibrationResult = result;
@@ -3496,9 +3518,15 @@ class TauriAudioEngine implements IAudioEngine {
   }
 
   async startLatencyCalibration(bpm = 100): Promise<void> {
+    await this.stopLatencyCalibration();
     this.calibratingLatency = true;
     this.calibrationRawErrorsMs = [];
-    await invoke('audio_start_latency_calibration', { payload: { bpm } });
+    try {
+      await invoke('audio_start_latency_calibration', { payload: { bpm } });
+    } catch (err) {
+      this.calibratingLatency = false;
+      throw err;
+    }
   }
 
   async tapCalibration(): Promise<CalibrationStatus> {
@@ -3529,11 +3557,14 @@ class TauriAudioEngine implements IAudioEngine {
         this.calibrationOffsetMs = result.offset_ms;
         saveStoredLatencyOffset(this.calibrationOffsetMs);
       }
+      // Defense-in-depth: guarantee native metronome stops on BOTH accepted and rejected completions.
+      await this.stopLatencyCalibration();
     }
 
+    const totalTaps = Math.max(this.calibrationRawErrorsMs.length, res.tap_index);
     return {
-      totalTaps: res.tap_index + 1,
-      discardedTaps: Math.min(res.tap_index + 1, CALIBRATION_DISCARD_TAPS),
+      totalTaps,
+      discardedTaps: Math.min(totalTaps, CALIBRATION_DISCARD_TAPS),
       targetTaps: res.total_beats || CALIBRATION_TARGET_TAPS,
       lastErrorMs: res.delta_ms,
       medianOffsetMs: res.current_median_ms,
@@ -3545,6 +3576,9 @@ class TauriAudioEngine implements IAudioEngine {
 
   async stopLatencyCalibration(): Promise<void> {
     this.calibratingLatency = false;
+    if (this.studioWebEngine) {
+      await this.studioWebEngine.stopLatencyCalibration().catch(() => undefined);
+    }
     await invoke('audio_stop_session').catch(() => undefined);
   }
 
@@ -3642,11 +3676,15 @@ class TauriAudioEngine implements IAudioEngine {
   }
 
   dispose(): void {
+    const shouldStopNative = this.calibratingLatency || this.isPlaying;
     this.isPlaying = false;
     this.waitModePaused = false;
     this.calibratingLatency = false;
     this.studioWebEngine?.dispose();
     this.studioWebEngine = null;
+    if (shouldStopNative) {
+      void invoke('audio_stop_session').catch(() => undefined);
+    }
     window.removeEventListener('keydown', this.boundKeyDown);
     window.removeEventListener('keyup', this.boundKeyUp);
     if (this.unlistenInput) {

@@ -19,6 +19,11 @@ import {
   saveTeacherPreset,
   verifyTeacherLockPin,
 } from '../classroom/storage';
+import {
+  createCalibrationModalController,
+  type CalibrationModalController,
+  type CalibrationModalTab,
+} from './calibrationModalLifecycle';
 
 interface CalibrationModalProps {
   open: boolean;
@@ -28,7 +33,7 @@ interface CalibrationModalProps {
   hideTeacherControls?: boolean;
 }
 
-type ModalTab = 'loopback' | 'audio_only' | 'microphone';
+type ModalTab = CalibrationModalTab;
 
 const DEVICE_OPTIONS: CalibrationDeviceType[] = [
   'usb_keyboard',
@@ -95,6 +100,62 @@ export function CalibrationModal({
   const captureSamplesRef = useRef<number[]>([]);
   const meterBarRef = useRef<HTMLDivElement | null>(null);
   const meterTextRef = useRef<HTMLSpanElement | null>(null);
+  const micActiveRef = useRef<boolean>(false);
+  const calibratingRef = useRef<boolean>(false);
+  const loopbackRunningRef = useRef<boolean>(false);
+  const controllerRef = useRef<CalibrationModalController | null>(null);
+
+  useEffect(() => {
+    micActiveRef.current = micActive;
+  }, [micActive]);
+
+  useEffect(() => {
+    calibratingRef.current = calibrating;
+  }, [calibrating]);
+
+  useEffect(() => {
+    loopbackRunningRef.current = loopbackRunning;
+  }, [loopbackRunning]);
+
+  useEffect(() => {
+    controllerRef.current = createCalibrationModalController(engine, {
+      onCalibratingChange: (next) => {
+        calibratingRef.current = next;
+        setCalibrating(next);
+      },
+      onLoopbackRunningChange: (next) => {
+        loopbackRunningRef.current = next;
+        setLoopbackRunning(next);
+      },
+      onMicActiveChange: (next) => {
+        micActiveRef.current = next;
+        setMicActive(next);
+        if (!next) setCapturingTarget(null);
+      },
+      onStatusChange: setStatus,
+      onResultChange: setActiveResult,
+      onDraftOffsetChange: setDraftOffsetMs,
+      onTabChange: setTab,
+    });
+  }, [engine]);
+
+  // Guaranteed cleanup on modal close (`open: true -> false`) and component unmount.
+  useEffect(() => {
+    if (!open) return;
+    return () => {
+      beatFlashTimerRef.current = 0;
+      setBeatFlash(false);
+      const ctrl = controllerRef.current;
+      if (ctrl) {
+        void ctrl.teardown(micActiveRef.current);
+      } else {
+        void engine.stopLatencyCalibration();
+        if (micActiveRef.current && engine.getInputSource() !== 'microphone') {
+          void engine.stopMic();
+        }
+      }
+    };
+  }, [open, engine]);
 
   useEffect(() => {
     if (!open) return;
@@ -251,6 +312,10 @@ export function CalibrationModal({
   const handleRunLoopback = async () => {
     if (locked) return;
     setLoopbackError(null);
+    if (calibratingRef.current || loopbackRunningRef.current) {
+      await handleStopCalibration();
+    }
+    loopbackRunningRef.current = true;
     setLoopbackRunning(true);
     try {
       const result = await engine.runLoopbackCalibration();
@@ -268,13 +333,22 @@ export function CalibrationModal({
           : 'No se pudo completar la calibración loopback. Verifica micrófono y volumen.'
       );
     } finally {
+      loopbackRunningRef.current = false;
       setLoopbackRunning(false);
     }
   };
 
   const handleStopCalibration = useCallback(async () => {
+    calibratingRef.current = false;
+    loopbackRunningRef.current = false;
     setCalibrating(false);
-    await engine.stopLatencyCalibration();
+    setLoopbackRunning(false);
+    const ctrl = controllerRef.current;
+    if (ctrl) {
+      await ctrl.stopCalibration();
+    } else {
+      await engine.stopLatencyCalibration();
+    }
   }, [engine]);
 
   const handleStartCalibration = useCallback(async () => {
@@ -290,16 +364,30 @@ export function CalibrationModal({
       complete: false,
       result: null,
     });
-    setCalibrating(true);
-    await engine.startLatencyCalibration(100);
+    const ctrl = controllerRef.current;
+    if (ctrl) {
+      await ctrl.startAudioOnly(100);
+    } else {
+      await engine.stopLatencyCalibration();
+      calibratingRef.current = true;
+      setCalibrating(true);
+      await engine.startLatencyCalibration(100);
+    }
   }, [engine, locked]);
 
   const handleTap = useCallback(async () => {
-    if (!calibrating || locked) return;
+    if (!calibratingRef.current || locked) return;
+    const ctrl = controllerRef.current;
+    if (ctrl) {
+      await ctrl.recordTap({ deviceType, locked, savedOffsetMs });
+      return;
+    }
     const next = await engine.tapCalibration();
     setStatus(next);
     if (next.complete) {
+      calibratingRef.current = false;
       setCalibrating(false);
+      await engine.stopLatencyCalibration();
       const evalResult =
         next.result ??
         evaluateHumanCalibration(next.rawErrorsMs, deviceType, {
@@ -314,7 +402,29 @@ export function CalibrationModal({
         setDraftOffsetMs(savedOffsetMs);
       }
     }
-  }, [calibrating, locked, engine, deviceType, savedOffsetMs]);
+  }, [locked, engine, deviceType, savedOffsetMs]);
+
+  const handleSelectTab = useCallback(
+    async (nextTab: ModalTab) => {
+      if (nextTab === tab) return;
+      const ctrl = controllerRef.current;
+      if (ctrl) {
+        await ctrl.switchTab(nextTab, tab, micActiveRef.current);
+      } else {
+        if (calibratingRef.current || loopbackRunningRef.current) {
+          await handleStopCalibration();
+        }
+        if (tab === 'microphone' && micActiveRef.current && engine.getInputSource() !== 'microphone') {
+          await engine.stopMic();
+          micActiveRef.current = false;
+          setMicActive(false);
+          setCapturingTarget(null);
+        }
+        setTab(nextTab);
+      }
+    },
+    [tab, engine, handleStopCalibration]
+  );
 
   useEffect(() => {
     if (!open || !calibrating) return;
@@ -378,7 +488,10 @@ export function CalibrationModal({
 
   const handleSaveAndClose = async () => {
     if (saveDisabled) return;
-    if (calibrating) {
+    const ctrl = controllerRef.current;
+    if (ctrl) {
+      await ctrl.stopCalibration();
+    } else if (calibratingRef.current || loopbackRunningRef.current) {
       await handleStopCalibration();
     }
     const safeMic: MicCalibration = {
@@ -387,24 +500,42 @@ export function CalibrationModal({
     };
     await engine.setCalibrationOffsetMs(draftOffsetMs);
     await engine.setMicCalibration(safeMic);
-    if (micActive && engine.getInputSource() !== 'microphone') {
+    if (micActiveRef.current && engine.getInputSource() !== 'microphone') {
       await engine.stopMic();
+      micActiveRef.current = false;
       setMicActive(false);
     }
     onSaved(draftOffsetMs, safeMic);
     onClose();
   };
 
-  const handleCancel = async () => {
-    if (calibrating) {
+  const handleCancel = useCallback(async () => {
+    const ctrl = controllerRef.current;
+    if (ctrl) {
+      await ctrl.teardown(micActiveRef.current);
+    } else {
       await handleStopCalibration();
-    }
-    if (micActive && engine.getInputSource() !== 'microphone') {
-      await engine.stopMic();
-      setMicActive(false);
+      if (micActiveRef.current && engine.getInputSource() !== 'microphone') {
+        await engine.stopMic();
+        micActiveRef.current = false;
+        setMicActive(false);
+      }
     }
     onClose();
-  };
+  }, [engine, handleStopCalibration, onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        void handleCancel();
+      }
+    };
+    window.addEventListener('keydown', onEscape, true);
+    return () => window.removeEventListener('keydown', onEscape, true);
+  }, [open, handleCancel]);
 
   if (!open) return null;
 
@@ -471,27 +602,21 @@ export function CalibrationModal({
           <button
             type="button"
             className={`modal-tab ${tab === 'loopback' ? 'active' : ''}`}
-            onClick={() => {
-              if (calibrating) void handleStopCalibration();
-              setTab('loopback');
-            }}
+            onClick={() => void handleSelectTab('loopback')}
           >
             Loopback Acústico (Sin sesgo humano)
           </button>
           <button
             type="button"
             className={`modal-tab ${tab === 'audio_only' ? 'active' : ''}`}
-            onClick={() => setTab('audio_only')}
+            onClick={() => void handleSelectTab('audio_only')}
           >
             Solo Oído (Teclado USB / MIDI)
           </button>
           <button
             type="button"
             className={`modal-tab ${tab === 'microphone' ? 'active' : ''}`}
-            onClick={() => {
-              if (calibrating) void handleStopCalibration();
-              setTab('microphone');
-            }}
+            onClick={() => void handleSelectTab('microphone')}
           >
             Micrófono (pp / ff)
           </button>
@@ -550,6 +675,15 @@ export function CalibrationModal({
                     ? 'Emitiendo y midiendo chirps…'
                     : 'Ejecutar calibración loopback (8 chirps)'}
                 </button>
+                {loopbackRunning && (
+                  <button
+                    type="button"
+                    className="btn-hairline"
+                    onClick={() => void handleStopCalibration()}
+                  >
+                    Detener loopback
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -639,16 +773,17 @@ export function CalibrationModal({
                     <button
                       type="button"
                       className="btn-primary"
-                      onClick={() => void handleTap()}
+                      aria-pressed={true}
+                      onClick={() => void handleStopCalibration()}
                     >
-                      Marcar golpe (Espacio)
+                      Detener calibración
                     </button>
                     <button
                       type="button"
                       className="btn-hairline"
-                      onClick={() => void handleStopCalibration()}
+                      onClick={() => void handleTap()}
                     >
-                      Detener
+                      Marcar golpe (Espacio)
                     </button>
                   </>
                 )}

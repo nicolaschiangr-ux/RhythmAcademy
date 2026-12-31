@@ -274,7 +274,8 @@ pub fn audio_set_echo_gate_ms(state: State<'_, AppState>, ms: f32) -> Result<(),
     Ok(())
 }
 
-/// Stops the native audio output stream, microphone stream, and resets pressed keys.
+/// Stops the native audio output stream, microphone stream, cancels active calibration,
+/// and resets pressed keys.
 #[tauri::command]
 pub fn audio_stop_session(state: State<'_, AppState>) -> Result<ClockSnapshot, String> {
     {
@@ -286,6 +287,9 @@ pub fn audio_stop_session(state: State<'_, AppState>) -> Result<ClockSnapshot, S
     }
     if let Ok(mut mic) = state.mic_host.lock() {
         mic.stop();
+    }
+    if let Ok(mut cal) = state.calibration.lock() {
+        cal.stop();
     }
     if let Ok(mut kb) = state.keyboard.lock() {
         kb.reset();
@@ -420,37 +424,82 @@ pub fn audio_start_latency_calibration(
     Ok(cal.status())
 }
 
+/// Stops any active calibration metronome output and marks the assistant inactive (idempotent).
+pub fn stop_calibration_on_state(state: &AppState) -> Result<ClockSnapshot, String> {
+    {
+        let mut host = state
+            .output_host
+            .lock()
+            .map_err(lock_err("output_host"))?;
+        host.stop(state.clock.as_ref());
+    }
+    {
+        let mut cal = state
+            .calibration
+            .lock()
+            .map_err(lock_err("calibration"))?;
+        cal.stop();
+    }
+    Ok(state.clock.snapshot())
+}
+
+/// Records one calibration tap at `raw_ms`, persists valid unlocked offsets, and ALWAYS stops
+/// the native metronome output stream once all 16 taps complete (accepted OR rejected).
+pub fn record_calibration_tap_on_state(
+    state: &AppState,
+    raw_ms: f64,
+    save_path: Option<&std::path::Path>,
+) -> Result<CalibrationTapResult, String> {
+    let result = {
+        let mut cal = state
+            .calibration
+            .lock()
+            .map_err(lock_err("calibration"))?;
+        let res = cal.record_tap_at(raw_ms)?;
+
+        if res.completed {
+            let should_persist = res
+                .result_v2
+                .as_ref()
+                .map(|r| r.quality != CalibrationQuality::Unstable && !r.locked_by_teacher)
+                .unwrap_or(false);
+            if should_persist {
+                let data = cal.data();
+                state.clock.set_calibration_offset_us(data.latency_offset_us);
+                if let Some(path) = save_path {
+                    let _ = cal.save_to_file(path);
+                }
+            }
+        }
+
+        res
+    };
+
+    // Unconditionally stop the native metronome when calibration finishes (accepted OR rejected).
+    // Lock `calibration` was already dropped above to prevent lock-order deadlocks.
+    if result.completed {
+        let mut host = state
+            .output_host
+            .lock()
+            .map_err(lock_err("output_host"))?;
+        host.stop(state.clock.as_ref());
+    }
+
+    Ok(result)
+}
+
 /// Records one calibration tap using the uncompensated hardware clock time.
 ///
-/// Enforces v2 stability guard (`MAD/SD <= 18 ms`) and teacher lock before persisting.
+/// Enforces v2 stability guard (`MAD/SD <= 18 ms`), teacher lock before persisting,
+/// and unconditionally stops the native metronome once all 16 taps complete.
 #[tauri::command]
 pub fn audio_tap_calibration(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<CalibrationTapResult, String> {
     let raw_ms = state.clock.raw_now_ms();
-    let mut cal = state
-        .calibration
-        .lock()
-        .map_err(lock_err("calibration"))?;
-    let result = cal.record_tap_at(raw_ms)?;
-
-    if result.completed {
-        let should_persist = result
-            .result_v2
-            .as_ref()
-            .map(|r| r.quality != CalibrationQuality::Unstable && !r.locked_by_teacher)
-            .unwrap_or(false);
-        if should_persist {
-            let data = cal.data();
-            state.clock.set_calibration_offset_us(data.latency_offset_us);
-            if let Some(path) = calibration_file_path(&app) {
-                let _ = cal.save_to_file(&path);
-            }
-        }
-    }
-
-    Ok(result)
+    let save_path = calibration_file_path(&app);
+    record_calibration_tap_on_state(&state, raw_ms, save_path.as_deref())
 }
 
 /// Runs native acoustic loopback calibration (placeholder hook returning structured v2 result
@@ -841,5 +890,89 @@ mod tests {
             "unexpected scanned version: {:?}",
             by_scan.version
         );
+    }
+
+    #[test]
+    fn calibration_completion_stops_clock_when_accepted() {
+        use super::audio::calibration::{CalibrationDeviceType, CalibrationQuality};
+        use super::commands::record_calibration_tap_on_state;
+        use super::AppState;
+
+        let state = AppState::default();
+        {
+            let mut cal = state.calibration.lock().unwrap();
+            cal.set_device_type(CalibrationDeviceType::UsbKeyboard);
+            cal.start(0.0, 100.0); // 600 ms per beat
+        }
+        state.clock.set_running(true);
+
+        let mut last_res = None;
+        for beat in 0..16 {
+            let tap_ms = beat as f64 * 600.0 + 20.0;
+            last_res = Some(record_calibration_tap_on_state(&state, tap_ms, None).unwrap());
+        }
+
+        let final_res = last_res.expect("expected final tap result");
+        assert!(final_res.completed);
+        let v2 = final_res.result_v2.expect("expected v2 result");
+        assert_eq!(v2.quality, CalibrationQuality::Valid);
+        assert!(!state.clock.snapshot().is_running);
+        assert_eq!(state.clock.calibration_offset_us(), 20_000);
+        assert!(!state.calibration.lock().unwrap().status().active);
+    }
+
+    #[test]
+    fn calibration_completion_stops_clock_when_rejected_unstable() {
+        use super::audio::calibration::{CalibrationDeviceType, CalibrationQuality};
+        use super::commands::record_calibration_tap_on_state;
+        use super::AppState;
+
+        let state = AppState::default();
+        {
+            let mut cal = state.calibration.lock().unwrap();
+            cal.set_device_type(CalibrationDeviceType::UsbMidi);
+            cal.set_latency_offset_ms(12.0);
+            state.clock.set_calibration_offset_us(12_000);
+            cal.start(0.0, 100.0); // 600 ms per beat
+        }
+        state.clock.set_running(true);
+
+        let mut last_res = None;
+        for beat in 0..16 {
+            let jitter = if beat % 2 == 0 { 120.0 } else { -120.0 };
+            let tap_ms = beat as f64 * 600.0 + jitter;
+            last_res = Some(record_calibration_tap_on_state(&state, tap_ms, None).unwrap());
+        }
+
+        let final_res = last_res.expect("expected final tap result");
+        assert!(final_res.completed);
+        let v2 = final_res.result_v2.expect("expected v2 result");
+        assert_eq!(v2.quality, CalibrationQuality::Unstable);
+        assert!(!state.clock.snapshot().is_running);
+        assert_eq!(state.clock.calibration_offset_us(), 12_000);
+        assert!((state.calibration.lock().unwrap().data().latency_offset_ms - 12.0).abs() < 1e-6);
+        assert!(!state.calibration.lock().unwrap().status().active);
+    }
+
+    #[test]
+    fn calibration_stop_is_idempotent_and_cancels_active_session() {
+        use super::commands::{record_calibration_tap_on_state, stop_calibration_on_state};
+        use super::AppState;
+
+        let state = AppState::default();
+        state.calibration.lock().unwrap().start(0.0, 100.0);
+        state.clock.set_running(true);
+
+        for beat in 0..5 {
+            record_calibration_tap_on_state(&state, beat as f64 * 600.0 + 10.0, None).unwrap();
+        }
+        assert!(state.calibration.lock().unwrap().status().active);
+
+        let snap1 = stop_calibration_on_state(&state).unwrap();
+        let snap2 = stop_calibration_on_state(&state).unwrap();
+        assert!(!snap1.is_running);
+        assert!(!snap2.is_running);
+        assert!(!state.calibration.lock().unwrap().status().active);
+        assert!(record_calibration_tap_on_state(&state, 5.0 * 600.0 + 10.0, None).is_err());
     }
 }
