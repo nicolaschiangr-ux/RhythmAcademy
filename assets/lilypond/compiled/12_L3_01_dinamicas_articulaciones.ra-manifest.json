@@ -1,0 +1,532 @@
+{
+  "schema_version": "ra-manifest-1.0",
+  "id": "12_L3_01_dinamicas_articulaciones",
+  "order": 12,
+  "title": "L3-01 Dinámicas y Articulaciones",
+  "subtitle": "Reguladores cresc./dim., staccato, tenuto, acento, marcato, marcas A/B y digitación",
+  "composer": "RhythmAcademy · Currículo AOT",
+  "grade": "II°–III° Medio",
+  "trimester": "Anual",
+  "curriculum_stage": 3,
+  "level_tag": "Nivel 3 · Expresión",
+  "short_label": "L3-01",
+  "lilypond_version": "2.26.0",
+  "cli_flags": [
+    "-dbackend=svg",
+    "--svg",
+    "-dno-point-and-click",
+    "-dwarning-as-error"
+  ],
+  "source_file": "assets/lilypond/sources/12_L3_01_dinamicas_articulaciones.ly",
+  "source_hash_sha256": "cea9ed1e2abb9e5f28991036ab831362c2ea21257ef04dbb621c78d5dfa96db9",
+  "generated_at_iso": "2026-12-31T02:17:53+00:00",
+  "assets": {
+    "svg_file": "assets/lilypond/compiled/12_L3_01_dinamicas_articulaciones.svg",
+    "svg_bytes": 29535,
+    "svg_sha256": "943d760ebc1c74b0f2f432f063bc387ca6c8eb7aa1371676ee1874770af3403b",
+    "midi_file": "assets/lilypond/compiled/12_L3_01_dinamicas_articulaciones.midi",
+    "midi_bytes": 282,
+    "midi_sha256": "d4ec06776e57722af3cdfde1e365e683a5bcb7ac69f681721d40c67914af09f6",
+    "textedit_links": 0,
+    "svg_dimensions": {
+      "width": "297.00mm",
+      "height": "68.68mm",
+      "viewBox": "0.0000 -0.0000 177.9046 41.1417"
+    }
+  },
+  "pedagogy": {
+    "focus": "Control expresivo con reguladores crescendo/diminuendo, staccato, tenuto, marcato, marcas A/B y digitación",
+    "competencies": [
+      "listening_balance_dynamics",
+      "written_code_application"
+    ],
+    "instrument_floor": "Ensamble escolar y metalófono cromático de 25 notas + 4 carriles DUA",
+    "forbids_6_8": true,
+    "default_untimed_training": true,
+    "has_melodic_pitch": false
+  },
+  "score_meta": {
+    "initial_bpm": 100.0,
+    "initial_meter": {
+      "numerator": 4,
+      "denominator": 4
+    },
+    "total_measures": 4,
+    "total_beats_rational": [
+      16,
+      1
+    ],
+    "total_duration_sec": 9.6,
+    "total_duration_ms": 9600.0,
+    "voices": [
+      "1"
+    ],
+    "has_melodic_pitch": false,
+    "note_event_count": 13,
+    "rest_event_count": 1,
+    "total_event_count": 14
+  },
+  "midi_verification": {
+    "ticks_per_beat": 384,
+    "midi_note_count": 13,
+    "svg_note_count": 13,
+    "matched_midi_notes": 13,
+    "unmatched_midi_notes": 0,
+    "max_onset_diff_ms": 0.0,
+    "midi_duration_sec": 9.6
+  },
+  "tempo_map": [
+    {
+      "q_start": [
+        0,
+        1
+      ],
+      "q_end": [
+        16,
+        1
+      ],
+      "bpm_start": 100.0,
+      "bpm_end": 100.0,
+      "curve": "step"
+    }
+  ],
+  "meter_map": [
+    {
+      "measure": 1,
+      "q_start": [
+        0,
+        1
+      ],
+      "numerator": 4,
+      "denominator": 4,
+      "grouping": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "accent_pattern": [
+        "strong",
+        "weak",
+        "medium",
+        "weak"
+      ]
+    }
+  ],
+  "events": [
+    {
+      "data_ra_id": "ra_m1_0",
+      "kind": "note",
+      "measure": 1,
+      "beat": 1.0,
+      "voice": "1",
+      "is_rest": false,
+      "is_grace": false,
+      "onset_rational_whole": "0/1",
+      "duration_rational_whole": "1/4",
+      "onset_quarter_rational": [
+        0,
+        1
+      ],
+      "duration_quarter_rational": [
+        1,
+        1
+      ],
+      "onset_sec": 0.0,
+      "duration_sec": 0.6,
+      "onset_ms": 0.0,
+      "release_ms": 600.0,
+      "pitch": {
+        "step": "B",
+        "alter": 0,
+        "octave": 4,
+        "midi": 71,
+        "label": "B4"
+      }
+    },
+    {
+      "data_ra_id": "ra_m1_1",
+      "kind": "note",
+      "measure": 1,
+      "beat": 2.0,
+      "voice": "1",
+      "is_rest": false,
+      "is_grace": false,
+      "onset_rational_whole": "1/4",
+      "duration_rational_whole": "1/4",
+      "onset_quarter_rational": [
+        1,
+        1
+      ],
+      "duration_quarter_rational": [
+        1,
+        1
+      ],
+      "onset_sec": 0.6,
+      "duration_sec": 0.6,
+      "onset_ms": 600.0,
+      "release_ms": 1200.0,
+      "pitch": {
+        "step": "B",
+        "alter": 0,
+        "octave": 4,
+        "midi": 71,
+        "label": "B4"
+      }
+    },
+    {
+      "data_ra_id": "ra_m1_2",
+      "kind": "note",
+      "measure": 1,
+      "beat": 3.0,
+      "voice": "1",
+      "is_rest": false,
+      "is_grace": false,
+      "onset_rational_whole": "1/2",
+      "duration_rational_whole": "1/4",
+      "onset_quarter_rational": [
+        2,
+        1
+      ],
+      "duration_quarter_rational": [
+        1,
+        1
+      ],
+      "onset_sec": 1.2,
+      "duration_sec": 0.6,
+      "onset_ms": 1200.0,
+      "release_ms": 1800.0,
+      "pitch": {
+        "step": "B",
+        "alter": 0,
+        "octave": 4,
+        "midi": 71,
+        "label": "B4"
+      }
+    },
+    {
+      "data_ra_id": "ra_m1_3",
+      "kind": "note",
+      "measure": 1,
+      "beat": 4.0,
+      "voice": "1",
+      "is_rest": false,
+      "is_grace": false,
+      "onset_rational_whole": "3/4",
+      "duration_rational_whole": "1/4",
+      "onset_quarter_rational": [
+        3,
+        1
+      ],
+      "duration_quarter_rational": [
+        1,
+        1
+      ],
+      "onset_sec": 1.8,
+      "duration_sec": 0.6,
+      "onset_ms": 1800.0,
+      "release_ms": 2400.0,
+      "pitch": {
+        "step": "B",
+        "alter": 0,
+        "octave": 4,
+        "midi": 71,
+        "label": "B4"
+      }
+    },
+    {
+      "data_ra_id": "ra_m2_4",
+      "kind": "note",
+      "measure": 2,
+      "beat": 1.0,
+      "voice": "1",
+      "is_rest": false,
+      "is_grace": false,
+      "onset_rational_whole": "1/1",
+      "duration_rational_whole": "1/4",
+      "onset_quarter_rational": [
+        4,
+        1
+      ],
+      "duration_quarter_rational": [
+        1,
+        1
+      ],
+      "onset_sec": 2.4,
+      "duration_sec": 0.6,
+      "onset_ms": 2400.0,
+      "release_ms": 3000.0,
+      "pitch": {
+        "step": "B",
+        "alter": 0,
+        "octave": 4,
+        "midi": 71,
+        "label": "B4"
+      }
+    },
+    {
+      "data_ra_id": "ra_m2_5",
+      "kind": "note",
+      "measure": 2,
+      "beat": 2.0,
+      "voice": "1",
+      "is_rest": false,
+      "is_grace": false,
+      "onset_rational_whole": "5/4",
+      "duration_rational_whole": "1/4",
+      "onset_quarter_rational": [
+        5,
+        1
+      ],
+      "duration_quarter_rational": [
+        1,
+        1
+      ],
+      "onset_sec": 3.0,
+      "duration_sec": 0.6,
+      "onset_ms": 3000.0,
+      "release_ms": 3600.0,
+      "pitch": {
+        "step": "B",
+        "alter": 0,
+        "octave": 4,
+        "midi": 71,
+        "label": "B4"
+      }
+    },
+    {
+      "data_ra_id": "ra_m2_6",
+      "kind": "note",
+      "measure": 2,
+      "beat": 3.0,
+      "voice": "1",
+      "is_rest": false,
+      "is_grace": false,
+      "onset_rational_whole": "3/2",
+      "duration_rational_whole": "1/4",
+      "onset_quarter_rational": [
+        6,
+        1
+      ],
+      "duration_quarter_rational": [
+        1,
+        1
+      ],
+      "onset_sec": 3.6,
+      "duration_sec": 0.6,
+      "onset_ms": 3600.0,
+      "release_ms": 4200.0,
+      "pitch": {
+        "step": "B",
+        "alter": 0,
+        "octave": 4,
+        "midi": 71,
+        "label": "B4"
+      }
+    },
+    {
+      "data_ra_id": "ra_m2_7",
+      "kind": "note",
+      "measure": 2,
+      "beat": 4.0,
+      "voice": "1",
+      "is_rest": false,
+      "is_grace": false,
+      "onset_rational_whole": "7/4",
+      "duration_rational_whole": "1/4",
+      "onset_quarter_rational": [
+        7,
+        1
+      ],
+      "duration_quarter_rational": [
+        1,
+        1
+      ],
+      "onset_sec": 4.2,
+      "duration_sec": 0.6,
+      "onset_ms": 4200.0,
+      "release_ms": 4800.0,
+      "pitch": {
+        "step": "B",
+        "alter": 0,
+        "octave": 4,
+        "midi": 71,
+        "label": "B4"
+      }
+    },
+    {
+      "data_ra_id": "ra_m3_8",
+      "kind": "note",
+      "measure": 3,
+      "beat": 1.0,
+      "voice": "1",
+      "is_rest": false,
+      "is_grace": false,
+      "onset_rational_whole": "2/1",
+      "duration_rational_whole": "1/4",
+      "onset_quarter_rational": [
+        8,
+        1
+      ],
+      "duration_quarter_rational": [
+        1,
+        1
+      ],
+      "onset_sec": 4.8,
+      "duration_sec": 0.6,
+      "onset_ms": 4800.0,
+      "release_ms": 5400.0,
+      "pitch": {
+        "step": "B",
+        "alter": 0,
+        "octave": 4,
+        "midi": 71,
+        "label": "B4"
+      }
+    },
+    {
+      "data_ra_id": "ra_m3_9",
+      "kind": "note",
+      "measure": 3,
+      "beat": 2.0,
+      "voice": "1",
+      "is_rest": false,
+      "is_grace": false,
+      "onset_rational_whole": "9/4",
+      "duration_rational_whole": "1/4",
+      "onset_quarter_rational": [
+        9,
+        1
+      ],
+      "duration_quarter_rational": [
+        1,
+        1
+      ],
+      "onset_sec": 5.4,
+      "duration_sec": 0.6,
+      "onset_ms": 5400.0,
+      "release_ms": 6000.0,
+      "pitch": {
+        "step": "B",
+        "alter": 0,
+        "octave": 4,
+        "midi": 71,
+        "label": "B4"
+      }
+    },
+    {
+      "data_ra_id": "ra_m3_10",
+      "kind": "note",
+      "measure": 3,
+      "beat": 3.0,
+      "voice": "1",
+      "is_rest": false,
+      "is_grace": false,
+      "onset_rational_whole": "5/2",
+      "duration_rational_whole": "1/4",
+      "onset_quarter_rational": [
+        10,
+        1
+      ],
+      "duration_quarter_rational": [
+        1,
+        1
+      ],
+      "onset_sec": 6.0,
+      "duration_sec": 0.6,
+      "onset_ms": 6000.0,
+      "release_ms": 6600.0,
+      "pitch": {
+        "step": "B",
+        "alter": 0,
+        "octave": 4,
+        "midi": 71,
+        "label": "B4"
+      }
+    },
+    {
+      "data_ra_id": "ra_m3_11",
+      "kind": "note",
+      "measure": 3,
+      "beat": 4.0,
+      "voice": "1",
+      "is_rest": false,
+      "is_grace": false,
+      "onset_rational_whole": "11/4",
+      "duration_rational_whole": "1/4",
+      "onset_quarter_rational": [
+        11,
+        1
+      ],
+      "duration_quarter_rational": [
+        1,
+        1
+      ],
+      "onset_sec": 6.6,
+      "duration_sec": 0.6,
+      "onset_ms": 6600.0,
+      "release_ms": 7200.0,
+      "pitch": {
+        "step": "B",
+        "alter": 0,
+        "octave": 4,
+        "midi": 71,
+        "label": "B4"
+      }
+    },
+    {
+      "data_ra_id": "ra_m4_12",
+      "kind": "note",
+      "measure": 4,
+      "beat": 1.0,
+      "voice": "1",
+      "is_rest": false,
+      "is_grace": false,
+      "onset_rational_whole": "3/1",
+      "duration_rational_whole": "1/2",
+      "onset_quarter_rational": [
+        12,
+        1
+      ],
+      "duration_quarter_rational": [
+        2,
+        1
+      ],
+      "onset_sec": 7.2,
+      "duration_sec": 1.2,
+      "onset_ms": 7200.0,
+      "release_ms": 8400.0,
+      "pitch": {
+        "step": "B",
+        "alter": 0,
+        "octave": 4,
+        "midi": 71,
+        "label": "B4"
+      }
+    },
+    {
+      "data_ra_id": "ra_rest_m4_13",
+      "kind": "rest",
+      "measure": 4,
+      "beat": 3.0,
+      "voice": "1",
+      "is_rest": true,
+      "is_grace": false,
+      "onset_rational_whole": "7/2",
+      "duration_rational_whole": "1/2",
+      "onset_quarter_rational": [
+        14,
+        1
+      ],
+      "duration_quarter_rational": [
+        2,
+        1
+      ],
+      "onset_sec": 8.4,
+      "duration_sec": 1.2,
+      "onset_ms": 8400.0,
+      "release_ms": 9600.0,
+      "pitch": null
+    }
+  ]
+}

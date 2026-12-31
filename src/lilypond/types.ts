@@ -25,6 +25,7 @@ export interface RaManifestEvent {
   onset_ms: number;
   release_ms: number;
   pitch: RaManifestPitch | null;
+  is_tie_stop?: boolean;
 }
 
 export interface RaManifestTempoSegment {
@@ -111,6 +112,8 @@ export interface RaScoreManifest {
   tempo_map: RaManifestTempoSegment[];
   meter_map: RaManifestMeterEntry[];
   events: RaManifestEvent[];
+  unroll_measures?: number[];
+  navigation_map?: Array<{ type: string; measure: number; label: string }>;
 }
 
 export interface RaCatalogScoreSummary {

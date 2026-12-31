@@ -18,8 +18,8 @@
     "-dwarning-as-error"
   ],
   "source_file": "assets/lilypond/sources/03_7b_t3_polirritmia_3_2_aba.ly",
-  "source_hash_sha256": "3352dc8c730f260f6c75d69bc2fbc1951fc0413235e5b5ec30543ac26c6a583a",
-  "generated_at_iso": "2026-12-30T22:45:48+00:00",
+  "source_hash_sha256": "08e1774d25b8f3c59e9431afe5b4ba0148038aa7024ae3119ce6cd8b940db48f",
+  "generated_at_iso": "2026-12-31T02:17:11+00:00",
   "assets": {
     "svg_file": "assets/lilypond/compiled/03_7b_t3_polirritmia_3_2_aba.svg",
     "svg_bytes": 44204,

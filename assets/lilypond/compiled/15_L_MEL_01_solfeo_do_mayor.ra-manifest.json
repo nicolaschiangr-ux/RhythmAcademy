@@ -1,0 +1,388 @@
+{
+  "schema_version": "ra-manifest-1.0",
+  "id": "15_L_MEL_01_solfeo_do_mayor",
+  "order": 15,
+  "title": "L-MEL-01 Solfeo Básico en Do Mayor",
+  "subtitle": "Lectura melódica en Do mayor (C4–D4–E4–F4–G4–A4–G4–E4–C4) con sílabas de solfeo",
+  "composer": "RhythmAcademy · Currículo AOT",
+  "grade": "8° Básico",
+  "trimester": "T1",
+  "curriculum_stage": 2,
+  "level_tag": "Melódico 1 · Do Mayor",
+  "short_label": "L-MEL-01",
+  "lilypond_version": "2.26.0",
+  "cli_flags": [
+    "-dbackend=svg",
+    "--svg",
+    "-dno-point-and-click",
+    "-dwarning-as-error"
+  ],
+  "source_file": "assets/lilypond/sources/15_L_MEL_01_solfeo_do_mayor.ly",
+  "source_hash_sha256": "996c7230c9338635403959b4d70c8669e0b8e00961ff93ab7bea7d61b7441005",
+  "generated_at_iso": "2026-12-31T02:17:56+00:00",
+  "assets": {
+    "svg_file": "assets/lilypond/compiled/15_L_MEL_01_solfeo_do_mayor.svg",
+    "svg_bytes": 12767,
+    "svg_sha256": "2fa5f5ca912398c1cf183ccb9566f87b7df2822750f6b1c0d210f1a1a43a4d76",
+    "midi_file": "assets/lilypond/compiled/15_L_MEL_01_solfeo_do_mayor.midi",
+    "midi_bytes": 233,
+    "midi_sha256": "61a221047c26548e72c502f368dbb0a5f3a508f19783e373883abdb4c672941e",
+    "textedit_links": 0,
+    "svg_dimensions": {
+      "width": "297.00mm",
+      "height": "58.85mm",
+      "viewBox": "0.0000 -0.0000 177.9046 35.2495"
+    }
+  },
+  "pedagogy": {
+    "focus": "Lectura melódica básica en Do mayor (C4–A4–C4) con sílabas de solfeo Do, Re, Mi, Fa, Sol, La",
+    "competencies": [
+      "melodic_pitch_precision",
+      "score_chart_fluency"
+    ],
+    "instrument_floor": "Metalófono cromático de 25 notas + 4 carriles DUA",
+    "forbids_6_8": true,
+    "default_untimed_training": true,
+    "has_melodic_pitch": true
+  },
+  "score_meta": {
+    "initial_bpm": 84.0001,
+    "initial_meter": {
+      "numerator": 4,
+      "denominator": 4
+    },
+    "total_measures": 3,
+    "total_beats_rational": [
+      12,
+      1
+    ],
+    "total_duration_sec": 8.57142,
+    "total_duration_ms": 8571.42,
+    "voices": [
+      "1"
+    ],
+    "has_melodic_pitch": true,
+    "note_event_count": 9,
+    "rest_event_count": 0,
+    "total_event_count": 9
+  },
+  "midi_verification": {
+    "ticks_per_beat": 384,
+    "midi_note_count": 9,
+    "svg_note_count": 9,
+    "matched_midi_notes": 9,
+    "unmatched_midi_notes": 0,
+    "max_onset_diff_ms": 0.0,
+    "midi_duration_sec": 8.57142
+  },
+  "tempo_map": [
+    {
+      "q_start": [
+        0,
+        1
+      ],
+      "q_end": [
+        12,
+        1
+      ],
+      "bpm_start": 84.0001,
+      "bpm_end": 84.0001,
+      "curve": "step"
+    }
+  ],
+  "meter_map": [
+    {
+      "measure": 1,
+      "q_start": [
+        0,
+        1
+      ],
+      "numerator": 4,
+      "denominator": 4,
+      "grouping": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "accent_pattern": [
+        "strong",
+        "weak",
+        "medium",
+        "weak"
+      ]
+    }
+  ],
+  "events": [
+    {
+      "data_ra_id": "ra_m1_0",
+      "kind": "note",
+      "measure": 1,
+      "beat": 1.0,
+      "voice": "1",
+      "is_rest": false,
+      "is_grace": false,
+      "onset_rational_whole": "0/1",
+      "duration_rational_whole": "1/4",
+      "onset_quarter_rational": [
+        0,
+        1
+      ],
+      "duration_quarter_rational": [
+        1,
+        1
+      ],
+      "onset_sec": 0.0,
+      "duration_sec": 0.714285,
+      "onset_ms": 0.0,
+      "release_ms": 714.285,
+      "pitch": {
+        "step": "C",
+        "alter": 0,
+        "octave": 4,
+        "midi": 60,
+        "label": "C4"
+      }
+    },
+    {
+      "data_ra_id": "ra_m1_1",
+      "kind": "note",
+      "measure": 1,
+      "beat": 2.0,
+      "voice": "1",
+      "is_rest": false,
+      "is_grace": false,
+      "onset_rational_whole": "1/4",
+      "duration_rational_whole": "1/4",
+      "onset_quarter_rational": [
+        1,
+        1
+      ],
+      "duration_quarter_rational": [
+        1,
+        1
+      ],
+      "onset_sec": 0.714285,
+      "duration_sec": 0.714285,
+      "onset_ms": 714.285,
+      "release_ms": 1428.57,
+      "pitch": {
+        "step": "D",
+        "alter": 0,
+        "octave": 4,
+        "midi": 62,
+        "label": "D4"
+      }
+    },
+    {
+      "data_ra_id": "ra_m1_2",
+      "kind": "note",
+      "measure": 1,
+      "beat": 3.0,
+      "voice": "1",
+      "is_rest": false,
+      "is_grace": false,
+      "onset_rational_whole": "1/2",
+      "duration_rational_whole": "1/4",
+      "onset_quarter_rational": [
+        2,
+        1
+      ],
+      "duration_quarter_rational": [
+        1,
+        1
+      ],
+      "onset_sec": 1.42857,
+      "duration_sec": 0.714285,
+      "onset_ms": 1428.57,
+      "release_ms": 2142.855,
+      "pitch": {
+        "step": "E",
+        "alter": 0,
+        "octave": 4,
+        "midi": 64,
+        "label": "E4"
+      }
+    },
+    {
+      "data_ra_id": "ra_m1_3",
+      "kind": "note",
+      "measure": 1,
+      "beat": 4.0,
+      "voice": "1",
+      "is_rest": false,
+      "is_grace": false,
+      "onset_rational_whole": "3/4",
+      "duration_rational_whole": "1/4",
+      "onset_quarter_rational": [
+        3,
+        1
+      ],
+      "duration_quarter_rational": [
+        1,
+        1
+      ],
+      "onset_sec": 2.142855,
+      "duration_sec": 0.714285,
+      "onset_ms": 2142.855,
+      "release_ms": 2857.14,
+      "pitch": {
+        "step": "F",
+        "alter": 0,
+        "octave": 4,
+        "midi": 65,
+        "label": "F4"
+      }
+    },
+    {
+      "data_ra_id": "ra_m2_4",
+      "kind": "note",
+      "measure": 2,
+      "beat": 1.0,
+      "voice": "1",
+      "is_rest": false,
+      "is_grace": false,
+      "onset_rational_whole": "1/1",
+      "duration_rational_whole": "1/4",
+      "onset_quarter_rational": [
+        4,
+        1
+      ],
+      "duration_quarter_rational": [
+        1,
+        1
+      ],
+      "onset_sec": 2.85714,
+      "duration_sec": 0.714285,
+      "onset_ms": 2857.14,
+      "release_ms": 3571.425,
+      "pitch": {
+        "step": "G",
+        "alter": 0,
+        "octave": 4,
+        "midi": 67,
+        "label": "G4"
+      }
+    },
+    {
+      "data_ra_id": "ra_m2_5",
+      "kind": "note",
+      "measure": 2,
+      "beat": 2.0,
+      "voice": "1",
+      "is_rest": false,
+      "is_grace": false,
+      "onset_rational_whole": "5/4",
+      "duration_rational_whole": "1/4",
+      "onset_quarter_rational": [
+        5,
+        1
+      ],
+      "duration_quarter_rational": [
+        1,
+        1
+      ],
+      "onset_sec": 3.571425,
+      "duration_sec": 0.714285,
+      "onset_ms": 3571.425,
+      "release_ms": 4285.71,
+      "pitch": {
+        "step": "A",
+        "alter": 0,
+        "octave": 4,
+        "midi": 69,
+        "label": "A4"
+      }
+    },
+    {
+      "data_ra_id": "ra_m2_6",
+      "kind": "note",
+      "measure": 2,
+      "beat": 3.0,
+      "voice": "1",
+      "is_rest": false,
+      "is_grace": false,
+      "onset_rational_whole": "3/2",
+      "duration_rational_whole": "1/4",
+      "onset_quarter_rational": [
+        6,
+        1
+      ],
+      "duration_quarter_rational": [
+        1,
+        1
+      ],
+      "onset_sec": 4.28571,
+      "duration_sec": 0.714285,
+      "onset_ms": 4285.71,
+      "release_ms": 4999.995,
+      "pitch": {
+        "step": "G",
+        "alter": 0,
+        "octave": 4,
+        "midi": 67,
+        "label": "G4"
+      }
+    },
+    {
+      "data_ra_id": "ra_m2_7",
+      "kind": "note",
+      "measure": 2,
+      "beat": 4.0,
+      "voice": "1",
+      "is_rest": false,
+      "is_grace": false,
+      "onset_rational_whole": "7/4",
+      "duration_rational_whole": "1/4",
+      "onset_quarter_rational": [
+        7,
+        1
+      ],
+      "duration_quarter_rational": [
+        1,
+        1
+      ],
+      "onset_sec": 4.999995,
+      "duration_sec": 0.714285,
+      "onset_ms": 4999.995,
+      "release_ms": 5714.28,
+      "pitch": {
+        "step": "E",
+        "alter": 0,
+        "octave": 4,
+        "midi": 64,
+        "label": "E4"
+      }
+    },
+    {
+      "data_ra_id": "ra_m3_8",
+      "kind": "note",
+      "measure": 3,
+      "beat": 1.0,
+      "voice": "1",
+      "is_rest": false,
+      "is_grace": false,
+      "onset_rational_whole": "2/1",
+      "duration_rational_whole": "1/1",
+      "onset_quarter_rational": [
+        8,
+        1
+      ],
+      "duration_quarter_rational": [
+        4,
+        1
+      ],
+      "onset_sec": 5.71428,
+      "duration_sec": 2.85714,
+      "onset_ms": 5714.28,
+      "release_ms": 8571.42,
+      "pitch": {
+        "step": "C",
+        "alter": 0,
+        "octave": 4,
+        "midi": 60,
+        "label": "C4"
+      }
+    }
+  ]
+}

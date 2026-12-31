@@ -187,5 +187,136 @@
       "default_untimed_training": true,
       "has_melodic_pitch": true
     }
+  },
+  {
+    "id": "10_L1_01_pulso_negras_corcheas",
+    "order": 10,
+    "source_file": "10_L1_01_pulso_negras_corcheas.ly",
+    "title": "L1-01 Pulso: Negras y Corcheas",
+    "subtitle": "Lectura básica en 4/4 con negras, pares de corcheas, silencio de negra y sílabas ta/ti",
+    "composer": "RhythmAcademy · Currículo AOT",
+    "grade": "7° Básico",
+    "trimester": "T1",
+    "curriculum_stage": 1,
+    "level_tag": "Nivel 1 · 7° Básico",
+    "short_label": "L1-01",
+    "pedagogy": {
+      "focus": "Pulso estable en 4/4 con negras, pares de corcheas, blanca, silencio de negra y sílabas rítmicas ta/ti",
+      "competencies": ["rhythmic_pulse_precision", "score_chart_fluency"],
+      "instrument_floor": "Metalófono cromático de 25 notas + 4 carriles DUA",
+      "forbids_6_8": true,
+      "default_untimed_training": true,
+      "has_melodic_pitch": false
+    }
+  },
+  {
+    "id": "11_L2_01_sincopa_ligaduras_dc",
+    "order": 11,
+    "source_file": "11_L2_01_sincopa_ligaduras_dc.ly",
+    "title": "L2-01 Síncopa, Ligaduras y D.C. al Fine",
+    "subtitle": "Contratiempos, ligaduras entre compases y navegación estructural D.C. al Fine",
+    "composer": "RhythmAcademy · Currículo AOT",
+    "grade": "8° Básico",
+    "trimester": "T1",
+    "curriculum_stage": 2,
+    "level_tag": "Nivel 2 · 8° Básico",
+    "short_label": "L2-01",
+    "unroll_measures": [1, 2, 3, 4, 1, 2],
+    "navigation_map": [
+      { "type": "fine", "measure": 2, "label": "Fine" },
+      { "type": "dc_al_fine", "measure": 4, "label": "D.C. al Fine" }
+    ],
+    "pedagogy": {
+      "focus": "Síncopas, contratiempos, ligaduras de unión entre compases y navegación D.C. al Fine",
+      "competencies": ["rhythmic_pulse_precision", "score_chart_fluency"],
+      "instrument_floor": "Metalófono cromático de 25 notas + 4 carriles DUA",
+      "forbids_6_8": true,
+      "default_untimed_training": true,
+      "has_melodic_pitch": false
+    }
+  },
+  {
+    "id": "12_L3_01_dinamicas_articulaciones",
+    "order": 12,
+    "source_file": "12_L3_01_dinamicas_articulaciones.ly",
+    "title": "L3-01 Dinámicas y Articulaciones",
+    "subtitle": "Reguladores cresc./dim., staccato, tenuto, acento, marcato, marcas A/B y digitación",
+    "composer": "RhythmAcademy · Currículo AOT",
+    "grade": "II°–III° Medio",
+    "trimester": "Anual",
+    "curriculum_stage": 3,
+    "level_tag": "Nivel 3 · Expresión",
+    "short_label": "L3-01",
+    "pedagogy": {
+      "focus": "Control expresivo con reguladores crescendo/diminuendo, staccato, tenuto, marcato, marcas A/B y digitación",
+      "competencies": ["listening_balance_dynamics", "written_code_application"],
+      "instrument_floor": "Ensamble escolar y metalófono cromático de 25 notas + 4 carriles DUA",
+      "forbids_6_8": true,
+      "default_untimed_training": true,
+      "has_melodic_pitch": false
+    }
+  },
+  {
+    "id": "13_L4_01_polirritmia_dos_manos",
+    "order": 13,
+    "source_file": "13_L4_01_polirritmia_dos_manos.ly",
+    "title": "L4-01 Polirritmia a Dos Manos (3:2)",
+    "subtitle": "Independencia bimanual en dos voces simultáneas: tresillos contra subdivisión binaria",
+    "composer": "RhythmAcademy · Currículo AOT",
+    "grade": "7° Básico",
+    "trimester": "T3",
+    "curriculum_stage": 1,
+    "level_tag": "Nivel 4 · Polirritmia",
+    "short_label": "L4-01",
+    "pedagogy": {
+      "focus": "Independencia bimanual (F/J) en dos voces simultáneas combinando tresillos de negra y corchea contra subdivisión binaria",
+      "competencies": ["rhythmic_pulse_precision", "score_chart_fluency"],
+      "instrument_floor": "Metalófono cromático de 25 notas + 4 carriles DUA",
+      "forbids_6_8": true,
+      "default_untimed_training": true,
+      "has_melodic_pitch": false
+    }
+  },
+  {
+    "id": "14_L5_01_metricas_irregulares",
+    "order": 14,
+    "source_file": "14_L5_01_metricas_irregulares.ly",
+    "title": "L5-01 Métricas Irregulares (5/8 y 7/8)",
+    "subtitle": "Métricas aditivas 5/8 (3+2) a 7/8 (2+2+3) con accelerando y cambio de tempo subito",
+    "composer": "RhythmAcademy · Currículo AOT",
+    "grade": "II°–III° Medio",
+    "trimester": "Anual",
+    "curriculum_stage": 3,
+    "level_tag": "Nivel 5 · Irregulares",
+    "short_label": "L5-01",
+    "pedagogy": {
+      "focus": "Agrupación aditiva 5/8 (3+2) y 7/8 (2+2+3), accelerando progresivo y cambio de tempo subito",
+      "competencies": ["rhythmic_pulse_precision", "score_chart_fluency"],
+      "instrument_floor": "Ensamble escolar y metalófono cromático de 25 notas + 4 carriles DUA",
+      "forbids_6_8": false,
+      "default_untimed_training": true,
+      "has_melodic_pitch": false
+    }
+  },
+  {
+    "id": "15_L_MEL_01_solfeo_do_mayor",
+    "order": 15,
+    "source_file": "15_L_MEL_01_solfeo_do_mayor.ly",
+    "title": "L-MEL-01 Solfeo Básico en Do Mayor",
+    "subtitle": "Lectura melódica en Do mayor (C4–D4–E4–F4–G4–A4–G4–E4–C4) con sílabas de solfeo",
+    "composer": "RhythmAcademy · Currículo AOT",
+    "grade": "8° Básico",
+    "trimester": "T1",
+    "curriculum_stage": 2,
+    "level_tag": "Melódico 1 · Do Mayor",
+    "short_label": "L-MEL-01",
+    "pedagogy": {
+      "focus": "Lectura melódica básica en Do mayor (C4–A4–C4) con sílabas de solfeo Do, Re, Mi, Fa, Sol, La",
+      "competencies": ["melodic_pitch_precision", "score_chart_fluency"],
+      "instrument_floor": "Metalófono cromático de 25 notas + 4 carriles DUA",
+      "forbids_6_8": true,
+      "default_untimed_training": true,
+      "has_melodic_pitch": true
+    }
   }
 ]

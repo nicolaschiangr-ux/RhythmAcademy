@@ -600,13 +600,16 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
           if (!svgRoot) return;
           for (const j of judgments) {
             const targetId = j.xml_id || j.event_id;
-            const el = findRaElement(svgRoot, targetId);
             const fbKind = classifyLilyPondFeedback(j);
+            const allTargetIds = [targetId, ...(j.tied_xml_ids ?? [])];
             feedbackKindMapRef.current.set(targetId, fbKind);
-            if (el) {
-              el.setAttribute('data-judgment', j.visual_status);
-              el.setAttribute('data-ra-feedback', fbKind);
-              judgmentMapRef.current.set(targetId, j.visual_status);
+            for (const tid of allTargetIds) {
+              const el = findRaElement(svgRoot, tid);
+              if (el) {
+                el.setAttribute('data-judgment', j.visual_status);
+                el.setAttribute('data-ra-feedback', fbKind);
+                judgmentMapRef.current.set(tid, j.visual_status);
+              }
             }
           }
           syncOverlayPositions();
@@ -645,68 +648,112 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
 
         const anchors = anchorsRef.current;
         const playhead = playheadRef.current;
+        const hasUnrolled = Boolean(entry.manifest.unroll_measures?.length);
+        const anchorByRaId = hasUnrolled
+          ? new Map(anchors.map((a) => [a.raId, a]))
+          : null;
+
         if (playhead && anchors.length > 0 && isPlaying && scoreTimeMs >= -10) {
-          let curr = anchors[0];
-          let next = anchors[0];
-          const last = anchors[anchors.length - 1];
-          if (scoreTimeMs <= anchors[0].event.onset_ms) {
-            curr = anchors[0];
-            next = anchors[0];
-          } else if (scoreTimeMs >= last.event.onset_ms) {
-            curr = last;
-            next = last;
-          } else {
-            for (let i = 0; i < anchors.length - 1; i++) {
-              if (
-                scoreTimeMs >= anchors[i].event.onset_ms &&
-                scoreTimeMs <= anchors[i + 1].event.onset_ms
-              ) {
-                curr = anchors[i];
-                next = anchors[i + 1];
-                break;
+          const timelinePoints: Array<{
+            onset_ms: number;
+            release_ms: number;
+            anchor: RaAnchorBox;
+          }> = hasUnrolled && anchorByRaId
+            ? entry.scoreIr.events
+                .map((ev) => {
+                  const anchor = anchorByRaId.get(ev.xml_id);
+                  return anchor
+                    ? { onset_ms: ev.onset_ms, release_ms: ev.release_ms, anchor }
+                    : null;
+                })
+                .filter(
+                  (p): p is { onset_ms: number; release_ms: number; anchor: RaAnchorBox } =>
+                    p !== null
+                )
+            : anchors.map((anchor) => ({
+                onset_ms: anchor.event.onset_ms,
+                release_ms: anchor.event.release_ms,
+                anchor,
+              }));
+
+          let currPt = timelinePoints[0];
+          let nextPt = timelinePoints[0];
+          const lastPt = timelinePoints[timelinePoints.length - 1];
+          if (currPt && lastPt) {
+            if (scoreTimeMs <= currPt.onset_ms) {
+              currPt = timelinePoints[0];
+              nextPt = timelinePoints[0];
+            } else if (scoreTimeMs >= lastPt.onset_ms) {
+              currPt = lastPt;
+              nextPt = lastPt;
+            } else {
+              for (let i = 0; i < timelinePoints.length - 1; i++) {
+                if (
+                  scoreTimeMs >= timelinePoints[i].onset_ms &&
+                  scoreTimeMs <= timelinePoints[i + 1].onset_ms
+                ) {
+                  currPt = timelinePoints[i];
+                  nextPt = timelinePoints[i + 1];
+                  break;
+                }
               }
             }
+
+            const curr = currPt.anchor;
+            const next = nextPt.anchor;
+            let x = curr.x;
+            let topY = curr.topY;
+            let bottomY = curr.bottomY;
+            const sameSystem =
+              next.systemIndex === curr.systemIndex && next.x >= curr.x - 4;
+
+            if (currPt === nextPt) {
+              const span = Math.max(80, currPt.release_ms - currPt.onset_ms);
+              const t = Math.max(0, Math.min(1, (scoreTimeMs - currPt.onset_ms) / span));
+              x = curr.x + Math.min(Math.max(curr.width + 18, 28), 56) * t;
+            } else if (sameSystem && nextPt.onset_ms > currPt.onset_ms) {
+              const t = Math.max(
+                0,
+                Math.min(
+                  1,
+                  (scoreTimeMs - currPt.onset_ms) / (nextPt.onset_ms - currPt.onset_ms)
+                )
+              );
+              x = curr.x + (next.x - curr.x) * t;
+            } else if (scoreTimeMs >= nextPt.onset_ms - 8) {
+              x = next.x;
+              topY = next.topY;
+              bottomY = next.bottomY;
+            }
+
+            playhead.style.opacity = '1';
+            playhead.style.transform = `translate3d(${x.toFixed(1)}px, ${topY.toFixed(1)}px, 0)`;
+            playhead.style.height = `${Math.max(36, bottomY - topY).toFixed(1)}px`;
           }
-
-          let x = curr.x;
-          let topY = curr.topY;
-          let bottomY = curr.bottomY;
-          const sameSystem =
-            next.systemIndex === curr.systemIndex && next.x >= curr.x - 4;
-
-          if (curr === next) {
-            const span = Math.max(80, curr.event.release_ms - curr.event.onset_ms);
-            const t = Math.max(0, Math.min(1, (scoreTimeMs - curr.event.onset_ms) / span));
-            x = curr.x + Math.min(Math.max(curr.width + 18, 28), 56) * t;
-          } else if (sameSystem && next.event.onset_ms > curr.event.onset_ms) {
-            const t = Math.max(
-              0,
-              Math.min(
-                1,
-                (scoreTimeMs - curr.event.onset_ms) / (next.event.onset_ms - curr.event.onset_ms)
-              )
-            );
-            x = curr.x + (next.x - curr.x) * t;
-          } else if (scoreTimeMs >= next.event.onset_ms - 8) {
-            x = next.x;
-            topY = next.topY;
-            bottomY = next.bottomY;
-          }
-
-          playhead.style.opacity = '1';
-          playhead.style.transform = `translate3d(${x.toFixed(1)}px, ${topY.toFixed(1)}px, 0)`;
-          playhead.style.height = `${Math.max(36, bottomY - topY).toFixed(1)}px`;
         } else if (playhead) {
           playhead.style.opacity = '0';
         }
 
         if (isPlaying && scoreTimeMs >= -8) {
           const nextActive = new Set<string>();
-          for (const ev of entry.manifest.events) {
-            if (ev.is_grace) continue;
-            if (voices.length >= 2 && !effectiveVoices.has(ev.voice || '1')) continue;
-            if (scoreTimeMs >= ev.onset_ms - 10 && scoreTimeMs <= ev.release_ms + 30) {
-              nextActive.add(ev.data_ra_id);
+          if (hasUnrolled) {
+            for (const ev of entry.scoreIr.events) {
+              if (ev.is_grace) continue;
+              if (voices.length >= 2 && !effectiveVoices.has(ev.voice || '1')) continue;
+              if (scoreTimeMs >= ev.onset_ms - 10 && scoreTimeMs <= ev.release_ms + 30) {
+                nextActive.add(ev.xml_id);
+                if (ev.tied_xml_ids) {
+                  for (const tiedId of ev.tied_xml_ids) nextActive.add(tiedId);
+                }
+              }
+            }
+          } else {
+            for (const ev of entry.manifest.events) {
+              if (ev.is_grace) continue;
+              if (voices.length >= 2 && !effectiveVoices.has(ev.voice || '1')) continue;
+              if (scoreTimeMs >= ev.onset_ms - 10 && scoreTimeMs <= ev.release_ms + 30) {
+                nextActive.add(ev.data_ra_id);
+              }
             }
           }
           let changed = nextActive.size !== activeIdsRef.current.size;
@@ -741,7 +788,7 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
       return () => {
         if (rafId) cancelAnimationFrame(rafId);
       };
-    }, [isPlaying, getScoreTimeMs, onFrameTick, entry.manifest.events, voices.length, effectiveVoices, applyActiveHighlights]);
+    }, [isPlaying, getScoreTimeMs, onFrameTick, entry.manifest.events, entry.manifest.unroll_measures, entry.scoreIr.events, voices.length, effectiveVoices, applyActiveHighlights]);
 
     const handleSwitchDiagnosticMode = (nextMode: DiagnosticMode) => {
       const next = resolveDiagnosticModeTransition(
@@ -874,7 +921,7 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
             </span>
             <span className="score-feature-pill">{entry.level}</span>
             <span className="score-feature-pill melodic">
-              {entry.manifest.score_meta.note_event_count} eventos · 0 textedit://
+              {entry.scoreIr.events.filter((e) => !e.is_rest).length} eventos · 0 textedit://
             </span>
             {entry.manifest.pedagogy.forbids_6_8 && (
               <span className="score-feature-pill">Sin 6/8</span>

@@ -18,8 +18,8 @@
     "-dwarning-as-error"
   ],
   "source_file": "assets/lilypond/sources/01_7b_t1_lectura_1a.ly",
-  "source_hash_sha256": "291aee9640fee17ed251c6b6b4ff52d8494c5338767c144f980ffccbef19d76c",
-  "generated_at_iso": "2026-12-30T22:45:45+00:00",
+  "source_hash_sha256": "76f6d8654efa6056e40303d7862149bae7e37c02105955f75ffa16c14f8c9481",
+  "generated_at_iso": "2026-12-31T02:17:08+00:00",
   "assets": {
     "svg_file": "assets/lilypond/compiled/01_7b_t1_lectura_1a.svg",
     "svg_bytes": 28896,

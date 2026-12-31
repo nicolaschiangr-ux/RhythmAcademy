@@ -23,7 +23,8 @@
          fallback)))
 
 #(define (ra-id-engraver context)
-   (let ((counter 0))
+   (let ((counter 0)
+         (ties '()))
      (make-engraver
        (acknowledgers
          ((note-head-interface engraver grob source-engraver)
@@ -86,4 +87,16 @@
                 (data-ra-duration . ,(ra-duration->rational-str dur))
                 (data-ra-voice . ,voice-id)
                 (data-ra-midi . "")
-                (data-ra-grace . ,(ly:moment-grace-numerator mom))))))))))
+                (data-ra-grace . ,(ly:moment-grace-numerator mom))))))
+         ((tie-interface engraver grob source-engraver)
+          (set! ties (cons grob ties))))
+       ((finalize engraver)
+        (for-each
+          (lambda (tie)
+            (let ((right-head (ly:spanner-bound tie RIGHT)))
+              (when (ly:grob? right-head)
+                (let ((attrs (ly:grob-property right-head 'output-attributes '())))
+                  (when (pair? attrs)
+                    (ly:grob-set-property! right-head 'output-attributes
+                      (append attrs '((data-ra-tie-stop . "true")))))))))
+          ties)))))

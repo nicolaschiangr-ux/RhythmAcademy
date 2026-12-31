@@ -18,8 +18,8 @@
     "-dwarning-as-error"
   ],
   "source_file": "assets/lilypond/sources/04_8b_t1_diatonica_sincopa.ly",
-  "source_hash_sha256": "f6aaac16537d96d2805815241091435bbe55a237524b8fa3228c73c4c85917be",
-  "generated_at_iso": "2026-12-30T22:45:49+00:00",
+  "source_hash_sha256": "e4923721c9ecf097164068c83baa0721eca8c54fadef5bb7b0f84b5c4c4c1220",
+  "generated_at_iso": "2026-12-31T02:17:12+00:00",
   "assets": {
     "svg_file": "assets/lilypond/compiled/04_8b_t1_diatonica_sincopa.svg",
     "svg_bytes": 32201,

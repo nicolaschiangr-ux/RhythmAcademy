@@ -363,6 +363,7 @@ def parse_svg_ra_elements(svg_path: Path) -> tuple[list[dict], int, dict[str, st
         voice = elem.attrib.get("data-ra-voice", "1") or "1"
         midi_raw = elem.attrib.get("data-ra-midi", "").strip()
         midi_num = int(midi_raw) if midi_raw != "" else None
+        is_tie_stop = elem.attrib.get("data-ra-tie-stop", "").strip().lower() == "true"
 
         elements.append({
             "data_ra_id": ra_id,
@@ -376,6 +377,7 @@ def parse_svg_ra_elements(svg_path: Path) -> tuple[list[dict], int, dict[str, st
             "voice": voice,
             "midi": midi_num,
             "grace": grace_num,
+            "is_tie_stop": is_tie_stop,
         })
 
     return elements, textedit_count, svg_meta
@@ -409,7 +411,7 @@ def build_manifest(meta_entry: dict, svg_path: Path, midi_path: Path, lp_version
         voices_set.add(item["voice"])
         pitch_info = midi_to_pitch_info(item["midi"]) if item["midi"] is not None else None
 
-        events.append({
+        event_entry: dict = {
             "data_ra_id": item["data_ra_id"],
             "kind": item["kind"],
             "measure": item["measure"],
@@ -426,24 +428,67 @@ def build_manifest(meta_entry: dict, svg_path: Path, midi_path: Path, lp_version
             "onset_ms": round(float(onset_sec_f * 1000), 3),
             "release_ms": round(float(release_sec_f * 1000), 3),
             "pitch": pitch_info,
-        })
+        }
+        if item["is_tie_stop"]:
+            event_entry["is_tie_stop"] = True
+        events.append(event_entry)
 
     events.sort(key=lambda e: (e["onset_ms"], e["voice"], e["measure"], e["data_ra_id"]))
 
-    # Verify MIDI alignment against SVG note events
+    # Verify MIDI alignment against SVG note attacks (excluding tie continuations, supporting unroll_measures)
     svg_notes = [e for e in events if not e["is_rest"] and not e["is_grace"]]
+    unroll_measures: list[int] | None = meta_entry.get("unroll_measures")
+    svg_meas_pos_by_id = {item["data_ra_id"]: item["measure_pos_whole"] for item in svg_elements}
+
+    expected_midi_attacks: list[dict] = []
+    if unroll_measures:
+        # Compute quarter-note length of each source measure from meter_map
+        def measure_length_q(measure_num: int) -> Fraction:
+            chosen = meter_map[0]
+            for m_entry in meter_map:
+                if m_entry["measure"] <= measure_num:
+                    chosen = m_entry
+                else:
+                    break
+            return Fraction(chosen["numerator"] * 4, chosen["denominator"])
+
+        events_by_measure: dict[int, list[dict]] = {}
+        for ev in svg_notes:
+            if ev.get("is_tie_stop"):
+                continue
+            events_by_measure.setdefault(ev["measure"], []).append(ev)
+
+        q_offset = Fraction(0)
+        for src_m in unroll_measures:
+            for ev in events_by_measure.get(src_m, []):
+                m_pos_w = svg_meas_pos_by_id.get(ev["data_ra_id"], Fraction(0))
+                attack_q = q_offset + m_pos_w * 4
+                expected_midi_attacks.append({
+                    "onset_ms": float(q_to_sec(attack_q) * 1000),
+                    "midi": ev["pitch"]["midi"] if ev["pitch"] else None,
+                })
+            q_offset += measure_length_q(src_m)
+    else:
+        for ev in svg_notes:
+            if ev.get("is_tie_stop"):
+                continue
+            expected_midi_attacks.append({
+                "onset_ms": ev["onset_ms"],
+                "midi": ev["pitch"]["midi"] if ev["pitch"] else None,
+            })
+
     midi_notes = midi_info["midi_notes"]
     max_onset_diff_ms = 0.0
     matched_midi_count = 0
     unmatched_midi_notes = 0
 
-    remaining_svg = list(range(len(svg_notes)))
+    remaining_expected = list(range(len(expected_midi_attacks)))
     for mn in midi_notes:
         best_pos = None
         best_diff = float("inf")
-        for pos, idx in enumerate(remaining_svg):
-            sn = svg_notes[idx]
-            sn_midi = sn["pitch"]["midi"] if sn["pitch"] else None
+        for pos, idx in enumerate(remaining_expected):
+            sn = expected_midi_attacks[idx]
+            sn_midi = sn["midi"]
             if sn_midi is not None and sn_midi != mn["midi"]:
                 continue
             diff = abs(sn["onset_ms"] - mn["onset_ms"])
@@ -453,13 +498,17 @@ def build_manifest(meta_entry: dict, svg_path: Path, midi_path: Path, lp_version
         if best_pos is not None and best_diff <= 2.0:
             matched_midi_count += 1
             max_onset_diff_ms = max(max_onset_diff_ms, best_diff)
-            remaining_svg.pop(best_pos)
+            remaining_expected.pop(best_pos)
         else:
             unmatched_midi_notes += 1
 
     if unmatched_midi_notes > 0:
         raise ValueError(
             f"{meta_entry['id']}: MIDI alignment failed ({unmatched_midi_notes} unmatched MIDI note(s) > 2.0 ms tolerance)"
+        )
+    if len(midi_notes) != len(expected_midi_attacks):
+        raise ValueError(
+            f"{meta_entry['id']}: MIDI attack count mismatch (midi={len(midi_notes)}, expected={len(expected_midi_attacks)})"
         )
 
     total_duration_sec = max(
@@ -471,7 +520,7 @@ def build_manifest(meta_entry: dict, svg_path: Path, midi_path: Path, lp_version
     svg_bytes = normalize_lf_bytes(svg_path.read_bytes())
     midi_bytes = midi_path.read_bytes()
 
-    return {
+    manifest: dict = {
         "schema_version": MANIFEST_SCHEMA_VERSION,
         "id": meta_entry["id"],
         "order": meta_entry["order"],
@@ -528,6 +577,11 @@ def build_manifest(meta_entry: dict, svg_path: Path, midi_path: Path, lp_version
         "meter_map": meter_map,
         "events": events,
     }
+    if unroll_measures:
+        manifest["unroll_measures"] = list(unroll_measures)
+    if meta_entry.get("navigation_map"):
+        manifest["navigation_map"] = list(meta_entry["navigation_map"])
+    return manifest
 
 
 def compile_single_score(lp_bin: Path, meta_entry: dict, source_path: Path, out_svg: Path, out_midi: Path) -> None:
