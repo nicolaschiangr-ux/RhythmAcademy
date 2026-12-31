@@ -20,6 +20,8 @@
     "typecheck": "tsc --noEmit",
     "score:build": "python scripts/build_lilypond_assets.py",
     "score:verify": "python scripts/build_lilypond_assets.py --check",
+    "score:pdf": "python scripts/build_lilypond_pdfs.py",
+    "score:pdf:sample": "python scripts/build_lilypond_pdfs.py --sample --compare",
     "version:check": "node scripts/version-sync.mjs --check",
     "version:bump": "node scripts/version-sync.mjs"
   },

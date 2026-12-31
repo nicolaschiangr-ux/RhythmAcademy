@@ -106,13 +106,19 @@ def write_text_lf(path: Path, text: str) -> None:
     path.write_bytes(normalized.encode("utf-8"))
 
 
+SVG_MIDI_INCLUDES = ("ra_base.ily", "ra_sync_engraver.ily")
+
+
 def compute_source_hash(meta_entry: dict, source_path: Path, lp_version: str) -> str:
     hasher = hashlib.sha256()
     canonical_ly = source_path.read_text(encoding="utf-8").replace("\r\n", "\n").encode("utf-8")
     hasher.update(b"SOURCE:\n")
     hasher.update(canonical_ly)
     hasher.update(b"\nINCLUDES:\n")
-    for inc in sorted(INCLUDES_DIR.glob("*.ily")):
+    for inc_name in SVG_MIDI_INCLUDES:
+        inc = INCLUDES_DIR / inc_name
+        if not inc.is_file():
+            continue
         hasher.update(inc.name.encode("utf-8"))
         hasher.update(b":")
         hasher.update(inc.read_text(encoding="utf-8").replace("\r\n", "\n").encode("utf-8"))
