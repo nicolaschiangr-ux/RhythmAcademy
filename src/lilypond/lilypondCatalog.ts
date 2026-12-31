@@ -1,7 +1,7 @@
 import type { EventJudgment } from '@rhythm-academy/judge-core';
 import {
   gcd,
-  type NavigationMark,
+  type NavigationMarker,
   type Rational,
   type ScoreEvent,
   type ScoreIR,
@@ -301,9 +301,9 @@ export function lilypondManifestToScoreIR(manifest: RaScoreManifest): ScoreIR {
     totalDurationMs = Math.round(quarterToSec(rationalToFloat(qOffset), tempoMap) * 1000000) / 1000;
   }
 
-  const navigationMap: NavigationMark[] | undefined = manifest.navigation_map
+  const navigationMap: NavigationMarker[] | undefined = manifest.navigation_map
     ? manifest.navigation_map.map((n) => ({
-        type: n.type as NavigationMark['type'],
+        type: n.type as NavigationMarker['type'],
         measure: n.measure,
         label: n.label,
       }))

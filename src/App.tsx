@@ -34,7 +34,6 @@ import {
   filterScoreForVoices,
 } from './engine/AudioBridge';
 import type {
-  CurriculumIndexItem,
   DetectedPitchSample,
   MuteBarsConfig,
   PracticeHistoryEntry,
@@ -43,7 +42,6 @@ import type {
   RhythmPackV1,
   SubdivisionMode,
 } from './contracts/v2Types';
-import curriculumIndexData from '../assets/curriculum/curriculum_index.json';
 import {
   VerovioRenderer,
   type VerovioRendererHandle,
@@ -57,8 +55,10 @@ import {
   resolveLilyPondEloDomain,
 } from './lilypond/lilypondCatalog';
 import {
+  buildClassroomLibraryOptions,
   createLilyPondExercise,
   createMusicXmlExercise,
+  findLilyPondScoreByPackItem,
   resolveKeyboardBindingMode,
   resolveSessionExecutionPolicy,
   type ActiveExerciseState,
@@ -147,14 +147,8 @@ import {
   type PersistedStreaksState,
 } from './studio/practiceStreaks';
 
-// Vite eager globs for the 5 Golden Scores and the 6 curriculum works
+// Vite eager glob for the 5 Golden Scores (Verovio WASM regression bank per ADR-001)
 const FIXTURE_MODULES = import.meta.glob<string>('../tests/fixtures/*.musicxml', {
-  query: '?raw',
-  import: 'default',
-  eager: true,
-});
-
-const CURRICULUM_MODULES = import.meta.glob<string>('../assets/curriculum/*.musicxml', {
   query: '?raw',
   import: 'default',
   eager: true,
@@ -164,7 +158,7 @@ interface FixtureOption {
   id: string;
   label: string;
   level: string;
-  group: 'curriculum' | 'golden';
+  group: 'golden';
   xml: string;
 }
 
@@ -175,22 +169,6 @@ const FIXTURE_LABELS: Record<string, string> = {
   '04_dynamics_articulations.musicxml': '04 · Dinámicas y articulaciones',
   '05_variable_bpm.musicxml': '05 · Tempo variable / fermata',
 };
-
-const CURRICULUM_INDEX = curriculumIndexData as CurriculumIndexItem[];
-
-const CURRICULUM_SCORES: FixtureOption[] = Object.entries(CURRICULUM_MODULES)
-  .map(([path, xml]) => {
-    const file = path.split('/').pop() ?? path;
-    const meta = CURRICULUM_INDEX.find((item) => item.file === file);
-    return {
-      id: `curr:${file}`,
-      label: meta ? meta.title : file.replace(/\.musicxml$/i, ''),
-      level: meta?.level ?? 'Currículo',
-      group: 'curriculum' as const,
-      xml,
-    };
-  })
-  .sort((a, b) => a.id.localeCompare(b.id));
 
 const GOLDEN_FIXTURES: FixtureOption[] = Object.entries(FIXTURE_MODULES)
   .map(([path, xml]) => {
@@ -205,14 +183,15 @@ const GOLDEN_FIXTURES: FixtureOption[] = Object.entries(FIXTURE_MODULES)
   })
   .sort((a, b) => a.id.localeCompare(b.id));
 
-const ALL_SCORES: FixtureOption[] = [...CURRICULUM_SCORES, ...GOLDEN_FIXTURES];
-
-const LIBRARY_OPTIONS: LibraryScoreOption[] = ALL_SCORES.map((s) => ({
-  id: s.id,
-  label: s.label,
-  level: s.level,
-  xml: s.xml,
-}));
+const LIBRARY_OPTIONS: LibraryScoreOption[] = buildClassroomLibraryOptions(
+  GOLDEN_FIXTURES.map((s) => ({
+    id: s.id,
+    label: s.label,
+    level: s.level,
+    xml: s.xml,
+    engine: 'verovio' as const,
+  }))
+);
 
 const PROFILES: DifficultyProfile[] = ['Estudiante', 'Académico', 'Conservatorio'];
 const SPEED_PRESETS = [0.5, 0.75, 1.0, 1.25];
@@ -335,7 +314,7 @@ export default function App() {
 
   // Score state (single source of truth via activeExercise)
   const [selectedScoreId, setSelectedScoreId] = useState<string>(
-    LILYPOND_SCORES[0]?.optionId ?? CURRICULUM_SCORES[0]?.id ?? GOLDEN_FIXTURES[0]?.id ?? ''
+    LILYPOND_SCORES[0]?.optionId ?? GOLDEN_FIXTURES[0]?.id ?? ''
   );
   const [activeExercise, setActiveExercise] = useState<ActiveExerciseState | null>(null);
   const [activeLilyPondScore, setActiveLilyPondScore] = useState<LilyPondScoreEntry | null>(null);
@@ -858,7 +837,7 @@ export default function App() {
       loadCompiledScore(lpEntry.scoreIr, '', lpEntry);
       return;
     }
-    const item = ALL_SCORES.find((s) => s.id === selectedScoreId);
+    const item = GOLDEN_FIXTURES.find((s) => s.id === selectedScoreId);
     if (!item) return;
     try {
       const compiled = compileMusicXML(item.xml);
@@ -1721,6 +1700,18 @@ export default function App() {
     if (pack.evaluate_dynamics !== undefined) setEvaluateDynamics(pack.evaluate_dynamics);
     if (pack.two_hand_mode !== undefined) setTwoHandMode(pack.two_hand_mode);
 
+    const lpEntry = findLilyPondScoreByPackItem(item);
+    if (lpEntry) {
+      setSelectedScoreId('');
+      setLastScorePct(null);
+      loadCompiledScore(lpEntry.scoreIr, '', lpEntry);
+      if (pack.evaluate_pitch !== undefined && lpEntry.scoreIr.has_melodic_pitch) {
+        setMelodicMode(pack.evaluate_pitch);
+        if (!pack.evaluate_pitch) setMetallophoneKeyboardEnabled(false);
+      }
+      return;
+    }
+
     try {
       const compiled = compileMusicXML(item.musicxml_path_or_inline);
       setSelectedScoreId('');
@@ -1869,6 +1860,17 @@ export default function App() {
         }
         if (parsedPack.two_hand_mode !== undefined) {
           setTwoHandMode(parsedPack.two_hand_mode);
+        }
+        const lpEntry = findLilyPondScoreByPackItem(firstItem);
+        if (lpEntry) {
+          setSelectedScoreId('');
+          setLastScorePct(null);
+          loadCompiledScore(lpEntry.scoreIr, '', lpEntry);
+          if (parsedPack.evaluate_pitch !== undefined && lpEntry.scoreIr.has_melodic_pitch) {
+            setMelodicMode(parsedPack.evaluate_pitch);
+            if (!parsedPack.evaluate_pitch) setMetallophoneKeyboardEnabled(false);
+          }
+          return;
         }
         const compiled = compileMusicXML(firstItem.musicxml_path_or_inline);
         setSelectedScoreId('');
@@ -2361,21 +2363,14 @@ export default function App() {
                         setSelectedScoreId(e.target.value);
                       }}
                     >
-                      <optgroup label="Banco LilyPond 2.26 AOT (9 obras 2027)">
+                      <optgroup label={`Banco GNU LilyPond 2.26.0 AOT (${LILYPOND_SCORES.length} obras)`}>
                         {LILYPOND_SCORES.map((lp) => (
                           <option key={lp.optionId} value={lp.optionId}>
                             {lp.label}
                           </option>
                         ))}
                       </optgroup>
-                      <optgroup label="Currículo progresivo (6 obras MusicXML)">
-                        {CURRICULUM_SCORES.map((f) => (
-                          <option key={f.id} value={f.id}>
-                            {f.label}
-                          </option>
-                        ))}
-                      </optgroup>
-                      <optgroup label="Partituras de referencia (5 Golden Scores)">
+                      <optgroup label="Partituras de referencia (5 Golden Scores · Verovio)">
                         {GOLDEN_FIXTURES.map((f) => (
                           <option key={f.id} value={f.id}>
                             {f.label}

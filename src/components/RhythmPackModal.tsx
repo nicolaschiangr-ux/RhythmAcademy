@@ -28,6 +28,8 @@ export interface LibraryScoreOption {
   label: string;
   level: string;
   xml: string;
+  engine?: 'lilypond' | 'verovio';
+  hasMelodicPitch?: boolean;
 }
 
 interface RhythmPackModalProps {
@@ -598,7 +600,14 @@ export function RhythmPackModal({
                         onChange={() => toggleLibraryId(score.id)}
                       />
                       <span className="strong">{score.label}</span>
-                      <span className="builder-item-level">{score.level}</span>
+                      <span className="builder-item-level">
+                        {score.level}
+                        {score.engine === 'lilypond'
+                          ? ' · LilyPond AOT'
+                          : score.engine === 'verovio'
+                            ? ' · Verovio · Golden'
+                            : ''}
+                      </span>
                     </label>
                   ))}
                 </div>

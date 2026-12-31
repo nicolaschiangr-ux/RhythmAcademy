@@ -529,6 +529,7 @@ export function TeacherDashboard({
       locked_tempo_pct: asgTempoPct,
       max_attempts: asgMaxAttempts,
       scoring_rule: asgScoringRule,
+      ...(lib.hasMelodicPitch !== undefined ? { evaluate_pitch: lib.hasMelodicPitch } : {}),
       items: [
         {
           id: lib.id,
@@ -1401,11 +1402,38 @@ export function TeacherDashboard({
                         value={asgSelectedLibraryId}
                         onChange={(e) => setAsgSelectedLibraryId(e.target.value)}
                       >
-                        {libraryScores.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            [{s.level}] {s.label}
-                          </option>
-                        ))}
+                        {libraryScores.some((s) => s.engine === 'lilypond') ? (
+                          <>
+                            <optgroup
+                              label={`Banco GNU LilyPond 2.26.0 AOT (${libraryScores.filter((s) => s.engine === 'lilypond').length} obras)`}
+                            >
+                              {libraryScores
+                                .filter((s) => s.engine === 'lilypond')
+                                .map((s) => (
+                                  <option key={s.id} value={s.id}>
+                                    [{s.level}] {s.label}
+                                  </option>
+                                ))}
+                            </optgroup>
+                            <optgroup
+                              label={`Partituras de referencia (${libraryScores.filter((s) => s.engine !== 'lilypond').length} Golden Scores · Verovio)`}
+                            >
+                              {libraryScores
+                                .filter((s) => s.engine !== 'lilypond')
+                                .map((s) => (
+                                  <option key={s.id} value={s.id}>
+                                    [{s.level}] {s.label}
+                                  </option>
+                                ))}
+                            </optgroup>
+                          </>
+                        ) : (
+                          libraryScores.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              [{s.level}] {s.label}
+                            </option>
+                          ))
+                        )}
                       </select>
                     ) : (
                       <div className="td-upload-row">

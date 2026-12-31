@@ -505,6 +505,98 @@ export class LocalMockBackend implements IClassroomBackend {
 
     if (options?.seedDemo !== false && this.db.courses.length === 0) {
       this.seedDemoData(options?.libraryScores);
+    } else if (options?.seedDemo !== false && options?.libraryScores?.length) {
+      this.migrateLegacyDemoAssignments(options.libraryScores);
+    }
+  }
+
+  private migrateLegacyDemoAssignments(libraryScores: LibraryScoreSeed[]): void {
+    const lpL1 = libraryScores.find((s) => s.id.startsWith('lp:') && s.id.includes('L1_01'));
+    const lpMel = libraryScores.find((s) => s.id.startsWith('lp:') && s.id.includes('L_MEL_01'));
+    if (!lpL1 && !lpMel) return;
+
+    let changed = false;
+    for (const asg of this.db.assignments) {
+      if (asg.assignment_id === 'asg_demo_1' && lpL1) {
+        try {
+          const parsed = JSON.parse(asg.pack_json) as { items?: Array<{ id?: string; musicxml_path_or_inline?: string }> };
+          const first = parsed.items?.[0];
+          const isLegacy =
+            first &&
+            !String(first.musicxml_path_or_inline ?? '').trim().startsWith('lp:') &&
+            (String(first.id ?? '').startsWith('curr:') || String(first.id ?? '').startsWith('demo_item'));
+          if (isLegacy) {
+            asg.pack_json = serializeRhythmPack({
+              schema_version: '1.0',
+              pack_id: 'pack_demo_pulso',
+              title: 'Práctica: Pulso Base 4/4',
+              author: 'Cátedra Rítmica',
+              role_mode: 'practice',
+              locked_profile: 'Estudiante',
+              locked_tempo_pct: 100,
+              max_attempts: 5,
+              scoring_rule: 'best_of_n',
+              items: [
+                {
+                  id: lpL1.id,
+                  title: lpL1.title,
+                  level: lpL1.level ?? 'Nivel 1 · 7° Básico',
+                  musicxml_path_or_inline: lpL1.musicxml_path_or_inline,
+                },
+              ],
+            });
+            changed = true;
+          }
+        } catch {
+          // leave untouched
+        }
+      } else if (asg.assignment_id === 'asg_demo_2' && lpMel) {
+        try {
+          const parsed = JSON.parse(asg.pack_json) as { items?: Array<{ id?: string; musicxml_path_or_inline?: string }> };
+          const first = parsed.items?.[0];
+          const isLegacy =
+            first &&
+            !String(first.musicxml_path_or_inline ?? '').trim().startsWith('lp:') &&
+            (String(first.id ?? '').startsWith('curr:') || String(first.id ?? '').startsWith('demo_item'));
+          if (isLegacy) {
+            asg.title = 'Evaluación certificada — Solfeo en Do Mayor (L-MEL-01)';
+            asg.instructions =
+              'Evaluación oficial LilyPond AOT con perfil Académico a tempo real. Al finalizar recibirás tu comprobante RA verifiable.';
+            asg.pack_json = serializeRhythmPack({
+              schema_version: '1.0',
+              pack_id: 'pack_demo_eval_1',
+              title: 'Evaluación 1: Solfeo en Do Mayor (L-MEL-01)',
+              author: 'Cátedra Rítmica',
+              role_mode: 'assessment',
+              locked_profile: 'Académico',
+              locked_tempo_pct: 100,
+              max_attempts: 3,
+              scoring_rule: 'best_of_n',
+              evaluate_pitch: true,
+              items: [
+                {
+                  id: lpMel.id,
+                  title: lpMel.title,
+                  level: lpMel.level ?? 'Melódico 1 · Do Mayor',
+                  musicxml_path_or_inline: lpMel.musicxml_path_or_inline,
+                },
+              ],
+            });
+            const unit2 = this.db.units.find((u) => u.unit_id === 'unit_demo_2');
+            if (unit2) {
+              unit2.title = 'Unidad 2 — Evaluación certificada';
+              unit2.description =
+                'Lectura y evaluación certificada sobre GNU LilyPond 2.26.0 AOT.';
+            }
+            changed = true;
+          }
+        } catch {
+          // leave untouched
+        }
+      }
+    }
+    if (changed) {
+      this.persistDb();
     }
   }
 
@@ -606,17 +698,22 @@ export class LocalMockBackend implements IClassroomBackend {
       unit_id: 'unit_demo_2',
       course_id: course.course_id,
       order_index: 2,
-      title: 'Unidad 2 — Métrica ternaria y evaluación',
-      description: 'Control de compás 3/4 bajo condiciones de evaluación certificada.',
+      title: 'Unidad 2 — Evaluación certificada',
+      description: 'Lectura y evaluación certificada sobre GNU LilyPond 2.26.0 AOT.',
       visible: true,
     };
 
     const score1 =
-      libraryScores?.find((s) => s.id.includes('L1_01')) ?? libraryScores?.[0];
+      libraryScores?.find((s) => s.id.startsWith('lp:') && s.id.includes('L1_01')) ??
+      libraryScores?.find((s) => s.id.includes('L1_01')) ??
+      libraryScores?.[0];
     const score2 =
+      libraryScores?.find((s) => s.id.startsWith('lp:') && s.id.includes('L_MEL_01')) ??
+      libraryScores?.find((s) => s.id.startsWith('lp:') && s.id.includes('L1_01')) ??
       libraryScores?.find((s) => s.id.includes('L2_01')) ??
       libraryScores?.find((s) => s.id !== score1?.id) ??
       libraryScores?.[1];
+    const score2IsMel = Boolean(score2?.id.includes('L_MEL_01'));
 
     const pack1 = serializeRhythmPack({
       schema_version: '1.0',
@@ -632,7 +729,7 @@ export class LocalMockBackend implements IClassroomBackend {
         {
           id: score1?.id ?? 'demo_item_1',
           title: score1?.title ?? 'Pulso Base 4/4',
-          level: score1?.level ?? 'Inicial',
+          level: score1?.level ?? 'Nivel 1 · 7° Básico',
           musicxml_path_or_inline:
             score1?.musicxml_path_or_inline ?? FALLBACK_DEMO_MUSICXML_4_4,
         },
@@ -642,18 +739,21 @@ export class LocalMockBackend implements IClassroomBackend {
     const pack2 = serializeRhythmPack({
       schema_version: '1.0',
       pack_id: 'pack_demo_eval_1',
-      title: 'Evaluación 1: Precisión Métrica',
+      title: score2IsMel
+        ? 'Evaluación 1: Solfeo en Do Mayor (L-MEL-01)'
+        : 'Evaluación 1: Pulso Base (L1-01)',
       author: 'Cátedra Rítmica',
       role_mode: 'assessment',
       locked_profile: 'Académico',
       locked_tempo_pct: 100,
       max_attempts: 3,
       scoring_rule: 'best_of_n',
+      ...(score2IsMel ? { evaluate_pitch: true } : {}),
       items: [
         {
           id: score2?.id ?? 'demo_item_2',
-          title: score2?.title ?? 'Vals de Precisión 3/4',
-          level: score2?.level ?? 'Intermedio',
+          title: score2?.title ?? 'Solfeo en Do Mayor (L-MEL-01)',
+          level: score2?.level ?? 'Melódico 1 · Do Mayor',
           musicxml_path_or_inline:
             score2?.musicxml_path_or_inline ?? FALLBACK_DEMO_MUSICXML_3_4,
         },
@@ -684,9 +784,11 @@ export class LocalMockBackend implements IClassroomBackend {
       assignment_id: 'asg_demo_2',
       course_id: course.course_id,
       unit_id: unit2.unit_id,
-      title: 'Evaluación certificada — Control 3/4',
+      title: score2IsMel
+        ? 'Evaluación certificada — Solfeo en Do Mayor (L-MEL-01)'
+        : 'Evaluación certificada — Control 3/4',
       instructions:
-        'Evaluación oficial con perfil Académico a tempo real. Al finalizar recibirás tu comprobante RA verifiable.',
+        'Evaluación oficial LilyPond AOT con perfil Académico a tempo real. Al finalizar recibirás tu comprobante RA verifiable.',
       pack_json: pack2,
       role_mode: 'assessment',
       locked_profile: 'Académico',
