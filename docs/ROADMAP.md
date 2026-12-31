@@ -97,10 +97,10 @@
 
 | Superficie | Total | GNU LilyPond 2.26.0 AOT | Verovio / SMuFL (MusicXML) | Otros (Estudio / Micro-Apps) |
 | :--- | :---: | :---: | :---: | :---: |
-| **`Academia & ELO`** (`8` cursos / `31` nodos) | `31` | **`16`** (`01`–`15`, `L1_01` ×2) | **`0`** (`0%` en nodos con partitura) | `2` Estudio TE (`tuner`, `aec` → Verovio) + `13` Portafolio/Micro-Apps (`metalofono-25` ×3, `pulsolab-3-2` ×2, `oido-funcional` ×1, `radar-3d` ×2, `stop-engine` ×2, `spotting-abp` ×3) |
-| **Subconjunto nodos con partitura en Academia** | `16` | **`16/16` (100%)** | **`0/16` (0%)** | — |
-| **`Práctica` — Selector `Partitura & Juez`** | `20` | **`15/20` (75%)** (Banco 2027 + Curricular `L1_01`–`L_MEL_01`) | **`5/20` (25%)** (Golden Scores por ADR-001) | — |
-| **`Evaluación / Classroom Cloud` (`LIBRARY_OPTIONS`)** | `20` | **`15/20` (75%)** | **`5/20` (25%)** (Golden Scores por ADR-001) | — |
+| **`Academia & ELO`** (`8` cursos / `34` nodos) | `34` | **`19`** (`01`–`18`, `L1_01` ×2) | **`0`** (`0%` en nodos con partitura) | `2` Estudio TE (`tuner`, `aec` → Verovio) + `13` Portafolio/Micro-Apps (`metalofono-25` ×3, `pulsolab-3-2` ×2, `oido-funcional` ×1, `radar-3d` ×2, `stop-engine` ×2, `spotting-abp` ×3) |
+| **Subconjunto nodos con partitura en Academia** | `19` | **`19/19` (100%)** | **`0/19` (0%)** | — |
+| **`Práctica` — Selector `Partitura & Juez`** | `23` | **`18/23` (78%)** (Banco 2027 + Curricular `L1_01`–`L_MEL_01` + Fase 5B `16`–`18`) | **`5/23` (22%)** (Golden Scores por ADR-001) | — |
+| **`Evaluación / Classroom Cloud` (`LIBRARY_OPTIONS`)** | `23` | **`18/23` (78%)** | **`5/23` (22%)** (Golden Scores por ADR-001) | — |
 | **Seed demo `DEMO-2026` (`asg_demo_1`, `asg_demo_2`)** | `2` | **`2/2` (100%)** (`L1_01`, `L_MEL_01`) | **`0/2` (0%)** | — |
 
 ### Subfases planificadas y verificables
@@ -122,22 +122,22 @@
   - [x] Versión del monorepo sincronizada en **`4.3.0`** (`npm run version:check` verde en los 5 manifiestos), manteniendo **cero** binarios GPLv3/AGPLv3 en el repositorio o instalador Tauri.
   - [x] Tag anotado `v4.3.0` creado y publicado en `origin` sobre `2f19eec` para disparar `.github/workflows/release-desktop.yml`.
 
-## v4.4.0 — Fase 5: Aula 2027 en Producción (En curso)
-> Puesta en producción real de Aula 2027 sobre tres ejes verificables con commits atómicos.
+## v4.4.0 — Fase 5: Aula 2027 en Producción (Completado)
+> Puesta en producción real de Aula 2027 sobre tres ejes verificables con commits atómicos. Versión sincronizada en **`4.4.0`**.
 
-- [ ] **Fase 5A — Classroom Cloud listo para producción + Analítica ELO por curso:**
-  - [ ] Auditoría y corrección de `backend/apps-script/` (`Code.gs` filtro anidado en `list_submissions`, `health` enriquecido con estado de hojas y cuota `MailApp`, verificación HMAC-SHA256 `RA-...` y CORS `text/plain`).
-  - [ ] Asistente de configuración de endpoint real + botón **Probar conexión / Diagnóstico en vivo** dentro de `TeacherDashboard` (`/RhythmAcademy/docente/`), manteniendo degradación limpia a `DEMO-2026`.
-  - [ ] Vista **Evolución ELO por curso y estudiante** (7 ejes ortogonales, tendencia histórica SVG y promedio en escala chilena `2,0–7,0` al `60%` `ROUND_HALF_UP`), exportable en CSV y en la hoja Carta editorial.
-- [ ] **Fase 5B — Expansión pedagógica del banco AOT 2027 (`15 → 18` obras GNU LilyPond 2.26.0):**
-  - [ ] `16_7b_t2_compas_6_8_progresivo`: estudio progresivo de `6/8` (pulso compuesto, negra con punto, tres corcheas y saltillo) para `7° Básico · T2`.
-  - [ ] `17_8b_t3_ensamble_dos_voces_melodicas`: lectura melódica a 2 voces independientes (canon/contramelodía en 3as y 6as, `Voz 1` y `Voz 2` con Mute/Solo) para `8° Básico · T3`.
-  - [ ] `18_3m_4m_ensamble_hibrido_cortes`: arreglo de ensamble híbrido con intro, cifrado funcional, cortes *stop* y coda para `III°–IV° Medio`.
-  - [ ] Enlace en `Academia & ELO`, `Proyector Aula` (contadores actualizados) y `LIBRARY_OPTIONS`, más verificación PDF Carta con `npm run score:pdf:sample`.
-- [ ] **Fase 5C — Polish Desktop (`src-tauri/icons/` y `release-desktop.yml`) y cierre `v4.4.0`:**
-  - [ ] Set multi-resolución profesional y sobrio de iconos en `src-tauri/icons/` (`32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.png`, `icon.ico`, `icon.icns`) sincronizado con `tauri.conf.json`.
-  - [ ] Endurecimiento de `.github/workflows/release-desktop.yml` (verificación de iconos y empaquetado portátil + instalador NSIS para Estudiante y Docente).
-  - [ ] Bump sincronizado de versión `4.3.0 → 4.4.0` y actualización de `CHANGELOG.md`.
+- [x] **Fase 5A — Classroom Cloud listo para producción + Analítica ELO por curso:**
+  - [x] Auditoría y corrección de `backend/apps-script/` (`Code.gs` filtro anidado en `list_submissions`, `health` enriquecido con estado de hojas y cuota `MailApp`, verificación HMAC-SHA256 `RA-...` y CORS `text/plain`).
+  - [x] Asistente de configuración de endpoint real + botón **Probar conexión / Diagnóstico en vivo** dentro de `TeacherDashboard` (`/RhythmAcademy/docente/`), manteniendo degradación limpia a `DEMO-2026`.
+  - [x] Vista **Evolución ELO por curso y estudiante** (7 ejes ortogonales, tendencia histórica SVG y promedio en escala chilena `2,0–7,0` al `60%` `ROUND_HALF_UP`), exportable en CSV y en la hoja Carta editorial.
+- [x] **Fase 5B — Expansión pedagógica del banco AOT 2027 (`15 → 18` obras GNU LilyPond 2.26.0):**
+  - [x] `16_7b_t2_compas_6_8_progresivo`: estudio progresivo de `6/8` (pulso compuesto, negra con punto, tres corcheas y saltillo) para `7° Básico · T2`.
+  - [x] `17_8b_t3_ensamble_dos_voces_melodicas`: lectura melódica a 2 voces independientes (canon/contramelodía en 3as y 6as, `Voz 1` y `Voz 2` con Mute/Solo) para `8° Básico · T3`.
+  - [x] `18_3m_4m_ensamble_hibrido_cortes`: arreglo de ensamble híbrido con intro, cifrado funcional, cortes *stop* y coda para `III°–IV° Medio`.
+  - [x] Enlace en `Academia & ELO` (`19/19` nodos con partitura = `18/18` obras AOT), `Proyector Aula` (`Todos 18`, `7° Básico 6`, `8° Básico 6`, `I°–IV° Medio 6`, `Currículo Base 6`) y `LIBRARY_OPTIONS` (`18/23`), más verificación PDF Carta con `npm run score:pdf:sample`.
+- [x] **Fase 5C — Polish Desktop (`src-tauri/icons/` y `release-desktop.yml`) y cierre `v4.4.0`:**
+  - [x] Set multi-resolución profesional y sobrio de iconos en `src-tauri/icons/` (`32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.png`, `icon.ico`, `icon.icns`) sincronizado con `tauri.conf.json`.
+  - [x] Endurecimiento de `.github/workflows/release-desktop.yml` (verificación de iconos y empaquetado portátil + instalador NSIS para Estudiante y Docente).
+  - [x] Bump sincronizado de versión `4.3.0 → 4.4.0` y actualización de `CHANGELOG.md`.
 
 ## Toolchain Nativo (Verificado)
 - [x] `Rust` (`cargo test --manifest-path src-tauri/Cargo.toml`): **31/31** tests pasando en local

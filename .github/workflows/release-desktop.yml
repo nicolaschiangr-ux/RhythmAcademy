@@ -40,6 +40,30 @@ jobs:
       - name: Verify precompiled LilyPond AOT assets
         run: npm run score:verify
 
+      - name: Verify desktop multi-resolution icons
+        shell: pwsh
+        run: |
+          $checks = @(
+            @{ Path = 'src-tauri/icons/32x32.png'; Min = 500 },
+            @{ Path = 'src-tauri/icons/128x128.png'; Min = 2000 },
+            @{ Path = 'src-tauri/icons/128x128@2x.png'; Min = 2000 },
+            @{ Path = 'src-tauri/icons/icon.png'; Min = 2000 },
+            @{ Path = 'src-tauri/icons/icon.ico'; Min = 2000 },
+            @{ Path = 'src-tauri/icons/icon.icns'; Min = 2000 }
+          )
+          foreach ($c in $checks) {
+            if (-not (Test-Path $c.Path)) {
+              Write-Error "Missing desktop icon: $($c.Path)"
+              exit 1
+            }
+            $len = (Get-Item $c.Path).Length
+            if ($len -lt $c.Min) {
+              Write-Error "Icon $($c.Path) looks like a placeholder ($len B < $($c.Min) B)"
+              exit 1
+            }
+            Write-Output "OK icon: $($c.Path) ($len B)"
+          }
+
       - name: Check monorepo version sync
         run: npm run version:check
 
@@ -74,17 +98,35 @@ jobs:
       - name: Build Tauri v2 native executable (${{ matrix.role }})
         run: cargo build --manifest-path src-tauri/Cargo.toml --release --features tauri/custom-protocol
 
-      - name: Package executable
+      - name: Build Windows NSIS installer (${{ matrix.role }})
+        shell: pwsh
+        run: |
+          $overridePath = "src-tauri/ci-nsis-override.json"
+          @{ build = @{ beforeBuildCommand = "" } } | ConvertTo-Json -Compress | Set-Content -Encoding utf8 $overridePath
+          try {
+            npx --yes @tauri-apps/cli@2 build --bundles nsis --config $overridePath
+          } finally {
+            Remove-Item -Force $overridePath -ErrorAction SilentlyContinue
+          }
+
+      - name: Package portable executable and NSIS installer
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path release-out | Out-Null
           Copy-Item -Path "src-tauri/target/release/rhythm-academy-native.exe" -Destination "release-out/RhythmAcademy-${{ matrix.role }}-win-x64.exe" -Force
+          $nsisSetup = Get-ChildItem -Path "src-tauri/target/release/bundle/nsis" -Filter "*-setup.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($null -eq $nsisSetup) {
+            Write-Error "Expected NSIS setup installer in src-tauri/target/release/bundle/nsis/"
+            exit 1
+          }
+          Copy-Item -Path $nsisSetup.FullName -Destination "release-out/RhythmAcademy-${{ matrix.role }}-setup-win-x64.exe" -Force
+          Get-ChildItem release-out | Select-Object Name, Length
 
-      - name: Upload desktop artifact
+      - name: Upload desktop artifacts
         uses: actions/upload-artifact@v4
         with:
           name: RhythmAcademy-${{ matrix.role }}-win-x64
-          path: release-out/RhythmAcademy-${{ matrix.role }}-win-x64.exe
+          path: release-out/*.exe
 
   release:
     needs: build

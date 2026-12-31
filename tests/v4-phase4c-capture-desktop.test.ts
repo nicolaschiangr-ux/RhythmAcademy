@@ -490,4 +490,53 @@ describe('Phase 4C — Continuous Mic/YIN, Loopback, Web MIDI & Tauri Desktop Ha
     expect(tauriFail.source).toBe('ipc-unavailable');
     expect(formatLocalLilyPondBadge(tauriFail).tone).toBe('muted');
   });
+
+  it('ships valid multi-resolution desktop icons synced with tauri.conf.json and release-desktop.yml', () => {
+    const expectedIcons = [
+      'icons/32x32.png',
+      'icons/128x128.png',
+      'icons/128x128@2x.png',
+      'icons/icon.icns',
+      'icons/icon.ico',
+      'icons/icon.png',
+    ];
+    const conf = JSON.parse(
+      readFileSync(resolve(ROOT_DIR, 'src-tauri/tauri.conf.json'), 'utf8')
+    ) as { bundle: { icon: string[] } };
+    expect(conf.bundle.icon).toEqual(expectedIcons);
+
+    const pngChecks: Array<[string, number, number]> = [
+      ['32x32.png', 32, 32],
+      ['128x128.png', 128, 128],
+      ['128x128@2x.png', 256, 256],
+      ['icon.png', 512, 512],
+    ];
+    for (const [name, expW, expH] of pngChecks) {
+      const buf = readFileSync(resolve(ROOT_DIR, 'src-tauri/icons', name));
+      expect(buf.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+      expect(buf.readUInt32BE(16)).toBe(expW);
+      expect(buf.readUInt32BE(20)).toBe(expH);
+      expect(buf.length).toBeGreaterThan(name === '32x32.png' ? 500 : 2000);
+    }
+
+    const icoBuf = readFileSync(resolve(ROOT_DIR, 'src-tauri/icons/icon.ico'));
+    expect(icoBuf.subarray(0, 4)).toEqual(Buffer.from([0x00, 0x00, 0x01, 0x00]));
+    expect(icoBuf.readUInt16LE(4)).toBeGreaterThanOrEqual(5);
+    expect(icoBuf.length).toBeGreaterThan(2000);
+
+    const icnsBuf = readFileSync(resolve(ROOT_DIR, 'src-tauri/icons/icon.icns'));
+    expect(icnsBuf.subarray(0, 4).toString('ascii')).toBe('icns');
+    expect(icnsBuf.readUInt32BE(4)).toBe(icnsBuf.length);
+    expect(icnsBuf.length).toBeGreaterThan(2000);
+
+    const workflow = readFileSync(
+      resolve(ROOT_DIR, '.github/workflows/release-desktop.yml'),
+      'utf8'
+    );
+    expect(workflow).toContain('role: [teacher, student]');
+    expect(workflow).toContain('Verify desktop multi-resolution icons');
+    expect(workflow).toContain('--bundles nsis');
+    expect(workflow).toContain('setup-win-x64.exe');
+    expect(workflow).toContain('release-out/*.exe');
+  });
 });

@@ -3,7 +3,24 @@
 Todos los cambios notables de este proyecto se documentan aquí siguiendo [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y [Versionado Semántico (SemVer)](https://semver.org/lang/es/).
 
 ## [Unreleased]
-- Pendiente verificación manual de hardware físico (micrófono acústico / loopback y MIDI USB) antes de crear y empujar el tag `v4.3.0`.
+- Tag `v4.4.0` pendiente tras validación manual de despliegue de Google Apps Script en producción.
+
+## [4.4.0] — 2026-12-31
+### Agregado (Fase 5 — Aula 2027 en Producción)
+- **Fase 5A — Classroom Cloud listo para producción + Analítica ELO por curso:**
+  - Enriquecido `handleHealth_()` en `backend/apps-script/Code.gs` (`sheets_ready`, `missing_sheets`, `remaining_email_quota`, soporte `doPost` `health`) y corregido bug de lectura de filtro anidado `body.filter` en `doPost` `list_submissions`.
+  - Añadido módulo `src/classroom/endpointDiagnostics.ts` + asistente de 3 pasos y botón **Probar conexión / Diagnóstico en vivo** en `TeacherDashboard` (`Conexión`), manteniendo degradación limpia a `DEMO-2026`.
+  - Añadido motor `src/classroom/courseEloAnalytics.ts` y pestaña **`Evolución ELO`** en `TeacherDashboard` (7 ejes ortogonales sin piso inflacionario, sparkline histórico SVG, desglose por estudiante y escala chilena `2,0–7,0` al `60%` `ROUND_HALF_UP`), exportable vía `courseEloToCSV` y en el resumen Carta (`buildGradebookSummaryHTML`).
+  - Añadida suite real `tests/v4-phase5a-classroom-elo.test.ts` (VM sandbox completo de Apps Script + diagnósticos + analítica ELO).
+- **Fase 5B — Expansión del banco AOT 2027 (`15 → 18` obras GNU LilyPond 2.26.0):**
+  - `16_7b_t2_compas_6_8_progresivo` (`7° Básico · T2`, negra con punto, tres corcheas y saltillo, `diff=0.000 ms`).
+  - `17_8b_t3_ensamble_dos_voces_melodicas` (`8° Básico · T3`, canon y contramelodía en 3as/6as, `Voz 1` y `Voz 2` con Mute/Solo independiente, `diff=0.001 ms`).
+  - `18_3m_4m_ensamble_hibrido_cortes` (`III°–IV° Medio`, intro, cifrado funcional, cortes *stop* `bVII`/`IV` y coda, `diff=0.001 ms`).
+  - Corregido el filtro `Currículo Base` en `src/lilypond/projectorHelpers.ts` (`Todos 18`, `7° Básico 6`, `8° Básico 6`, `I°–IV° Medio 6`, `Currículo Base 6`), enlazadas las 3 nuevas obras en `Academia & ELO` (`34` nodos, `19/19` nodos con partitura = `18/18` AOT) y verificada generación PDF Carta con `-dbackend=cairo --pdf`.
+- **Fase 5C — Polish Desktop (`src-tauri/icons/` y `release-desktop.yml`) y cierre `v4.4.0`:**
+  - Generador `scripts/generate_desktop_icons.py` y nuevo set multi-resolución editorial en `src-tauri/icons/` (`32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.png`, `icon.ico`, `icon.icns`) sincronizado en `src-tauri/tauri.conf.json`.
+  - Endurecido `.github/workflows/release-desktop.yml` con verificación de iconos y empaquetado portátil `.exe` + instalador Windows NSIS (`*-setup-win-x64.exe`) para Estudiante y Docente.
+  - Versión del monorepo y manifiestos sincronizada en **`4.4.0`**.
 
 ## [4.3.0] — 2026-12-30
 ### Agregado (Fase 4C — Endurecimiento Desktop Tauri, Captura Continua y Cierre `v4.3.0`)
