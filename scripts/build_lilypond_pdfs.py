@@ -55,9 +55,12 @@ def resolve_lilypond_binary() -> Path | None:
     candidates: list[Path] = []
     if env_bin:
         candidates.append(Path(env_bin))
+    home = Path.home()
     candidates.extend([
-        Path(r"C:\Users\Nico Chiang\Downloads\lilypond-2.26.0-mingw-x86_64\lilypond-2.26.0\bin\lilypond.exe"),
-        Path(r"C:\Users\Nico Chiang\Downloads\lilypond-2.26.0-mingw-x86_64\bin\lilypond.exe"),
+        home / "01_Dev" / "Tools" / "lilypond-2.26.0-mingw-x86_64" / "lilypond-2.26.0" / "bin" / "lilypond.exe",
+        home / "01_Dev" / "Tools" / "lilypond-2.26.0-mingw-x86_64" / "bin" / "lilypond.exe",
+        home / "Downloads" / "lilypond-2.26.0-mingw-x86_64" / "lilypond-2.26.0" / "bin" / "lilypond.exe",
+        home / "Downloads" / "lilypond-2.26.0-mingw-x86_64" / "bin" / "lilypond.exe",
     ])
     which_bin = shutil.which("lilypond")
     if which_bin:

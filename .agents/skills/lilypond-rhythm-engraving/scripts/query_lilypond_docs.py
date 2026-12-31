@@ -5,16 +5,29 @@ import subprocess
 import sys
 from pathlib import Path
 
-DEFAULT_QUERY_SCRIPT = Path(
-    r"C:\Users\Nico Chiang\Downloads\lilypond\.lilypond-docs-index\scripts\query_docs.py"
-)
+DEFAULT_CANDIDATES = [
+    Path.home() / "01_Dev" / "Tools" / "lilypond" / ".lilypond-docs-index" / "scripts" / "query_docs.py",
+    Path.home() / "Downloads" / "lilypond" / ".lilypond-docs-index" / "scripts" / "query_docs.py",
+]
+
+
+def resolve_query_script() -> Path | None:
+    override = os.environ.get("LILYPOND_DOCS_QUERY_SCRIPT")
+    candidates = [Path(override), *DEFAULT_CANDIDATES] if override else DEFAULT_CANDIDATES
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 def main() -> int:
-    override = os.environ.get("LILYPOND_DOCS_QUERY_SCRIPT")
-    script = Path(override) if override else DEFAULT_QUERY_SCRIPT
-    if not script.is_file():
-        print(f"ERROR: LilyPond FTS5 query script not found: {script}", file=sys.stderr)
+    script = resolve_query_script()
+    if script is None:
+        searched = ", ".join(str(p) for p in DEFAULT_CANDIDATES)
+        print(
+            f"ERROR: LilyPond FTS5 query script not found. Set LILYPOND_DOCS_QUERY_SCRIPT or check: {searched}",
+            file=sys.stderr,
+        )
         return 1
     proc = subprocess.run([sys.executable, str(script), *sys.argv[1:]], check=False)
     return proc.returncode

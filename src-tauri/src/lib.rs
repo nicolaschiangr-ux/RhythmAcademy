@@ -594,16 +594,36 @@ pub fn resolve_lilypond_candidates(env_override: Option<String>) -> Vec<(std::pa
     #[cfg(target_os = "windows")]
     {
         if let Ok(profile) = std::env::var("USERPROFILE") {
-            let base = std::path::PathBuf::from(profile).join("Downloads");
+            let profile_path = std::path::PathBuf::from(profile);
+            let dev_tools = profile_path.join("01_Dev").join("Tools");
             candidates.push((
-                base.join("lilypond-2.26.0-mingw-x86_64")
+                dev_tools
+                    .join("lilypond-2.26.0-mingw-x86_64")
+                    .join("lilypond-2.26.0")
+                    .join("bin")
+                    .join("lilypond.exe"),
+                "local-dev-tools-nested",
+            ));
+            candidates.push((
+                dev_tools
+                    .join("lilypond-2.26.0-mingw-x86_64")
+                    .join("bin")
+                    .join("lilypond.exe"),
+                "local-dev-tools",
+            ));
+
+            let downloads = profile_path.join("Downloads");
+            candidates.push((
+                downloads
+                    .join("lilypond-2.26.0-mingw-x86_64")
                     .join("lilypond-2.26.0")
                     .join("bin")
                     .join("lilypond.exe"),
                 "local-downloads-nested",
             ));
             candidates.push((
-                base.join("lilypond-2.26.0-mingw-x86_64")
+                downloads
+                    .join("lilypond-2.26.0-mingw-x86_64")
                     .join("bin")
                     .join("lilypond.exe"),
                 "local-downloads",
@@ -761,15 +781,40 @@ mod tests {
         assert_eq!(status.source, "none");
     }
 
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn dev_tools_precedes_downloads_fallback_on_windows() {
+        let candidates = resolve_lilypond_candidates(Some("C:\\custom\\lilypond.exe".to_string()));
+        let sources: Vec<&'static str> = candidates.iter().map(|(_, s)| *s).collect();
+        assert_eq!(
+            sources,
+            vec![
+                "env:LILYPOND_BIN",
+                "local-dev-tools-nested",
+                "local-dev-tools",
+                "local-downloads-nested",
+                "local-downloads",
+                "PATH",
+            ]
+        );
+    }
+
     #[test]
     fn detect_local_lilypond_2_26_when_installed() {
-        let verified_path = std::path::Path::new(
+        let dev_tools_path = std::path::Path::new(
+            r"C:\Users\Nico Chiang\01_Dev\Tools\lilypond-2.26.0-mingw-x86_64\lilypond-2.26.0\bin\lilypond.exe",
+        );
+        let downloads_path = std::path::Path::new(
             r"C:\Users\Nico Chiang\Downloads\lilypond-2.26.0-mingw-x86_64\lilypond-2.26.0\bin\lilypond.exe",
         );
-        if !verified_path.exists() {
+        let verified_path = if dev_tools_path.exists() {
+            dev_tools_path
+        } else if downloads_path.exists() {
+            downloads_path
+        } else {
             // Skip cleanly on CI runners without local GNU LilyPond installed.
             return;
-        }
+        };
 
         let by_env = detect_lilypond_with_env(Some(verified_path.to_string_lossy().to_string()));
         assert!(by_env.available, "expected LILYPOND_BIN detection to succeed");
@@ -783,6 +828,14 @@ mod tests {
         let by_scan = detect_lilypond_with_env(None);
         assert!(by_scan.available, "expected automatic local scan to succeed");
         assert!(by_scan.path.is_some());
+        if dev_tools_path.exists() {
+            assert_eq!(by_scan.source, "local-dev-tools-nested");
+            assert!(
+                by_scan.path.as_deref().unwrap_or("").contains(r"01_Dev\Tools"),
+                "expected scanned path under 01_Dev\\Tools, got: {:?}",
+                by_scan.path
+            );
+        }
         assert!(
             by_scan.version.as_deref().unwrap_or("").contains("2.26.0"),
             "unexpected scanned version: {:?}",

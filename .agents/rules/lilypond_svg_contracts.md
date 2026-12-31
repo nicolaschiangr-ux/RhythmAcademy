@@ -10,6 +10,7 @@ description: Reglas de grabado SVG, CLI verificado y Scheme para integrar GNU Li
 - **PROHIBIDO** usar `-dbackend=cairo --svg` para partituras interactivas: la prueba canario confirmó **`0` nodos `data-ra-id`** (y SVG `2,86x` más pesado).
 - **PROHIBIDO** usar `-dsafe` (eliminado desde LilyPond `2.23.12`; devuelve error fatal) y no asumir `-dsvg-woff` (ausente en `2.26.0`).
 - **Python de utilidades:** invocar `musicxml2ly.py` y `convert-ly.py` exclusivamente con el `bin\python.exe` incrustado en el bundle (`3.14.3`), nunca con `C:\Python315\python.exe` (conflicto `pyexpat.pyd` / `python314.dll`).
+- **Rutas Windows locales canónicas:** binario en `C:\Users\Nico Chiang\01_Dev\Tools\lilypond-2.26.0-mingw-x86_64\lilypond-2.26.0\bin\lilypond.exe` (`LILYPOND_BIN` tiene prioridad; `Downloads\` queda como fallback secundario) e índice FTS5 en `C:\Users\Nico Chiang\01_Dev\Tools\lilypond\.lilypond-docs-index\scripts\query_docs.py`.
 - **Rutas Windows con espacios y tilde (`Música Apps`):** verificado `EXIT=0` nativo en `2.26.0` (no requiere staging ASCII obligatorio).
 
 ## 2. Sintaxis, modularidad y metadatos SVG
