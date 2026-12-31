@@ -25,17 +25,24 @@ import {
   filterScoreForVoices,
   projectScoreForSpeed,
 } from '../src/engine/AudioBridge';
+import { findLilyPondScoreByPackItem } from '../src/lilypond/activeExercise';
 import { scorePctToChileanGrade } from '../src/gamification/eloAcademyStore';
 
 describe('LilyPond catalog & ScoreIR v1.1 synchronization contract', () => {
-  it('loads all 9 compiled LilyPond AOT scores into the frontend catalog', () => {
-    expect(LILYPOND_SCORES.length).toBe(9);
+  it('loads all 15 compiled LilyPond AOT scores into the frontend catalog', () => {
+    expect(LILYPOND_SCORES.length).toBe(15);
     expect(findLilyPondScoreById('lp:01_7b_t1_lectura_1a')).not.toBeNull();
     expect(findLilyPondScoreById('lp:05_8b_t3_triadas_segunda_voz')).not.toBeNull();
     expect(findLilyPondScoreById('lp:06_1m_2m_chart_funcional_stop')).not.toBeNull();
     expect(findLilyPondScoreById('lp:07_8b_t2_lead_sheet_modal')).not.toBeNull();
     expect(findLilyPondScoreById('lp:08_2m_t2_contraste_ab_modal')).not.toBeNull();
     expect(findLilyPondScoreById('lp:09_3m_4m_microritmo_swing')).not.toBeNull();
+    expect(findLilyPondScoreById('lp:10_L1_01_pulso_negras_corcheas')).not.toBeNull();
+    expect(findLilyPondScoreById('lp:11_L2_01_sincopa_ligaduras_dc')).not.toBeNull();
+    expect(findLilyPondScoreById('lp:12_L3_01_dinamicas_articulaciones')).not.toBeNull();
+    expect(findLilyPondScoreById('lp:13_L4_01_polirritmia_dos_manos')).not.toBeNull();
+    expect(findLilyPondScoreById('lp:14_L5_01_metricas_irregulares')).not.toBeNull();
+    expect(findLilyPondScoreById('lp:15_L_MEL_01_solfeo_do_mayor')).not.toBeNull();
   });
 
   it('projects every LilyPond manifest to strict ScoreIR v1.1 with reduced rationals and 1:1 data-ra-id', () => {
@@ -43,12 +50,24 @@ describe('LilyPond catalog & ScoreIR v1.1 synchronization contract', () => {
       const ir = lilypondManifestToScoreIR(entry.manifest);
       expect(ir.schema_version).toBe('1.1');
       expect(ir.total_duration_ms).toBeGreaterThan(0);
-      expect(ir.events.length).toBe(entry.manifest.events.length);
+
+      if (entry.manifest.unroll_measures?.length) {
+        // Unrolled D.C. al Fine score merges tie continuations and keeps unique ev.id per pass
+        expect(Math.max(...ir.events.map((e) => e.unrolled_measure))).toBe(entry.manifest.unroll_measures.length);
+        expect(ir.events.some((e) => e.tie_merged)).toBe(true);
+        expect(ir.events.some((e) => e.id.includes('__p2'))).toBe(true);
+        expect(new Set(ir.events.map((e) => e.id)).size).toBe(ir.events.length);
+      } else {
+        expect(ir.events.length).toBe(entry.manifest.events.length);
+      }
 
       let prevOnset = -1;
       for (const ev of ir.events) {
-        expect(ev.id).toBe(ev.xml_id);
+        if (!entry.manifest.unroll_measures?.length) {
+          expect(ev.id).toBe(ev.xml_id);
+        }
         expect(ev.id.startsWith('ra_')).toBe(true);
+        expect(ev.xml_id.startsWith('ra_')).toBe(true);
         expect(gcd(Math.abs(ev.onset_rational[0]), ev.onset_rational[1])).toBe(1);
         expect(gcd(Math.abs(ev.duration_rational[0]), ev.duration_rational[1])).toBe(1);
         const onsetFloat = ev.onset_rational[0] / ev.onset_rational[1];
@@ -72,8 +91,8 @@ describe('LilyPond catalog & ScoreIR v1.1 synchronization contract', () => {
     expect(projectScoreForSpeed(entry.scoreIr, 1.25).total_duration_ms).toBeCloseTo(base / 1.25, 2);
   });
 
-  it('supports independent voice Mute/Solo on polyphonic scores 03 and 05', () => {
-    for (const id of ['lp:03_7b_t3_polirritmia_3_2_aba', 'lp:05_8b_t3_triadas_segunda_voz']) {
+  it('supports independent voice Mute/Solo on polyphonic scores 03, 05 and 13', () => {
+    for (const id of ['lp:03_7b_t3_polirritmia_3_2_aba', 'lp:05_8b_t3_triadas_segunda_voz', 'lp:13_L4_01_polirritmia_dos_manos']) {
       const entry = findLilyPondScoreById(id)!;
       const v1Only = filterScoreForVoices(entry.scoreIr, ['1']);
       const v2Only = filterScoreForVoices(entry.scoreIr, ['2']);
@@ -143,6 +162,32 @@ describe('LilyPond catalog & ScoreIR v1.1 synchronization contract', () => {
     expect(resolveLilyPondEloDomain(findLilyPondScoreById('lp:04_8b_t1_diatonica_sincopa')!)).toBe('intonation');
     expect(resolveLilyPondEloDomain(findLilyPondScoreById('lp:08_2m_t2_contraste_ab_modal')!)).toBe('dynamics');
     expect(resolveLilyPondEloDomain(findLilyPondScoreById('lp:09_3m_4m_microritmo_swing')!)).toBe('subdivision');
+    expect(resolveLilyPondEloDomain(findLilyPondScoreById('lp:10_L1_01_pulso_negras_corcheas')!)).toBe('pulse');
+    expect(resolveLilyPondEloDomain(findLilyPondScoreById('lp:11_L2_01_sincopa_ligaduras_dc')!)).toBe('subdivision');
+    expect(resolveLilyPondEloDomain(findLilyPondScoreById('lp:12_L3_01_dinamicas_articulaciones')!)).toBe('articulation');
+    expect(resolveLilyPondEloDomain(findLilyPondScoreById('lp:13_L4_01_polirritmia_dos_manos')!)).toBe('polyphony');
+    expect(resolveLilyPondEloDomain(findLilyPondScoreById('lp:14_L5_01_metricas_irregulares')!)).toBe('subdivision');
+    expect(resolveLilyPondEloDomain(findLilyPondScoreById('lp:15_L_MEL_01_solfeo_do_mayor')!)).toBe('sight_reading');
+
+    // Pack / Classroom Cloud resolver prefers LilyPond AOT and preserves MusicXML fallback
+    expect(
+      findLilyPondScoreByPackItem({
+        id: 'lp:10_L1_01_pulso_negras_corcheas',
+        musicxml_path_or_inline: 'lp:10_L1_01_pulso_negras_corcheas',
+      })?.id
+    ).toBe('10_L1_01_pulso_negras_corcheas');
+    expect(
+      findLilyPondScoreByPackItem({
+        id: 'lp:15_L_MEL_01_solfeo_do_mayor',
+        musicxml_path_or_inline: 'ref',
+      })?.id
+    ).toBe('15_L_MEL_01_solfeo_do_mayor');
+    expect(
+      findLilyPondScoreByPackItem({
+        id: 'custom_xml',
+        musicxml_path_or_inline: '<score-partwise version="4.0"></score-partwise>',
+      })
+    ).toBeNull();
 
     const s4 = findLilyPondScoreById('lp:04_8b_t1_diatonica_sincopa')!;
     expect(computeDictationMaskIds(s4.manifest.events, 'odd').size).toBeGreaterThan(10);

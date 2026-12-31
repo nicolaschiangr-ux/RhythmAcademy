@@ -90,24 +90,25 @@
 - [x] Controles Velocidad/Bucle sin duplicados y exclusión de teclado `Espacio/J/F` vs `A–K`
 - [x] Verificado contra el build de producción servido bajo `/RhythmAcademy/` (0 errores 404 y 0 errores de consola)
 
-## v4.3.0 — Fase 4 (Planificada)
-> Formalización oficial basada en auditoría real sobre `5ecdddf`, alineada al Plan Maestro 2027 y a `lilypond_rhythm_academy_master_plan.md`. **Sin código de Fase 4 implementado todavía.**
+## v4.3.0 — Fase 4 (En progreso — 4A completada)
+> Formalización oficial basada en auditoría real sobre `04884dc`, alineada al Plan Maestro 2027 y a `lilypond_rhythm_academy_master_plan.md`. Versión mantenida en `4.2.1` hasta el cierre de **Fase 4C**.
 
-### Auditoría real de cobertura actual (GNU LilyPond 2.26.0 AOT vs. Verovio / SMuFL)
+### Cobertura real tras Fase 4A (GNU LilyPond 2.26.0 AOT vs. Verovio / SMuFL)
 
 | Superficie | Total | GNU LilyPond 2.26.0 AOT | Verovio / SMuFL (MusicXML) | Otros (Estudio / Micro-Apps) |
 | :--- | :---: | :---: | :---: | :---: |
-| **`Academia & ELO`** (`8` cursos / `31` nodos) | `31` | **`9`** (`01`–`09`) | **`7`** (`L1_01` ×2, `L2_01`, `L3_01`, `L4_01`, `L5_01`, `L_MEL_01`) | `2` Estudio TE (`tuner`, `aec` → Verovio) + `13` Portafolio/Micro-Apps (`metalofono-25` ×3, `pulsolab-3-2` ×2, `oido-funcional` ×1, `radar-3d` ×2, `stop-engine` ×2, `spotting-abp` ×3) |
-| **Subconjunto nodos con partitura en Academia** | `16` | **`9/16` (56,3%)** | **`7/16` (43,8%)** | — |
-| **`Práctica` — Selector `Partitura & Juez`** | `20` | **`9`** (Banco 2027) | **`11`** (`6` currículo + `5` Golden Scores por ADR-001) | — |
-| **`Evaluación / Classroom Cloud` (`LIBRARY_OPTIONS`)** | `11` | **`0/11` (0%)** | **`11/11` (100%)** | — |
-| **Seed demo `DEMO-2026` (`asg_demo_1`, `asg_demo_2`)** | `2` | **`0/2` (0%)** | **`2/2` (100%)** | — |
+| **`Academia & ELO`** (`8` cursos / `31` nodos) | `31` | **`16`** (`01`–`15`, `L1_01` ×2) | **`0`** (`0%` en nodos con partitura) | `2` Estudio TE (`tuner`, `aec` → Verovio) + `13` Portafolio/Micro-Apps (`metalofono-25` ×3, `pulsolab-3-2` ×2, `oido-funcional` ×1, `radar-3d` ×2, `stop-engine` ×2, `spotting-abp` ×3) |
+| **Subconjunto nodos con partitura en Academia** | `16` | **`16/16` (100%)** | **`0/16` (0%)** | — |
+| **`Práctica` — Selector `Partitura & Juez`** | `20` | **`15/20` (75%)** (Banco 2027 + Curricular `L1_01`–`L_MEL_01`) | **`5/20` (25%)** (Golden Scores por ADR-001) | — |
+| **`Evaluación / Classroom Cloud` (`LIBRARY_OPTIONS`)** | `20` | **`15/20` (75%)** | **`5/20` (25%)** (Golden Scores por ADR-001) | — |
+| **Seed demo `DEMO-2026` (`asg_demo_1`, `asg_demo_2`)** | `2` | **`2/2` (100%)** (`L1_01`, `L_MEL_01`) | **`0/2` (0%)** | — |
 
 ### Subfases planificadas y verificables
-- [ ] **Fase 4A — Migración del catálogo prioritario Verovio → GNU LilyPond 2.26.0 AOT:**
-  - [ ] Migrar las 6 obras curriculares prioritarias (`L1_01`, `L2_01`, `L3_01`, `L4_01`, `L5_01`, `L_MEL_01`) a fuentes `.ly` AOT con `data-ra-id` único, `0 textedit://` y paridad MIDI `≤ 0.001 ms`.
-  - [ ] Exponer el banco LilyPond AOT en `LIBRARY_OPTIONS` y en el constructor de packs/asignaciones de `Evaluación` / `Classroom Cloud`, unificando motor visual y paridad `data-ra-id` entre Academia, Práctica y Evaluación.
-  - [ ] Conservar **Verovio WASM** únicamente para MusicXML/`.mxl` dinámicos subidos por el usuario, ejercicios AEC y Golden Scores de regresión del compilador (ADR-001).
+- [x] **Fase 4A — Migración del catálogo prioritario Verovio → GNU LilyPond 2.26.0 AOT:**
+  - [x] Corregido apilamiento (`z-index` / stacking context) de popovers en `Academia & ELO` (`E2.1` nunca queda cubierto por `E2.2`), con cierre por `Escape` y `pointerdown` externo.
+  - [x] Migradas las 6 obras curriculares prioritarias (`L1_01`, `L2_01`, `L3_01`, `L4_01`, `L5_01`, `L_MEL_01`) a fuentes `.ly` AOT (`10_L1_01`–`15_L_MEL_01`) con `data-ra-id` único, `data-ra-tie-stop`, `0 textedit://`, LF puro y paridad MIDI `≤ 0.001 ms` (`15/15` en `catalog.json`, `0 compiled, 15 cached` en 2.ª corrida).
+  - [x] Expuesto el banco completo de `15` obras LilyPond AOT en `LIBRARY_OPTIONS` (Estudiante y Docente / Classroom Cloud), Evaluación certificada nativa sobre `LilyPondRenderer.tsx` y seed `DEMO-2026` (`asg_demo_1` → `L1_01`, `asg_demo_2` → `L_MEL_01`).
+  - [x] Conservado **Verovio WASM** únicamente para MusicXML/`.mxl` dinámicos subidos por el usuario, ejercicios AEC y Golden Scores de regresión del compilador (ADR-001).
 - [ ] **Fase 4B — Exportación pedagógica imprimible (`.pdf` institucional desde las mismas fuentes `.ly`) y mejoras de flujo docente:**
   - [ ] Pipeline AOT/local para generar guías y partituras `.pdf` institucionales con tipografía *Emmentaler/Feta* directamente desde las mismas fuentes `.ly` del catálogo.
   - [ ] Mejoras de flujo docente en `Proyector Aula` y exportación editorial de reportes con el mismo rigor académico unificado (fracciones/porcentajes separados, entrada discreta vs. continua en `cents`).

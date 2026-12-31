@@ -4,6 +4,21 @@ Todos los cambios notables de este proyecto se documentan aquí siguiendo [Keep 
 
 ## [Unreleased]
 
+### Agregado (Fase 4A — sin bump de versión, se mantiene `4.2.1` hasta Fase 4C)
+- **Migración curricular AOT `9 → 15` obras GNU LilyPond 2.26.0 (`assets/lilypond/`):**
+  - Creadas las 6 fuentes `.ly` fieles al contenido musical exacto: `10_L1_01_pulso_negras_corcheas`, `11_L2_01_sincopa_ligaduras_dc`, `12_L3_01_dinamicas_articulaciones`, `13_L4_01_polirritmia_dos_manos`, `14_L5_01_metricas_irregulares` y `15_L_MEL_01_solfeo_do_mayor`.
+  - Ampliado `ra-id-engraver` (`assets/lilypond/includes/ra_sync_engraver.ily`) con detección `tie-interface` (`data-ra-tie-stop="true"`) y soporte `unroll_measures` en `scripts/build_lilypond_assets.py` (manteniendo `--check` **100 % stdlib Python**), logrando `0` warnings, `0 textedit://`, LF puro y paridad MIDI `≤ 0.001 ms` en las `15/15` obras (`0 compiled, 15 cached` en 2.ª corrida).
+  - Enlazadas las 6 nuevas obras en `Academia & ELO` (`src/gamification/eloAcademyStore.ts`), alcanzando **`16/16` (100%)** cobertura GNU LilyPond 2.26.0 AOT en nodos con partitura.
+- **Integración en `LIBRARY_OPTIONS`, Evaluación certificada y Classroom Cloud:**
+  - Expuesto el banco completo de `15` obras LilyPond AOT + `5` Golden Scores Verovio (ADR-001) en `LIBRARY_OPTIONS`, selector `Partitura & Juez`, `RhythmPackModal` y `TeacherDashboard`.
+  - Añadidos `findLilyPondScoreByPackItem` y `buildClassroomLibraryOptions` (`src/lilypond/activeExercise.ts`) para rendir evaluaciones certificadas nativamente sobre `LilyPondRenderer.tsx` (manteniendo bloqueados `Sin cronómetro`, `Paso a paso / Wait` y `Diagnóstico / Dictado`).
+  - Actualizado el seed `DEMO-2026` (`asg_demo_1` → `lp:10_L1_01_pulso_negras_corcheas`, `asg_demo_2` → `lp:15_L_MEL_01_solfeo_do_mayor`) con migración automática de seeds legacy no editados.
+- **Soporte de `D.C. al Fine` y ligaduras en `LilyPondRenderer.tsx` / `lilypondCatalog.ts`:** desenrollado fiel en `ScoreIR v1.1` con fusión `tie_merged`, `tied_xml_ids` y cursor continuo en ambas pasadas.
+- **Tests:** ampliadas `v4-lilypond-aot-integrity.test.ts`, `v4-lilypond-catalog-sync.test.ts`, `v4-pedagogy-elo-2027.test.ts` y `v4-report-academic-rigor.test.ts` para validar las `15/15` obras, `16/16` cobertura de Academia, `LIBRARY_OPTIONS`, evaluación certificada sobre LilyPond AOT y regresión CSS/JSX de popovers.
+
+### Corregido (Fase 4A)
+- **Solapamiento de popovers en `Academia & ELO` (`AcademyPathView.tsx`, `src/styles.css`):** elevado el `z-index` / stacking context en `.course-path-card.has-open-popover` (`40`), `.path-node-slot.is-expanded` (`30`) y `.node-popover-card` (`50`) con alineación lateral adaptativa y cierre por `Escape` / `pointerdown` externo, evitando que `E2.2` cubra el botón `Iniciar Misión →` de `E2.1`.
+
 ## [4.2.1] — 2026-12-30
 ### Corregido
 - **Motor de audio, `AudioWorklet` y transporte en producción GitHub Pages (`src/engine/AudioBridge.ts`, `public/rhythm-audio-worklet.js`):**

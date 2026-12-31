@@ -82,10 +82,15 @@ interface Manifest {
     note_event_count: number;
   };
   midi_verification: {
+    midi_note_count: number;
+    svg_note_count: number;
+    matched_midi_notes: number;
     unmatched_midi_notes: number;
     max_onset_diff_ms: number;
   };
-  meter_map: Array<{ measure: number; numerator: number; denominator: number }>;
+  meter_map: Array<{ measure: number; numerator: number; denominator: number; grouping: number[] }>;
+  tempo_map: Array<{ bpm_start: number; bpm_end: number }>;
+  unroll_measures?: number[];
   events: ManifestEvent[];
 }
 
@@ -106,9 +111,9 @@ function collectForbiddenBinaries(dir: string, out: string[]): void {
 describe('LilyPond 2.26.0 AOT Pilot Bank — Integrity, 1:1 DOM Mapping & License Hygiene', () => {
   const catalog = JSON.parse(readFileSync(CATALOG_PATH, 'utf8')) as Catalog;
 
-  it('ships 9 compiled AOT scores with valid metadata', () => {
+  it('ships 15 compiled AOT scores with valid metadata', () => {
     expect(catalog.lilypond_version).toBe('2.26.0');
-    expect(catalog.score_count).toBe(9);
+    expect(catalog.score_count).toBe(15);
     expect(catalog.scores.length).toBe(catalog.score_count);
   });
 
@@ -177,9 +182,11 @@ describe('LilyPond 2.26.0 AOT Pilot Bank — Integrity, 1:1 DOM Mapping & Licens
     }
   });
 
-  it('enforces 2027 curriculum rules on all 9 compiled AOT scores', () => {
+  it('enforces 2027 curriculum rules on all 15 compiled AOT scores', () => {
     const loadManifest = (id: string) =>
-      JSON.parse(readFileSync(resolve(COMPILED_DIR, `${id}.ra-manifest.json`), 'utf8')) as Manifest;
+      JSON.parse(readFileSync(resolve(COMPILED_DIR, `${id}.ra-manifest.json`), 'utf8')) as Manifest & {
+        score_meta: { has_melodic_pitch: boolean; rest_event_count: number };
+      };
 
     const s1 = loadManifest('01_7b_t1_lectura_1a');
     expect(s1.meter_map.map((m) => `${m.numerator}/${m.denominator}`)).toEqual(['2/4', '3/4', '4/4']);
@@ -222,6 +229,50 @@ describe('LilyPond 2.26.0 AOT Pilot Bank — Integrity, 1:1 DOM Mapping & Licens
     expect(s9.midi_verification.max_onset_diff_ms).toBeLessThanOrEqual(0.001);
     // Explicit swing 2:1 emits exact triplet rationals with denominator divisible by 3
     expect(s9.events.some((e) => e.duration_quarter_rational[1] % 3 === 0)).toBe(true);
+
+    // Phase 4A migrated curriculum scores (10–15)
+    const s10 = loadManifest('10_L1_01_pulso_negras_corcheas');
+    expect(s10.meter_map.map((m) => `${m.numerator}/${m.denominator}`)).toEqual(['4/4']);
+    expect(s10.score_meta.has_melodic_pitch).toBe(false);
+    expect(s10.score_meta.note_event_count).toBe(18);
+    expect(s10.score_meta.rest_event_count).toBe(1);
+    expect(s10.midi_verification.max_onset_diff_ms).toBeLessThanOrEqual(0.001);
+
+    const s11 = loadManifest('11_L2_01_sincopa_ligaduras_dc');
+    expect(s11.meter_map.map((m) => `${m.numerator}/${m.denominator}`)).toEqual(['4/4']);
+    expect(s11.unroll_measures).toEqual([1, 2, 3, 4, 1, 2]);
+    expect((s11.events as Array<ManifestEvent & { is_tie_stop?: boolean }>).filter((e) => e.is_tie_stop).length).toBe(2);
+    expect(s11.midi_verification.matched_midi_notes).toBe(24);
+    expect(s11.midi_verification.max_onset_diff_ms).toBeLessThanOrEqual(0.001);
+
+    const s12 = loadManifest('12_L3_01_dinamicas_articulaciones');
+    expect(s12.meter_map.map((m) => `${m.numerator}/${m.denominator}`)).toEqual(['4/4']);
+    expect(s12.score_meta.note_event_count).toBe(13);
+    expect(s12.score_meta.rest_event_count).toBe(1);
+    expect(s12.midi_verification.max_onset_diff_ms).toBeLessThanOrEqual(0.001);
+
+    const s13 = loadManifest('13_L4_01_polirritmia_dos_manos');
+    expect(s13.meter_map.map((m) => `${m.numerator}/${m.denominator}`)).toEqual(['4/4']);
+    expect(s13.score_meta.voices).toEqual(['1', '2']);
+    expect(s13.score_meta.note_event_count).toBe(40);
+    expect(s13.score_meta.rest_event_count).toBe(1);
+    expect(s13.events.some((e) => e.duration_quarter_rational[1] % 3 === 0)).toBe(true);
+    expect(s13.midi_verification.max_onset_diff_ms).toBeLessThanOrEqual(0.001);
+
+    const s14 = loadManifest('14_L5_01_metricas_irregulares');
+    expect(s14.meter_map.map((m) => `${m.numerator}/${m.denominator}`)).toEqual(['5/8', '7/8']);
+    expect(s14.meter_map.map((m) => m.grouping)).toEqual([[3, 2], [2, 2, 3]]);
+    expect(s14.tempo_map.map((t) => Math.round(t.bpm_start))).toEqual([108, 132, 84]);
+    expect(s14.score_meta.note_event_count).toBe(23);
+    expect(s14.midi_verification.max_onset_diff_ms).toBeLessThanOrEqual(0.001);
+
+    const s15 = loadManifest('15_L_MEL_01_solfeo_do_mayor');
+    expect(s15.meter_map.map((m) => `${m.numerator}/${m.denominator}`)).toEqual(['4/4']);
+    expect(s15.score_meta.has_melodic_pitch).toBe(true);
+    expect(s15.events.filter((e) => !e.is_rest).map((e) => e.pitch?.midi)).toEqual([
+      60, 62, 64, 65, 67, 69, 67, 64, 60,
+    ]);
+    expect(s15.midi_verification.max_onset_diff_ms).toBeLessThanOrEqual(0.001);
   });
 
   it('keeps zero GPLv3/AGPLv3 LilyPond or Ghostscript binaries inside repo assets/tauri', () => {
@@ -232,7 +283,7 @@ describe('LilyPond 2.26.0 AOT Pilot Bank — Integrity, 1:1 DOM Mapping & Licens
     expect(hits, `Forbidden binaries found: ${hits.join(', ')}`).toEqual([]);
   });
 
-  it('stores all 9 SVGs, manifests, and catalog.json with pure LF endings and passes CI --check without LilyPond', () => {
+  it('stores all 15 SVGs, manifests, and catalog.json with pure LF endings and passes CI --check without LilyPond', () => {
     expect(readFileSync(CATALOG_PATH).includes(Buffer.from('\r\n'))).toBe(false);
 
     for (const entry of catalog.scores) {
