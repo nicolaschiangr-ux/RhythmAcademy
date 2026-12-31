@@ -79,7 +79,7 @@ export async function detectLocalLilyPond(options?: {
 export function formatLocalLilyPondBadge(status: LocalLilyPondStatus): LocalLilyPondBadge {
   if (status.runtime === 'web') {
     return {
-      label: 'Modo Web AOT · Emmentaler/Feta (15 obras)',
+      label: 'Modo Web AOT · Emmentaler/Feta (18 obras)',
       tone: 'info',
       detail:
         'Las partituras vectoriales GNU LilyPond 2.26.0 AOT y la impresión Carta funcionan sin requerir instalación local.',

@@ -5085,11 +5085,17 @@ kbd {
   gap: 12px;
 }
 
+.td-elo-axis-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .td-elo-axis-row {
   display: grid;
-  grid-template-columns: 170px 1fr 90px;
+  grid-template-columns: minmax(140px, 190px) minmax(60px, 1fr) 86px;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 
 .td-elo-axis-label {
@@ -5097,6 +5103,12 @@ kbd {
   flex-direction: column;
   font-size: 12px;
   line-height: 1.25;
+  min-width: 0;
+}
+
+.td-elo-axis-row .weak-bar-val {
+  white-space: nowrap;
+  font-size: 12px;
 }
 
 .td-elo-sparkline-wrap {

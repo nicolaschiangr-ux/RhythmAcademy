@@ -2355,7 +2355,7 @@ export function TeacherDashboard({
               <div className="td-elo-grid">
                 <div className="weak-measures-box">
                   <span className="field-label">7 ejes ELO promedio del curso</span>
-                  <div className="weak-bar-list">
+                  <div className="td-elo-axis-list">
                     {courseEloSummary.axes.map((ax) => {
                       const pct = Math.max(4, Math.min(100, ((ax.avgElo - 800) / 600) * 100));
                       const color =
