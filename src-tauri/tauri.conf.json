@@ -25,11 +25,26 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' data: blob: https://script.google.com https://script.googleusercontent.com; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
     }
   },
   "bundle": {
-    "active": false,
-    "targets": "all"
+    "active": true,
+    "targets": ["nsis"],
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "publisher": "RhythmAcademy",
+    "category": "Education",
+    "copyright": "Copyright © 2026–2027 RhythmAcademy",
+    "license": "MIT",
+    "shortDescription": "Academia interactiva de precisión rítmica, solfeo y grabado musical GNU LilyPond AOT",
+    "longDescription": "RhythmAcademy es una suite pedagógica de lectura rítmica, solfeo, afinación continua YIN, MIDI polifónico y evaluación musical con partituras vectoriales Emmentaler/Feta precompiladas. No incluye binarios GPLv3/AGPLv3.",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      }
+    }
   }
 }
