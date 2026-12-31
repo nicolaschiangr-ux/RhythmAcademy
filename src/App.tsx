@@ -55,6 +55,16 @@ import {
   resolveLilyPondEloDomain,
 } from './lilypond/lilypondCatalog';
 import {
+  PROJECTOR_LEVEL_FILTERS,
+  PROJECTOR_SHORTCUT_LEGEND,
+  PROJECTOR_STAND_PRESETS,
+  countScoresByProjectorFilter,
+  filterLilyPondScoresByLevel,
+  resolveProjectorShortcut,
+  type ProjectorLevelFilter,
+  type ProjectorStandPreset,
+} from './lilypond/projectorHelpers';
+import {
   buildClassroomLibraryOptions,
   createLilyPondExercise,
   createMusicXmlExercise,
@@ -365,6 +375,9 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [isReferencePlaying, setIsReferencePlaying] = useState<boolean>(false);
   const [classroomMode, setClassroomMode] = useState<boolean>(false);
+  const [projectorLevelFilter, setProjectorLevelFilter] = useState<ProjectorLevelFilter>('all');
+  const [projectorStandPreset, setProjectorStandPreset] = useState<ProjectorStandPreset>('standard');
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [controlsCollapsed, setControlsCollapsed] = useState<boolean>(false);
   const [countInDisplay, setCountInDisplay] = useState<number>(0);
   const [activeBeatInfo, setActiveBeatInfo] = useState<{ index: number; accent: 'strong' | 'medium' | 'weak' }>({
@@ -1578,16 +1591,57 @@ export default function App() {
     ]
   );
 
-  // Global keyboard shortcuts (R reset, Esc stop/close)
+  const handleMetronomeToggle = useCallback(() => {
+    setMetronomeMuted((prev) => {
+      const next = !prev;
+      engine.setMetronome(next);
+      return next;
+    });
+  }, [engine]);
+
+  const handleToggleFullscreen = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+      document.documentElement.requestFullscreen().catch(() => undefined);
+    } else if (document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => undefined);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    onFullscreenChange();
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, []);
+
+  const projectorFilterCounts = useMemo(
+    () => countScoresByProjectorFilter(LILYPOND_SCORES),
+    []
+  );
+
+  const filteredProjectorScores = useMemo(
+    () => filterLilyPondScoresByLevel(LILYPOND_SCORES, projectorLevelFilter),
+    [projectorLevelFilter]
+  );
+
+  // Global & Proyector Aula keyboard shortcuts (collision-free with metallophone A-K)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (calibrationOpen || packModalOpen || teacherDashboardOpen || certificationOpen || printGuideOpen) return;
+      const modalOpen = Boolean(
+        calibrationOpen || packModalOpen || teacherDashboardOpen || certificationOpen || printGuideOpen
+      );
+      if (modalOpen) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'SELECT' ||
-          target.tagName === 'TEXTAREA')
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
       ) {
         return;
       }
@@ -1595,7 +1649,47 @@ export default function App() {
         if (report) setReport(null);
         else if (isPlayingRef.current) void handleStop(!isReferenceRef.current);
         else if (classroomMode) setClassroomMode(false);
-      } else if (e.code === 'KeyR' && !e.metaKey && !e.ctrlKey) {
+        return;
+      }
+
+      if (classroomMode) {
+        const action = resolveProjectorShortcut({
+          code: e.code,
+          defaultPrevented: e.defaultPrevented,
+          ctrlKey: e.ctrlKey,
+          metaKey: e.metaKey,
+          altKey: e.altKey,
+          targetTagName: target?.tagName ?? null,
+          targetIsContentEditable: target?.isContentEditable ?? false,
+          classroomMode,
+          modalOpen,
+          isPlaying: isPlayingRef.current,
+          isReferencePlayback: isReferenceRef.current,
+          rhythmKeysEnabled: keyboardBinding.rhythmKeysEnabled,
+          metallophoneKeysEnabled: keyboardBinding.metallophoneKeysEnabled,
+          isAssessmentMode,
+        });
+        if (action) {
+          e.preventDefault();
+          if (action === 'toggle_play') {
+            if (isPlayingRef.current) void handleStop(false);
+            else if (scoreIr) void handleListenExample();
+          } else if (action === 'reset') {
+            void handleReset();
+          } else if (action === 'toggle_metronome') {
+            handleMetronomeToggle();
+          } else if (action === 'toggle_gap_click') {
+            setMutePreset((prev) => (prev === '1_1' ? 'off' : '1_1'));
+          } else if (action === 'toggle_loop') {
+            setLoopEnabled((prev) => !prev);
+          } else if (action === 'toggle_fullscreen') {
+            handleToggleFullscreen();
+          }
+          return;
+        }
+      }
+
+      if (e.code === 'KeyR' && !e.metaKey && !e.ctrlKey) {
         void handleReset();
       }
     };
@@ -1609,8 +1703,15 @@ export default function App() {
     printGuideOpen,
     report,
     classroomMode,
+    keyboardBinding.rhythmKeysEnabled,
+    keyboardBinding.metallophoneKeysEnabled,
+    isAssessmentMode,
+    scoreIr,
     handleStop,
     handleReset,
+    handleListenExample,
+    handleMetronomeToggle,
+    handleToggleFullscreen,
   ]);
 
   const handleFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -1675,12 +1776,6 @@ export default function App() {
   const handleMidiPortChange = async (portId: string) => {
     setSelectedMidiPortId(portId);
     await engine.connectMidi(portId || null);
-  };
-
-  const handleMetronomeToggle = () => {
-    const next = !metronomeMuted;
-    setMetronomeMuted(next);
-    engine.setMetronome(next);
   };
 
   const handleCalibrationSaved = (offsetMs: number, _micCal: MicCalibration) => {
@@ -2021,7 +2116,17 @@ export default function App() {
   const showMicHeadphonesWarning = inputSource === 'microphone' && !metronomeMuted;
 
   return (
-    <div className={`app-shell ${classroomMode ? 'classroom-mode' : ''}`}>
+    <div
+      className={`app-shell ${classroomMode ? 'classroom-mode' : ''} ${
+        classroomMode && projectorStandPreset === 'high_contrast'
+          ? 'classroom-preset-high-contrast'
+          : ''
+      } ${
+        classroomMode && projectorStandPreset === 'large_stand'
+          ? 'classroom-preset-large-stand'
+          : ''
+      }`}
+    >
       <SonicReactiveBackdrop
         enabled={backdropEnabled}
         micRms={backdropMicRms}
@@ -2812,28 +2917,155 @@ export default function App() {
       {/* Main editorial score canvas */}
       <main className="workspace-main">
         {classroomMode && (
-          <div className="classroom-pulse-strip" aria-label="Indicador de pulso y selector rápido de aula">
-            <div className="classroom-pulse-dots">
-              {Array.from({ length: Math.min(8, Math.max(2, beatsPerBar)) }).map((_, idx) => {
-                const isActive = isPlaying && activeBeatInfo.index % beatsPerBar === idx;
+          <section
+            className="classroom-projector-deck no-print"
+            aria-label="Panel docente de Proyector Aula"
+          >
+            <div className="classroom-deck-top">
+              <div className="classroom-deck-status">
+                <div className="classroom-pulse-dots" aria-hidden="true">
+                  {Array.from({ length: Math.min(8, Math.max(2, beatsPerBar)) }).map((_, idx) => {
+                    const isActive = isPlaying && activeBeatInfo.index % beatsPerBar === idx;
+                    return (
+                      <span
+                        key={idx}
+                        className={`classroom-pulse-dot ${idx === 0 ? 'strong' : ''} ${
+                          isActive ? 'active' : ''
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+                <div className="classroom-bpm-readout tabular">
+                  <strong>
+                    ♩ = {Math.round((scoreIr?.metadata.initial_bpm ?? 100) * speedFactor)}
+                  </strong>
+                  <span>{Math.round(speedFactor * 100)}%</span>
+                  {chileanGradeEnabled && lastScorePct !== null && (
+                    <span>Nota {formatChileanGrade(scorePctToChileanGrade(lastScorePct, 0.6))}</span>
+                  )}
+                </div>
+              </div>
+
+              <div className="classroom-deck-controls">
+                <button
+                  type="button"
+                  className={isPlaying ? 'btn-stop btn-sm' : 'btn-primary btn-sm'}
+                  disabled={!scoreIr}
+                  onClick={() => {
+                    if (isPlaying) void handleStop(false);
+                    else void handleListenExample();
+                  }}
+                >
+                  {isPlaying ? '■ Detener' : '▶ Reproducir'}
+                </button>
+                <button
+                  type="button"
+                  className="chip-btn"
+                  disabled={!scoreIr}
+                  onClick={() => void handleReset()}
+                  title="Reiniciar al inicio (R)"
+                >
+                  ↺ Reiniciar
+                </button>
+                <button
+                  type="button"
+                  className={`chip-btn ${!metronomeMuted ? 'active' : ''}`}
+                  aria-pressed={!metronomeMuted}
+                  onClick={handleMetronomeToggle}
+                  title="Alternar metrónomo audible (M)"
+                >
+                  {metronomeMuted ? 'Metrónomo: Off' : 'Metrónomo: On'}
+                </button>
+                <button
+                  type="button"
+                  className={`chip-btn ${mutePreset === '1_1' ? 'active' : ''}`}
+                  aria-pressed={mutePreset === '1_1'}
+                  onClick={() => setMutePreset((prev) => (prev === '1_1' ? 'off' : '1_1'))}
+                  title="Gap-Click 1 compás audible / 1 compás silencio (G)"
+                >
+                  Gap-Click
+                </button>
+                {!isAssessmentMode && (
+                  <button
+                    type="button"
+                    className={`chip-btn ${loopEnabled ? 'active' : ''}`}
+                    aria-pressed={loopEnabled}
+                    onClick={() => setLoopEnabled((prev) => !prev)}
+                    title="Alternar bucle A–B (L)"
+                  >
+                    Bucle A–B
+                  </button>
+                )}
+
+                <div className="classroom-preset-group" role="group" aria-label="Preset visual de sala">
+                  {PROJECTOR_STAND_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={`chip-btn ${projectorStandPreset === preset.id ? 'active' : ''}`}
+                      aria-pressed={projectorStandPreset === preset.id}
+                      title={preset.title}
+                      onClick={() => setProjectorStandPreset(preset.id)}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  className={`chip-btn ${isFullscreen ? 'active' : ''}`}
+                  aria-pressed={isFullscreen}
+                  onClick={handleToggleFullscreen}
+                  title="Pantalla completa (F)"
+                >
+                  {isFullscreen ? 'Salir pantalla completa' : 'Pantalla completa'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-hairline btn-sm"
+                  onClick={() => setPrintGuideOpen(true)}
+                  title="Abrir hoja Carta imprimible con encabezado institucional"
+                >
+                  Imprimir / PDF Guía
+                </button>
+              </div>
+            </div>
+
+            <div className="classroom-filter-row" role="tablist" aria-label="Filtrar obras por nivel">
+              {PROJECTOR_LEVEL_FILTERS.map((f) => {
+                const isActive = projectorLevelFilter === f.id;
                 return (
-                  <span
-                    key={idx}
-                    className={`classroom-pulse-dot ${idx === 0 ? 'strong' : ''} ${
-                      isActive ? 'active' : ''
-                    }`}
-                  />
+                  <button
+                    key={f.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    className={`classroom-filter-tab ${isActive ? 'active' : ''}`}
+                    onClick={() => setProjectorLevelFilter(f.id)}
+                  >
+                    <span>{f.label}</span>
+                    <span className="classroom-filter-count tabular">
+                      {projectorFilterCounts[f.id]}
+                    </span>
+                  </button>
                 );
               })}
             </div>
 
-            <div className="classroom-quick-bank" role="group" aria-label="Abrir partitura LilyPond en un clic">
-              {LILYPOND_SCORES.map((lp) => (
+            <div
+              className="classroom-score-chips"
+              role="group"
+              aria-label="Seleccionar obra LilyPond AOT filtrada"
+            >
+              {filteredProjectorScores.map((lp) => (
                 <button
                   key={lp.optionId}
                   type="button"
                   disabled={isPlaying}
-                  className={`chip-btn ${selectedScoreId === lp.optionId ? 'active' : ''}`}
+                  title={`${lp.level} — ${lp.manifest.title}`}
+                  className={`classroom-score-chip ${selectedScoreId === lp.optionId ? 'active' : ''}`}
                   onClick={() => {
                     setActivePack(null);
                     setActivePackItemId(null);
@@ -2841,53 +3073,25 @@ export default function App() {
                     setSelectedScoreId(lp.optionId);
                   }}
                 >
-                  {lp.shortLabel}
+                  <strong>{lp.shortLabel}</strong>
+                  <span className="classroom-score-chip-title">{lp.manifest.title}</span>
                 </button>
               ))}
-              <button
-                type="button"
-                className={isPlaying ? 'btn-stop btn-sm' : 'btn-primary btn-sm'}
-                disabled={!scoreIr}
-                onClick={() => {
-                  if (isPlaying) {
-                    void handleStop(false);
-                  } else {
-                    void handleListenExample();
-                  }
-                }}
-              >
-                {isPlaying ? '■ Detener' : '▶ Reproducir'}
-              </button>
-              {!isAssessmentMode && (
-                <button
-                  type="button"
-                  className={`chip-btn ${sessionPolicy.effectiveUntimedTraining ? 'active' : ''}`}
-                  aria-pressed={sessionPolicy.effectiveUntimedTraining}
-                  onClick={() => handleSetUntimedOrWait(!sessionPolicy.effectiveUntimedTraining)}
-                >
-                  Sin cronómetro
-                </button>
-              )}
-              <button
-                type="button"
-                className={`chip-btn ${chileanGradeEnabled ? 'active' : ''}`}
-                aria-pressed={chileanGradeEnabled}
-                onClick={() => setChileanGradeEnabled((v) => !v)}
-              >
-                Nota 2,0–7,0
-              </button>
             </div>
 
-            <div className="score-meta-specs tabular" style={{ fontSize: 15, color: '#111111' }}>
-              <strong>
-                ♩ = {Math.round((scoreIr?.metadata.initial_bpm ?? 100) * speedFactor)}
-              </strong>
-              <span>{Math.round(speedFactor * 100)}%</span>
-              {chileanGradeEnabled && lastScorePct !== null && (
-                <span>Nota {formatChileanGrade(scorePctToChileanGrade(lastScorePct, 0.6))}</span>
+            <div className="classroom-shortcuts-bar" aria-label="Atajos de teclado de sala">
+              {PROJECTOR_SHORTCUT_LEGEND.map((sc) => (
+                <span key={sc.key} className="classroom-shortcut-item">
+                  <kbd>{sc.key}</kbd> {sc.label}
+                </span>
+              ))}
+              {keyboardBinding.metallophoneKeysEnabled && (
+                <span className="classroom-shortcut-note">
+                  (Metalófono A–K activo: <strong>F</strong> y <strong>G</strong> tocan Fa4/Sol4)
+                </span>
               )}
             </div>
-          </div>
+          </section>
         )}
 
         {scoreIr && activeExercise && (

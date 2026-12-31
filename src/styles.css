@@ -1506,15 +1506,212 @@ button:disabled {
   color: #888888;
 }
 
-/* Classroom mode (Projector) */
+/* Classroom mode (Projector — Phase 4B Teacher Workflow Deck) */
 .app-shell.classroom-mode .workspace-main {
   max-width: none;
-  padding: 14px 20px;
+  padding: 12px 18px;
+  gap: 12px;
 }
 
 .app-shell.classroom-mode .score-card {
   border-color: var(--ink);
-  padding: 28px;
+  padding: 20px;
+}
+
+.classroom-projector-deck {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+  border: 2px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.classroom-deck-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.classroom-deck-status {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.classroom-bpm-readout {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.classroom-deck-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.classroom-preset-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 6px;
+  border-left: 1px solid var(--line-strong);
+}
+
+.classroom-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.classroom-filter-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: #ffffff;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.classroom-filter-tab.active {
+  background: #111111;
+  border-color: #111111;
+  color: #ffffff;
+}
+
+.classroom-filter-count {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(17, 17, 17, 0.08);
+  color: inherit;
+}
+
+.classroom-filter-tab.active .classroom-filter-count {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.classroom-score-chips {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 6px;
+}
+
+.classroom-score-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: #ffffff;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.classroom-score-chip:hover {
+  border-color: #111111;
+  background: #fafafa;
+}
+
+.classroom-score-chip.active {
+  background: #111111;
+  border-color: #111111;
+  color: #ffffff;
+}
+
+.classroom-score-chip strong {
+  font-size: 11.5px;
+  line-height: 1.2;
+}
+
+.classroom-score-chip-title {
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 100%;
+}
+
+.classroom-score-chip.active .classroom-score-chip-title {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.classroom-shortcuts-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.classroom-shortcut-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.classroom-shortcut-note {
+  color: #b24600;
+  font-weight: 600;
+}
+
+/* Stand contrast & scale presets */
+.app-shell.classroom-preset-high-contrast,
+.app-shell.classroom-preset-high-contrast .score-card,
+.app-shell.classroom-preset-high-contrast .classroom-projector-deck {
+  background: #ffffff !important;
+  color: #000000 !important;
+  border-color: #000000 !important;
+}
+
+.app-shell.classroom-preset-high-contrast .score-svg-lilypond svg {
+  filter: contrast(1.35);
+}
+
+.app-shell.classroom-preset-high-contrast .classroom-filter-tab,
+.app-shell.classroom-preset-high-contrast .classroom-score-chip {
+  border-width: 1.5px;
+  border-color: #000000;
+}
+
+.app-shell.classroom-preset-large-stand .score-card {
+  padding: 14px 16px;
+}
+
+.app-shell.classroom-preset-large-stand .score-svg-lilypond {
+  width: 100%;
+  max-width: 100%;
+}
+
+.app-shell.classroom-preset-large-stand .score-svg-lilypond svg {
+  width: 100% !important;
+  height: auto !important;
+  max-height: 70vh;
 }
 
 .classroom-pulse-strip {
