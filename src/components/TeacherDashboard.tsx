@@ -23,7 +23,13 @@ import type {
 } from '../contracts/classroomTypes';
 import type { CloudSettings } from '../classroom/storage';
 import { ClassroomBackendError } from '../classroom/backendClient';
-import { downloadTextFile, gradebookToCSV } from '../classroom/exporters';
+import {
+  downloadTextFile,
+  gradebookToCSV,
+  printGradebookSummary,
+} from '../classroom/exporters';
+import { scorePctToChileanGrade } from '../gamification/eloAcademyStore';
+import { formatChileanGrade } from '../lilypond/lilypondCatalog';
 import { parseRhythmPack, serializeRhythmPack } from '../classroom/rhythmpack';
 import { findLilyPondScoreById } from '../lilypond/lilypondCatalog';
 import { InstitutionalPrintModal } from './InstitutionalPrintModal';
@@ -200,6 +206,7 @@ export function TeacherDashboard({
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [printGuideOpen, setPrintGuideOpen] = useState(false);
+  const [gradebookPreviewOpen, setGradebookPreviewOpen] = useState(false);
 
   const effectiveApiKey = useMemo(() => {
     const trimmed = cloudSettings.teacherApiKey.trim();
@@ -1820,7 +1827,40 @@ export function TeacherDashboard({
               {/* Exports header */}
               <div className="td-subsection-header">
                 <h3>Entregas ({filteredSubmissions.length})</h3>
-                <div className="td-item-actions">
+                <div className="td-item-actions no-print">
+                  <button
+                    type="button"
+                    className={`btn-hairline btn-sm ${gradebookPreviewOpen ? 'active-toggle' : ''}`}
+                    aria-pressed={gradebookPreviewOpen}
+                    onClick={() => setGradebookPreviewOpen((v) => !v)}
+                  >
+                    {gradebookPreviewOpen ? 'Ocultar vista Carta' : 'Vista previa Carta'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-hairline btn-sm"
+                    onClick={() => {
+                      const activeCourse = courses.find((c) => c.course_id === selectedCourseId) ?? null;
+                      const unitLabel = selectedUnitFilter
+                        ? unitTitleById.get(selectedUnitFilter) ?? ''
+                        : '';
+                      const asgLabel = filterAssignmentId
+                        ? assignmentTitleById.get(filterAssignmentId) ?? ''
+                        : '';
+                      const filterLabel =
+                        [unitLabel, asgLabel, searchQuery.trim()].filter(Boolean).join(' · ') ||
+                        'Todas las unidades y asignaciones';
+                      printGradebookSummary({
+                        course: activeCourse,
+                        analytics,
+                        submissions: filteredSubmissions,
+                        assignmentTitleById,
+                        filterLabel,
+                      });
+                    }}
+                  >
+                    Imprimir / PDF Resumen
+                  </button>
                   <button
                     type="button"
                     className="btn-hairline btn-sm"
@@ -1839,6 +1879,52 @@ export function TeacherDashboard({
                   </button>
                 </div>
               </div>
+
+              {gradebookPreviewOpen && (
+                <section
+                  className="gradebook-print-preview"
+                  aria-label="Vista previa Carta del resumen docente"
+                >
+                  <div className="print-sheet-preview-canvas">
+                    <header className="ps-inst-header">
+                      <strong>
+                        RhythmAcademy Classroom Cloud · Resumen Docente
+                      </strong>
+                      <span>
+                        {courses.find((c) => c.course_id === selectedCourseId)?.name ?? 'Curso'} (
+                        {courses.find((c) => c.course_id === selectedCourseId)?.academic_year ?? '2027'})
+                      </span>
+                    </header>
+                    <table className="ps-student-box">
+                      <tbody>
+                        <tr>
+                          <td>
+                            <strong>Inscritos:</strong> {analytics?.enrolled_students ?? 0}
+                          </td>
+                          <td>
+                            <strong>Entregas:</strong> {filteredSubmissions.length}
+                          </td>
+                          <td>
+                            <strong>Promedio:</strong>{' '}
+                            {(analytics?.avg_total_score ?? 0).toFixed(1)}/100 ·{' '}
+                            <strong>
+                              Nota{' '}
+                              {formatChileanGrade(
+                                scorePctToChileanGrade(analytics?.avg_total_score ?? 0, 0.6)
+                              )}
+                            </strong>{' '}
+                            (60%)
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                    <div className="ps-notes-box">
+                      <strong>Entregas incluidas ({filteredSubmissions.length}):</strong>{' '}
+                      Escala chilena 2,0–7,0 al 60% de exigencia (ROUND_HALF_UP).
+                    </div>
+                  </div>
+                </section>
+              )}
 
               <div className="table-scroll">
                 <table className="editorial-table">

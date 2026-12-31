@@ -1,11 +1,26 @@
 import {
   PROFILE_WINDOWS,
+  type ErrorCategory,
   type PedagogicalReport,
 } from '@rhythm-academy/judge-core';
 import { scorePctToChileanGrade } from '../gamification/eloAcademyStore';
 import { formatChileanGrade } from '../lilypond/lilypondCatalog';
+import {
+  ERROR_CATEGORY_LABELS_ES,
+  STRUCTURAL_ERROR_LABELS_ES,
+  TENDENCY_LABELS_ES,
+} from '../i18n/esMusicGlossary';
+import {
+  buildPitchSummaryViewModel,
+  formatDiagnosticSummaryForInput,
+  formatVoiceBreakdownStats,
+  resolveVoiceDisplayLabel,
+} from '../components/reportFormatting';
+import type { InputSource } from '../engine/AudioBridge';
 import type { StudentSubmissionJSON } from '../contracts/v2Types';
 import type {
+  CourseAnalyticsResponse,
+  CourseRecord,
   SubmissionReceipt,
   SubmissionRecord,
 } from '../contracts/classroomTypes';
@@ -16,6 +31,11 @@ export interface ReportExportMeta {
   studentCourse?: string;
   speedFactor?: number;
   exportedAtIso?: string;
+  inputSource?: InputSource;
+  twoHandMode?: boolean;
+  hasMelodicPitch?: boolean;
+  untimedTrainingMode?: boolean;
+  useCenteredScatter?: boolean;
 }
 
 function csvCell(value: unknown): string {
@@ -244,7 +264,7 @@ export function buildScatterPlotSVG(
   const accTop = yToSvg(windowCfg.acceptable_ms);
   const accBot = yToSvg(-windowCfg.acceptable_ms);
 
-  const statusColor = { green: '#15803D', yellow: '#B45309', red: '#B91C1C' } as const;
+  const statusColor = { green: '#0E6027', yellow: '#005A8D', red: '#B24600' } as const;
 
   const points: string[] = [];
   const ticks: string[] = [];
@@ -298,7 +318,12 @@ export function buildScatterPlotSVG(
 }
 
 /**
- * Generates a standalone editorial HTML document ready for `@media print` / PDF export.
+ * Generates a standalone US Letter editorial HTML document ready for `@media print` / PDF export.
+ * Enforces identical academic rigor as ReportView:
+ *   - Chilean grade `2,0–7,0` at `60%` (`ROUND_HALF_UP`)
+ *   - Zero `cents` / `¢` for discrete inputs (`keyboard` / `midi`)
+ *   - Consistent fractions & percentages across voices and measures
+ *   - Zero scrollbars or modal chrome in print output
  */
 export function buildEditorialReportHTML(
   report: PedagogicalReport,
@@ -308,14 +333,95 @@ export function buildEditorialReportHTML(
   const studentLabel = meta.studentName?.trim() || 'No especificado';
   const courseLabel = meta.studentCourse?.trim() || 'No especificado';
   const dateLabel = new Date(meta.exportedAtIso ?? Date.now()).toLocaleString('es-CL');
-  const weakMeasures = [...report.measure_breakdown]
-    .sort((a, b) => a.accuracy_pct - b.accuracy_pct)
-    .slice(0, 5);
-  const scatterSvg = buildScatterPlotSVG(report, false);
+  const inputSource: InputSource = meta.inputSource ?? 'keyboard';
+  const useCentered = Boolean(meta.useCenteredScatter);
+  const scatterSvg = buildScatterPlotSVG(report, useCentered);
+  const chileanGrade = scorePctToChileanGrade(report.total_score, 0.6);
+  const exactPct =
+    report.total_events > 0
+      ? Math.round((report.perfect_events / report.total_events) * 100)
+      : 0;
+  const tendencyLabel = TENDENCY_LABELS_ES[report.tendency] ?? report.tendency;
+  const diagnosticProse = formatDiagnosticSummaryForInput(
+    report.diagnostic_summary || 'Evaluación completada.',
+    inputSource,
+    report.pitch_summary
+  );
+  const isMelodicReport = meta.hasMelodicPitch ?? Boolean(report.pitch_summary);
+  const totalGradablePitchEvents =
+    report.events.filter((ev) => ev.expected_midi !== null && ev.expected_midi !== undefined)
+      .length || report.total_events;
+  const pitchVm = report.pitch_summary
+    ? buildPitchSummaryViewModel(report.pitch_summary, totalGradablePitchEvents, inputSource)
+    : null;
+  const voiceEntries = Object.values(report.voice_breakdown ?? {});
+
+  const voiceSectionHtml =
+    voiceEntries.length > 0
+      ? `<div class="box sans">
+    <h3>Desglose por voz</h3>
+    <table>
+      <thead><tr><th>Voz</th><th>Puntaje</th><th>Respondidas</th><th>Exactas en tiempo</th><th>Desvío medio</th><th>SD</th></tr></thead>
+      <tbody>
+        ${voiceEntries
+          .map((vb) => {
+            const st = formatVoiceBreakdownStats(vb);
+            const lbl = resolveVoiceDisplayLabel(vb.voice, vb.label, {
+              twoHandMode: meta.twoHandMode,
+              hasMelodicPitch: isMelodicReport,
+              totalVoices: voiceEntries.length,
+              scoreTitle: meta.scoreTitle,
+            });
+            return `<tr><td><strong>${escapeHtml(lbl)}</strong></td><td>${vb.score.toFixed(1)}/100</td><td>${st.respondedEvents}/${st.totalEvents} (${st.respondedPct}%)</td><td>${st.exactEvents}/${st.totalEvents} (${st.exactPct}%)</td><td>${vb.mean_offset_ms > 0 ? '+' : ''}${vb.mean_offset_ms.toFixed(1)} ms</td><td>${vb.std_dev_ms.toFixed(1)} ms</td></tr>`;
+          })
+          .join('')}
+      </tbody>
+    </table>
+  </div>`
+      : '';
+
+  const pitchSectionHtml = pitchVm
+    ? `<div class="box sans">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;">
+      <h3 style="margin:0;">Resumen de altura (afinación)</h3>
+      <span style="font-size:10px;color:#333333;border:1px solid #000000;padding:2px 6px;">${escapeHtml(pitchVm.captureModeLabel)}</span>
+    </div>
+    ${
+      pitchVm.showCents
+        ? `<div class="kpis-4">
+      <div class="kpi"><div class="kpi-label">Notas evaluadas</div><div class="kpi-val-sm">${pitchVm.evaluatedEvents}/${pitchVm.totalGradablePitchEvents}</div></div>
+      <div class="kpi"><div class="kpi-label">Alturas correctas</div><div class="kpi-val-sm" style="color:#0E6027">${pitchVm.correctPitchEvents}/${pitchVm.evaluatedEvents} (${pitchVm.accuracyPct.toFixed(1)}%)</div></div>
+      <div class="kpi"><div class="kpi-label">Error medio</div><div class="kpi-val-sm">${(pitchVm.meanCentsError ?? 0) > 0 ? '+' : ''}${(pitchVm.meanCentsError ?? 0).toFixed(1)} ¢</div></div>
+      <div class="kpi"><div class="kpi-label">Error abs. medio</div><div class="kpi-val-sm">${(pitchVm.absCentsError ?? 0).toFixed(1)} ¢</div></div>
+    </div>`
+        : `<div class="kpis-4">
+      <div class="kpi"><div class="kpi-label">Notas evaluadas</div><div class="kpi-val-sm">${pitchVm.evaluatedEvents}/${pitchVm.totalGradablePitchEvents}</div></div>
+      <div class="kpi"><div class="kpi-label">Alturas correctas</div><div class="kpi-val-sm" style="color:#0E6027">${pitchVm.correctPitchEvents}/${pitchVm.evaluatedEvents}</div></div>
+      <div class="kpi"><div class="kpi-label">Desvíos de nota / semitono</div><div class="kpi-val-sm" style="color:${pitchVm.pitchErrors > 0 ? '#B24600' : '#0E6027'}">${pitchVm.pitchErrors}</div></div>
+      <div class="kpi"><div class="kpi-label">Precisión tonal</div><div class="kpi-val-sm">${pitchVm.accuracyPct.toFixed(1)}%</div></div>
+    </div>`
+    }
+  </div>`
+    : '';
+
+  const errorCategoryCells = (Object.keys(ERROR_CATEGORY_LABELS_ES) as ErrorCategory[])
+    .map(
+      (cat) =>
+        `<div class="err-cell"><div class="kpi-label">${escapeHtml(ERROR_CATEGORY_LABELS_ES[cat])}</div><div style="font-size:14px;font-weight:700;color:${(report.error_counts[cat] ?? 0) > 0 ? '#B24600' : '#0E6027'}">${report.error_counts[cat] ?? 0}</div></div>`
+    )
+    .join('');
+
   const structuralRows = (report.structural_errors ?? [])
     .map(
       (se) =>
-        `<tr><td>C. ${se.unrolled_measure}</td><td>${escapeHtml(se.type)}</td><td>${se.ratio.toFixed(2)}×</td><td>${escapeHtml(se.description)}</td></tr>`
+        `<tr><td><strong>C. ${se.unrolled_measure}</strong></td><td>${escapeHtml(STRUCTURAL_ERROR_LABELS_ES[se.type] ?? se.type)}</td><td>${se.ratio.toFixed(2)}×</td><td>${escapeHtml(se.description)}</td></tr>`
+    )
+    .join('');
+
+  const measureRows = report.measure_breakdown
+    .map(
+      (m) =>
+        `<tr><td><strong>C. ${m.unrolled_measure}</strong></td><td>${m.hit_events}/${m.total_events} notas</td><td>${m.perfect_events}/${m.total_events}</td><td>${m.accuracy_pct.toFixed(0)}%</td><td>${m.mean_offset_ms > 0 ? '+' : ''}${m.mean_offset_ms.toFixed(1)} ms</td><td>${m.ghost_notes}</td></tr>`
     )
     .join('');
 
@@ -323,87 +429,111 @@ export function buildEditorialReportHTML(
 <html lang="es">
 <head>
 <meta charset="utf-8" />
-<title>Reporte RhythmAcademy — ${escapeHtml(meta.scoreTitle)}</title>
+<title>Reporte Pedagógico v2 — ${escapeHtml(meta.scoreTitle)}</title>
 <style>
-  @page { margin: 16mm; }
-  body { font-family: Georgia, serif; color: #111111; background: #FFFFFF; margin: 0; padding: 24px; line-height: 1.45; }
-  h1, h2, h3 { margin: 0 0 6px; }
-  .sans { font-family: Inter, -apple-system, 'Segoe UI', Arial, sans-serif; }
-  .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #111111; padding-bottom: 12px; margin-bottom: 18px; }
-  .meta { font-size: 12px; color: #444444; text-align: right; }
-  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 18px; }
-  .kpi { border: 1px solid #E5E5E5; padding: 10px 12px; border-radius: 4px; }
-  .kpi-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: #5C5C5C; }
-  .kpi-val { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
-  .box { border: 1px solid #E5E5E5; padding: 12px 14px; border-radius: 4px; margin-bottom: 16px; }
-  table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
-  th, td { border-bottom: 1px solid #E5E5E5; padding: 6px 8px; text-align: left; }
-  th { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: #5C5C5C; background: #FAFAFA; }
-  @media print { body { padding: 0; } .no-print { display: none; } }
+  @page { size: letter portrait; margin: 14mm; }
+  * { box-sizing: border-box; }
+  body { font-family: Arial, Helvetica, sans-serif; color: #000000; background: #FFFFFF; margin: 0; padding: 14px 20px; line-height: 1.38; font-size: 9.5pt; }
+  .print-actions { display: flex; justify-content: flex-end; gap: 8px; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid #d4d4d4; }
+  .print-actions button { font-size: 12px; padding: 6px 12px; border: 1px solid #000000; background: #FFFFFF; color: #000000; cursor: pointer; }
+  .print-actions button.primary { background: #000000; color: #FFFFFF; }
+  h1 { margin: 2px 0 4px; font-size: 16pt; }
+  h3 { margin: 0 0 6px; font-size: 9pt; text-transform: uppercase; letter-spacing: 0.05em; color: #111111; }
+  .sans { font-family: Arial, Helvetica, sans-serif; }
+  .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 1.5pt solid #000000; padding-bottom: 8px; margin-bottom: 12px; gap: 12px; }
+  .meta { font-size: 8.5pt; color: #222222; text-align: right; }
+  .kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 12px; break-inside: avoid; }
+  .kpis-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .err-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  .kpi, .err-cell { border: 1pt solid #000000; padding: 7px 9px; background: #FFFFFF; }
+  .kpi-label { font-size: 7.5pt; text-transform: uppercase; letter-spacing: 0.04em; color: #444444; }
+  .kpi-val { font-size: 16pt; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .kpi-val-sm { font-size: 12pt; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .kpi-sub { font-size: 7.5pt; color: #333333; margin-top: 2px; }
+  .box { border: 1pt solid #000000; padding: 9px 11px; margin-bottom: 10px; break-inside: avoid; }
+  table { width: 100%; border-collapse: collapse; font-size: 8.5pt; margin-top: 4px; }
+  th, td { border-bottom: 0.75pt solid #d4d4d4; padding: 4px 6px; text-align: left; font-variant-numeric: tabular-nums; }
+  th { font-size: 7.5pt; text-transform: uppercase; letter-spacing: 0.04em; color: #222222; border-bottom: 1pt solid #000000; background: #F5F5F5; }
+  .footer { margin-top: 10px; padding-top: 6px; border-top: 1pt solid #000000; display: flex; justify-content: space-between; font-size: 7.5pt; color: #333333; }
+  @media print { body { padding: 0; } .no-print { display: none !important; } }
 </style>
 </head>
 <body>
+  <div class="print-actions no-print">
+    <button type="button" onclick="window.close()">Cerrar</button>
+    <button type="button" class="primary" onclick="window.print()">Imprimir / Guardar PDF (Carta)</button>
+  </div>
   <div class="header">
     <div>
-      <div class="sans" style="font-size:11px;text-transform:uppercase;letter-spacing:0.08em;color:#5C5C5C;">RhythmAcademy · Informe Pedagógico</div>
+      <div style="font-size:8pt;text-transform:uppercase;letter-spacing:0.06em;color:#444444;">RhythmAcademy · Reporte Pedagógico v2${meta.untimedTrainingMode ? ' · Entrenamiento sin cronómetro' : ''}</div>
       <h1>${escapeHtml(meta.scoreTitle)}</h1>
-      <div class="sans" style="font-size:12px;color:#444444;">Estudiante: <strong>${escapeHtml(studentLabel)}</strong> · Curso: <strong>${escapeHtml(courseLabel)}</strong></div>
+      <div style="font-size:9pt;color:#222222;">Estudiante: <strong>${escapeHtml(studentLabel)}</strong> · Curso: <strong>${escapeHtml(courseLabel)}</strong></div>
     </div>
-    <div class="meta sans">
+    <div class="meta">
       <div>Perfil: <strong>${escapeHtml(report.profile)}</strong> · ${speedPct}%</div>
+      <div>Entrada: <strong>${escapeHtml(inputSource === 'microphone' ? 'Micrófono / YIN' : inputSource === 'midi' ? 'MIDI' : 'Teclado PC / Metalófono')}</strong></div>
       <div>Fecha: ${escapeHtml(dateLabel)}</div>
     </div>
   </div>
 
-  <div class="kpis sans">
+  <div class="kpis">
     <div class="kpi">
       <div class="kpi-label">Puntaje Absoluto</div>
-      <div class="kpi-val">${report.total_score.toFixed(1)}<span style="font-size:12px;color:#5C5C5C">/100</span></div>
-      <div style="font-size:11px;color:#5C5C5C;margin-top:2px;">Nota (60%): ${formatChileanGrade(scorePctToChileanGrade(report.total_score, 0.6))}</div>
+      <div class="kpi-val">${report.total_score.toFixed(1)}<span style="font-size:9pt;color:#555555">/100</span></div>
+      <div class="kpi-sub" style="color:${chileanGrade >= 4.0 ? '#0E6027' : '#B24600'};font-weight:700;">Nota ${formatChileanGrade(chileanGrade)} · 60% exig.</div>
     </div>
     <div class="kpi">
       <div class="kpi-label">Precisión Centrada</div>
-      <div class="kpi-val" style="color:#15803D">${(report.centered_score ?? report.total_score).toFixed(1)}<span style="font-size:12px;color:#5C5C5C">/100</span></div>
+      <div class="kpi-val" style="color:#0E6027">${(report.centered_score ?? report.total_score).toFixed(1)}<span style="font-size:9pt;color:#555555">/100</span></div>
+      <div class="kpi-sub">Consistencia pura</div>
     </div>
     <div class="kpi">
       <div class="kpi-label">Desvío Medio</div>
       <div class="kpi-val">${report.mean_offset_ms > 0 ? '+' : ''}${report.mean_offset_ms.toFixed(1)} ms</div>
+      <div class="kpi-sub">${escapeHtml(tendencyLabel)}</div>
     </div>
     <div class="kpi">
-      <div class="kpi-label">Consistencia (SD)</div>
+      <div class="kpi-label">SD (dispersión)</div>
       <div class="kpi-val">${(report.pure_consistency_sd_ms ?? report.std_dev_ms).toFixed(1)} ms</div>
+      <div class="kpi-sub">Estabilidad interna</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Notas respondidas</div>
+      <div class="kpi-val">${report.hit_events}<span style="font-size:9pt;color:#555555">/${report.total_events}</span></div>
+      <div class="kpi-sub">${report.perfect_events}/${report.total_events} exactas (${exactPct}%) · ${report.missed_events} omitidas</div>
     </div>
   </div>
 
   <div class="box sans">
-    <h3 style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;">Diagnóstico Pedagógico</h3>
-    <p style="margin:6px 0 0;font-size:13px;">${escapeHtml(report.diagnostic_summary || 'Evaluación completada.')}</p>
+    <h3>Diagnóstico Pedagógico</h3>
+    <p style="margin:3px 0 0;font-size:9.5pt;">${escapeHtml(diagnosticProse)}</p>
   </div>
 
   <div class="box sans">
-    <h3 style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:8px;">Dispersión temporal (ms por evento)</h3>
+    <h3>Dispersión temporal (${useCentered ? 'Centrado' : 'Absoluto'} · ms por evento)</h3>
     ${scatterSvg}
   </div>
 
+  ${pitchSectionHtml}
+  ${voiceSectionHtml}
+
   <div class="box sans">
-    <h3 style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;">Compases más débiles</h3>
+    <h3>Errores por categoría</h3>
+    <div class="err-grid">${errorCategoryCells}</div>
+  </div>
+
+  <div class="box sans">
+    <h3>Precisión por compás</h3>
     <table>
-      <thead><tr><th>Compás</th><th>Aciertos</th><th>Exactas</th><th>Precisión</th><th>Desvío medio</th><th>Fantasmas</th></tr></thead>
-      <tbody>
-        ${weakMeasures
-          .map(
-            (m) =>
-              `<tr><td>C. ${m.unrolled_measure}</td><td>${m.hit_events}/${m.total_events}</td><td>${m.perfect_events}</td><td>${m.accuracy_pct.toFixed(0)}%</td><td>${m.mean_offset_ms > 0 ? '+' : ''}${m.mean_offset_ms.toFixed(1)} ms</td><td>${m.ghost_notes}</td></tr>`
-          )
-          .join('')}
-      </tbody>
+      <thead><tr><th>Compás</th><th>Respondidas (notas)</th><th>Exactas en tiempo</th><th>% Exactas</th><th>Desvío medio</th><th>Fantasmas</th></tr></thead>
+      <tbody>${measureRows}</tbody>
     </table>
   </div>
 
   ${
     structuralRows
       ? `<div class="box sans">
-    <h3 style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;">Errores Estructurales</h3>
+    <h3>Errores estructurales (${(report.structural_errors ?? []).length})</h3>
     <table>
       <thead><tr><th>Compás</th><th>Tipo</th><th>Ratio IOI</th><th>Descripción</th></tr></thead>
       <tbody>${structuralRows}</tbody>
@@ -411,8 +541,201 @@ export function buildEditorialReportHTML(
   </div>`
       : ''
   }
+
+  <div class="footer">
+    <span>RhythmAcademy · Informe editorial Carta (US Letter)</span>
+    <span>Escala chilena 2,0–7,0 al 60% de exigencia (ROUND_HALF_UP)</span>
+  </div>
 </body>
 </html>`;
+}
+
+export interface GradebookSummaryPrintParams {
+  course: Pick<CourseRecord, 'name' | 'academic_year' | 'join_code' | 'teacher_email'> | null;
+  analytics: CourseAnalyticsResponse | null;
+  submissions: SubmissionRecord[];
+  assignmentTitleById: Map<string, string>;
+  filterLabel?: string;
+  exportedAtIso?: string;
+}
+
+/**
+ * Generates a standalone US Letter editorial HTML summary of the Teacher Console
+ * gradebook (KPIs, weakest measures, and filtered submissions with Chilean grades 2,0–7,0).
+ */
+export function buildGradebookSummaryHTML(params: GradebookSummaryPrintParams): string {
+  const { course, analytics, submissions, assignmentTitleById } = params;
+  const courseName = course?.name?.trim() || 'Curso sin nombre';
+  const year = course?.academic_year?.trim() || '2027';
+  const joinCode = course?.join_code?.trim() || '—';
+  const teacherEmail = course?.teacher_email?.trim() || '—';
+  const filterLabel = params.filterLabel?.trim() || 'Todas las unidades y asignaciones';
+  const dateLabel = new Date(params.exportedAtIso ?? Date.now()).toLocaleString('es-CL');
+
+  const enrolled = analytics?.enrolled_students ?? 0;
+  const totalSubs = analytics?.total_submissions ?? submissions.length;
+  const submissionRate = analytics?.overall_submission_rate_pct ?? 0;
+  const avgTotal =
+    analytics?.avg_total_score ??
+    (submissions.length > 0
+      ? submissions.reduce((acc, s) => acc + s.total_score, 0) / submissions.length
+      : 0);
+  const avgCentered =
+    analytics?.avg_centered_score ??
+    (submissions.length > 0
+      ? submissions.reduce((acc, s) => acc + s.centered_score, 0) / submissions.length
+      : 0);
+  const avgGrade = scorePctToChileanGrade(avgTotal, 0.6);
+
+  const weakRows = (analytics?.weakest_measures ?? [])
+    .slice(0, 8)
+    .map(
+      (wm) =>
+        `<tr><td><strong>C. ${wm.unrolled_measure}</strong></td><td>${wm.avg_accuracy_pct.toFixed(0)}%</td><td>${wm.occurrences}</td></tr>`
+    )
+    .join('');
+
+  const subRows = submissions
+    .map((sub) => {
+      const asgTitle = assignmentTitleById.get(sub.assignment_id) ?? sub.assignment_id;
+      const grade = scorePctToChileanGrade(sub.total_score, 0.6);
+      const tLabel = TENDENCY_LABELS_ES[sub.tendency] ?? sub.tendency;
+      const subDate = new Date(sub.server_timestamp_iso);
+      const subDateLabel = Number.isNaN(subDate.getTime())
+        ? sub.server_timestamp_iso
+        : subDate.toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' });
+      return `<tr>
+        <td><strong>${escapeHtml(sub.student_name)}</strong><br/><span style="font-size:7pt;color:#444444;">${escapeHtml(sub.student_email)}</span></td>
+        <td>${escapeHtml(asgTitle)}</td>
+        <td>${sub.attempt_number}</td>
+        <td><strong>${sub.total_score.toFixed(1)}</strong></td>
+        <td style="font-weight:700;color:${grade >= 4.0 ? '#0E6027' : '#B24600'}">${formatChileanGrade(grade)}</td>
+        <td>${sub.centered_score.toFixed(1)}</td>
+        <td>${sub.mean_offset_ms > 0 ? '+' : ''}${sub.mean_offset_ms.toFixed(1)} ms</td>
+        <td>${escapeHtml(tLabel)}</td>
+        <td>${sub.structural_error_count}</td>
+        <td class="mono">${escapeHtml(sub.receipt_code)}</td>
+        <td>${escapeHtml(subDateLabel)}</td>
+      </tr>`;
+    })
+    .join('');
+
+  return `<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<title>Resumen Docente — ${escapeHtml(courseName)}</title>
+<style>
+  @page { size: letter portrait; margin: 14mm; }
+  * { box-sizing: border-box; }
+  body { font-family: Arial, Helvetica, sans-serif; color: #000000; background: #FFFFFF; margin: 0; padding: 14px 20px; line-height: 1.35; font-size: 9pt; }
+  .print-actions { display: flex; justify-content: flex-end; gap: 8px; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid #d4d4d4; }
+  .print-actions button { font-size: 12px; padding: 6px 12px; border: 1px solid #000000; background: #FFFFFF; color: #000000; cursor: pointer; }
+  .print-actions button.primary { background: #000000; color: #FFFFFF; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 7.5pt; }
+  .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 1.5pt solid #000000; padding-bottom: 8px; margin-bottom: 12px; gap: 12px; }
+  h1 { margin: 2px 0 3px; font-size: 15pt; }
+  h3 { margin: 0 0 6px; font-size: 8.5pt; text-transform: uppercase; letter-spacing: 0.05em; }
+  .kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 12px; break-inside: avoid; }
+  .kpi { border: 1pt solid #000000; padding: 7px 9px; }
+  .kpi-label { font-size: 7pt; text-transform: uppercase; letter-spacing: 0.04em; color: #444444; }
+  .kpi-val { font-size: 15pt; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .kpi-sub { font-size: 7.5pt; color: #333333; margin-top: 2px; }
+  .box { border: 1pt solid #000000; padding: 9px 11px; margin-bottom: 10px; }
+  table { width: 100%; border-collapse: collapse; font-size: 7.8pt; }
+  th, td { border-bottom: 0.6pt solid #d4d4d4; padding: 4px 5px; text-align: left; vertical-align: top; font-variant-numeric: tabular-nums; }
+  th { font-size: 7pt; text-transform: uppercase; letter-spacing: 0.03em; background: #F5F5F5; border-bottom: 1pt solid #000000; }
+  .footer { margin-top: 10px; padding-top: 6px; border-top: 1pt solid #000000; display: flex; justify-content: space-between; font-size: 7.5pt; color: #333333; }
+  @media print { body { padding: 0; } .no-print { display: none !important; } }
+</style>
+</head>
+<body>
+  <div class="print-actions no-print">
+    <button type="button" onclick="window.close()">Cerrar</button>
+    <button type="button" class="primary" onclick="window.print()">Imprimir / Guardar PDF (Carta)</button>
+  </div>
+  <header class="header">
+    <div>
+      <div style="font-size:7.5pt;text-transform:uppercase;letter-spacing:0.06em;color:#444444;">RhythmAcademy Classroom Cloud · Resumen Docente de Calificaciones</div>
+      <h1>${escapeHtml(courseName)} (${escapeHtml(year)})</h1>
+      <div style="font-size:8.5pt;color:#222222;">Código: <strong class="mono">${escapeHtml(joinCode)}</strong> · Docente: <strong>${escapeHtml(teacherEmail)}</strong></div>
+    </div>
+    <div style="text-align:right;font-size:8pt;color:#222222;">
+      <div>Filtro: <strong>${escapeHtml(filterLabel)}</strong></div>
+      <div>Emitido: ${escapeHtml(dateLabel)}</div>
+    </div>
+  </header>
+
+  <div class="kpis">
+    <div class="kpi"><div class="kpi-label">Inscritos</div><div class="kpi-val">${enrolled}</div></div>
+    <div class="kpi"><div class="kpi-label">Entregas</div><div class="kpi-val">${totalSubs}</div></div>
+    <div class="kpi"><div class="kpi-label">Tasa entrega</div><div class="kpi-val">${submissionRate.toFixed(0)}%</div></div>
+    <div class="kpi">
+      <div class="kpi-label">Promedio absoluto</div>
+      <div class="kpi-val">${avgTotal.toFixed(1)}<span style="font-size:8.5pt;color:#555555">/100</span></div>
+      <div class="kpi-sub" style="font-weight:700;color:${avgGrade >= 4.0 ? '#0E6027' : '#B24600'}">Nota ${formatChileanGrade(avgGrade)} · 60% exig.</div>
+    </div>
+    <div class="kpi"><div class="kpi-label">Promedio centrado</div><div class="kpi-val" style="color:#0E6027">${avgCentered.toFixed(1)}<span style="font-size:8.5pt;color:#555555">/100</span></div></div>
+  </div>
+
+  ${
+    weakRows
+      ? `<div class="box" style="break-inside:avoid;">
+    <h3>Compases más débiles del curso</h3>
+    <table>
+      <thead><tr><th>Compás</th><th>Precisión promedio</th><th>Ocurrencias</th></tr></thead>
+      <tbody>${weakRows}</tbody>
+    </table>
+  </div>`
+      : ''
+  }
+
+  <div class="box">
+    <h3>Entregas y calificaciones (${submissions.length})</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Estudiante</th>
+          <th>Asignación</th>
+          <th>Int.</th>
+          <th>Abs.</th>
+          <th>Nota</th>
+          <th>Cent.</th>
+          <th>Desvío</th>
+          <th>Tendencia</th>
+          <th>Est.</th>
+          <th>Comprobante</th>
+          <th>Fecha</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${subRows || '<tr><td colspan="11" style="text-align:center;padding:12px;">No hay entregas para los filtros actuales.</td></tr>'}
+      </tbody>
+    </table>
+  </div>
+
+  <footer class="footer">
+    <span>RhythmAcademy · Resumen imprimible Carta (US Letter)</span>
+    <span>Escala chilena 2,0–7,0 al 60% de exigencia (ROUND_HALF_UP)</span>
+  </footer>
+</body>
+</html>`;
+}
+
+/**
+ * Opens an isolated US Letter print preview window with the teacher gradebook summary.
+ */
+export function printGradebookSummary(params: GradebookSummaryPrintParams): boolean {
+  if (typeof window === 'undefined') return false;
+  const html = buildGradebookSummaryHTML(params);
+  const popup = window.open('', '_blank', 'width=980,height=780');
+  if (!popup) return false;
+  popup.document.open();
+  popup.document.write(html);
+  popup.document.close();
+  popup.focus();
+  popup.print();
+  return true;
 }
 
 /**

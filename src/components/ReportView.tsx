@@ -293,7 +293,17 @@ export function ReportView({
   const voiceEntries = Object.values(report.voice_breakdown ?? {});
   const structuralErrors = report.structural_errors ?? [];
   const windowCfg = PROFILE_WINDOWS[report.profile];
-  const exportMeta = { scoreTitle, studentName, studentCourse, speedFactor };
+  const exportMeta = {
+    scoreTitle,
+    studentName,
+    studentCourse,
+    speedFactor,
+    inputSource,
+    twoHandMode,
+    hasMelodicPitch,
+    untimedTrainingMode,
+    useCenteredScatter: scatterCentered,
+  };
   const isMelodicReport = hasMelodicPitch ?? Boolean(report.pitch_summary);
   const totalExactPct =
     report.total_events > 0
@@ -341,7 +351,7 @@ export function ReportView({
           </div>
           <button
             type="button"
-            className="btn-icon"
+            className="btn-icon no-print"
             onClick={onClose}
             aria-label="Cerrar reporte"
           >
@@ -443,7 +453,7 @@ export function ReportView({
             <div className="scatter-header">
               <div className="scatter-title-group">
                 <h3>Dispersión de timing (ms por evento)</h3>
-                <div className="segmented segmented-compact">
+                <div className="segmented segmented-compact no-print">
                   <button
                     type="button"
                     className={`seg-btn ${!scatterCentered ? 'active' : ''}`}
@@ -739,7 +749,7 @@ export function ReportView({
           </section>
         </div>
 
-        <footer className="modal-footer modal-footer-split">
+        <footer className="modal-footer modal-footer-split no-print">
           <div className="footer-left-actions">
             {!hideRawExports && (
               <>
