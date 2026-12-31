@@ -90,7 +90,7 @@
 - [x] Controles Velocidad/Bucle sin duplicados y exclusión de teclado `Espacio/J/F` vs `A–K`
 - [x] Verificado contra el build de producción servido bajo `/RhythmAcademy/` (0 errores 404 y 0 errores de consola)
 
-## v4.3.0 — Fase 4 (Completada en automatización — pendiente verificación manual de hardware antes del tag `v4.3.0`)
+## v4.3.0 — Fase 4 (Completado · Tag `v4.3.0` publicado en `2f19eec`)
 > Formalización oficial basada en auditoría real sobre `04884dc`, alineada al Plan Maestro 2027 y a `lilypond_rhythm_academy_master_plan.md`. Versión sincronizada en **`4.3.0`** tras cerrar los hitos automatizados de **Fase 4C**.
 
 ### Cobertura real tras Fase 4A (GNU LilyPond 2.26.0 AOT vs. Verovio / SMuFL)
@@ -120,7 +120,24 @@
   - [x] `lilypond_detect_local` endurecido en Rust (`CREATE_NO_WINDOW` en Windows, `detect_lilypond_from_candidates`, `detect_lilypond_with_env`) y verificado localmente contra GNU LilyPond `2.26.0` (vía `LILYPOND_BIN` y escaneo automático) más puente frontend `src/lilypond/localLilyPondBridge.ts` con indicador discreto en `InstitutionalPrintModal` y `TeacherDashboard` (degradación limpia en Web).
   - [x] Cobertura automatizada de captura continua (`src-tauri` + `tests/v4-phase4c-capture-desktop.test.ts`): YIN y puerta anti-eco conectados en `MicInputHost` / `MicOnsetDetector`, `cents` continuos mostrados solo en entrada micrófono/YIN (`0` apariciones de `cents`/`¢` en teclado PC y MIDI), persistencia y compensación de calibración loopback sin romper conteo ni transporte, y `parseWebMidiMessage` + reconexión `onstatechange` en Web MIDI.
   - [x] Versión del monorepo sincronizada en **`4.3.0`** (`npm run version:check` verde en los 5 manifiestos), manteniendo **cero** binarios GPLv3/AGPLv3 en el repositorio o instalador Tauri.
-  - [ ] **Pendiente antes del tag `v4.3.0`:** verificación manual de ~2 minutos en hardware físico real (teclado/controlador MIDI USB y micrófono acústico / loopback en parlantes reales) sobre el instalador/ejecutable Windows compilado localmente.
+  - [x] Tag anotado `v4.3.0` creado y publicado en `origin` sobre `2f19eec` para disparar `.github/workflows/release-desktop.yml`.
+
+## v4.4.0 — Fase 5: Aula 2027 en Producción (En curso)
+> Puesta en producción real de Aula 2027 sobre tres ejes verificables con commits atómicos.
+
+- [ ] **Fase 5A — Classroom Cloud listo para producción + Analítica ELO por curso:**
+  - [ ] Auditoría y corrección de `backend/apps-script/` (`Code.gs` filtro anidado en `list_submissions`, `health` enriquecido con estado de hojas y cuota `MailApp`, verificación HMAC-SHA256 `RA-...` y CORS `text/plain`).
+  - [ ] Asistente de configuración de endpoint real + botón **Probar conexión / Diagnóstico en vivo** dentro de `TeacherDashboard` (`/RhythmAcademy/docente/`), manteniendo degradación limpia a `DEMO-2026`.
+  - [ ] Vista **Evolución ELO por curso y estudiante** (7 ejes ortogonales, tendencia histórica SVG y promedio en escala chilena `2,0–7,0` al `60%` `ROUND_HALF_UP`), exportable en CSV y en la hoja Carta editorial.
+- [ ] **Fase 5B — Expansión pedagógica del banco AOT 2027 (`15 → 18` obras GNU LilyPond 2.26.0):**
+  - [ ] `16_7b_t2_compas_6_8_progresivo`: estudio progresivo de `6/8` (pulso compuesto, negra con punto, tres corcheas y saltillo) para `7° Básico · T2`.
+  - [ ] `17_8b_t3_ensamble_dos_voces_melodicas`: lectura melódica a 2 voces independientes (canon/contramelodía en 3as y 6as, `Voz 1` y `Voz 2` con Mute/Solo) para `8° Básico · T3`.
+  - [ ] `18_3m_4m_ensamble_hibrido_cortes`: arreglo de ensamble híbrido con intro, cifrado funcional, cortes *stop* y coda para `III°–IV° Medio`.
+  - [ ] Enlace en `Academia & ELO`, `Proyector Aula` (contadores actualizados) y `LIBRARY_OPTIONS`, más verificación PDF Carta con `npm run score:pdf:sample`.
+- [ ] **Fase 5C — Polish Desktop (`src-tauri/icons/` y `release-desktop.yml`) y cierre `v4.4.0`:**
+  - [ ] Set multi-resolución profesional y sobrio de iconos en `src-tauri/icons/` (`32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.png`, `icon.ico`, `icon.icns`) sincronizado con `tauri.conf.json`.
+  - [ ] Endurecimiento de `.github/workflows/release-desktop.yml` (verificación de iconos y empaquetado portátil + instalador NSIS para Estudiante y Docente).
+  - [ ] Bump sincronizado de versión `4.3.0 → 4.4.0` y actualización de `CHANGELOG.md`.
 
 ## Toolchain Nativo (Verificado)
 - [x] `Rust` (`cargo test --manifest-path src-tauri/Cargo.toml`): **31/31** tests pasando en local
