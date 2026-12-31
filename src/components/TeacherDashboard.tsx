@@ -16,14 +16,22 @@ import type {
   AssignmentStatus,
   CourseAnalyticsResponse,
   CourseRecord,
+  EndpointDiagnosticReport,
   IClassroomBackend,
   ReceiptVerificationResult,
   SubmissionRecord,
   UnitRecord,
 } from '../contracts/classroomTypes';
 import type { CloudSettings } from '../classroom/storage';
-import { ClassroomBackendError } from '../classroom/backendClient';
+import { ClassroomBackendError, DEMO_JOIN_CODE } from '../classroom/backendClient';
+import { diagnoseClassroomEndpoint } from '../classroom/endpointDiagnostics';
 import {
+  buildCourseEloSparklineSVG,
+  computeCourseEloAnalytics,
+} from '../classroom/courseEloAnalytics';
+import { generateClientSubmissionUuid } from '../classroom/receiptCrypto';
+import {
+  courseEloToCSV,
   downloadTextFile,
   gradebookToCSV,
   printGradebookSummary,
@@ -49,7 +57,7 @@ export interface TeacherDashboardProps {
   onClose: () => void;
 }
 
-type DashboardTab = 'courses' | 'units' | 'assignments' | 'gradebook' | 'connection';
+type DashboardTab = 'courses' | 'units' | 'assignments' | 'gradebook' | 'elo' | 'connection';
 
 const PROFILES: DifficultyProfile[] = ['Estudiante', 'Académico', 'Conservatorio'];
 
@@ -150,6 +158,10 @@ export function TeacherDashboard({
     kind: 'ok' | 'error' | 'info';
     message: string;
   } | null>(null);
+  const [diagnosingEndpoint, setDiagnosingEndpoint] = useState(false);
+  const [diagnosticReport, setDiagnosticReport] = useState<EndpointDiagnosticReport | null>(null);
+  const [selectedEloStudentEmail, setSelectedEloStudentEmail] = useState<string | null>(null);
+  const [seedingDemoSubs, setSeedingDemoSubs] = useState(false);
   const [connectSeq, setConnectSeq] = useState(0);
 
   // Shared relational data
@@ -655,6 +667,132 @@ export function TeacherDashboard({
     setConnectSeq((s) => s + 1);
   };
 
+  const handleRunEndpointDiagnostic = async () => {
+    clearFeedback();
+    setDiagnosingEndpoint(true);
+    try {
+      const report = await diagnoseClassroomEndpoint({
+        apiUrl: draftApiUrl,
+        teacherApiKey: draftApiKey,
+        useLocalMock: draftUseMock,
+        backend,
+      });
+      setDiagnosticReport(report);
+      setConnectionStatus({
+        kind: report.ok ? 'ok' : 'error',
+        message: report.summary,
+      });
+    } finally {
+      setDiagnosingEndpoint(false);
+    }
+  };
+
+  const handleSeedDemoSubmissions = async () => {
+    if (backend.mode !== 'local-mock' || !selectedCourseId) return;
+    clearFeedback();
+    const activeCourse = courses.find((c) => c.course_id === selectedCourseId);
+    if (!activeCourse) return;
+    const targetAsgs = assignments.filter((a) => a.status === 'published');
+    if (targetAsgs.length === 0) {
+      setBannerError('Publica al menos una asignación antes de cargar entregas de muestra.');
+      return;
+    }
+    const asgA = targetAsgs[0];
+    const asgB = targetAsgs[1] ?? targetAsgs[0];
+    setSeedingDemoSubs(true);
+    try {
+      const sampleRuns = [
+        {
+          assignment_id: asgA.assignment_id,
+          student_email: 'valentina.rojas@demo.cl',
+          student_name: 'Valentina Rojas',
+          total_score: 68.5,
+          centered_score: 76.2,
+          mean_offset_ms: 14.2,
+          std_dev_ms: 19.8,
+          tendency: 'dragging' as const,
+          structural_error_count: 1,
+          pitch_accuracy_pct: null,
+          summary: { elo_domain: 'pulse', sample: true },
+        },
+        {
+          assignment_id: asgB.assignment_id,
+          student_email: 'valentina.rojas@demo.cl',
+          student_name: 'Valentina Rojas',
+          total_score: 84.0,
+          centered_score: 89.5,
+          mean_offset_ms: 6.1,
+          std_dev_ms: 11.4,
+          tendency: 'balanced' as const,
+          structural_error_count: 0,
+          pitch_accuracy_pct: 91.0,
+          summary: { elo_domain: 'sight_reading', sample: true },
+        },
+        {
+          assignment_id: asgA.assignment_id,
+          student_email: 'tomas.herrera@demo.cl',
+          student_name: 'Tomás Herrera',
+          total_score: 58.0,
+          centered_score: 66.0,
+          mean_offset_ms: -22.5,
+          std_dev_ms: 25.3,
+          tendency: 'rushing' as const,
+          structural_error_count: 2,
+          pitch_accuracy_pct: null,
+          summary: { elo_domain: 'subdivision', sample: true },
+        },
+        {
+          assignment_id: asgB.assignment_id,
+          student_email: 'tomas.herrera@demo.cl',
+          student_name: 'Tomás Herrera',
+          total_score: 79.5,
+          centered_score: 84.0,
+          mean_offset_ms: -9.8,
+          std_dev_ms: 14.0,
+          tendency: 'rushing' as const,
+          structural_error_count: 1,
+          pitch_accuracy_pct: 84.5,
+          summary: { elo_domain: 'intonation', sample: true },
+        },
+      ];
+
+      for (const run of sampleRuns) {
+        await backend.submitAttempt({
+          client_submission_uuid: generateClientSubmissionUuid(),
+          join_code: activeCourse.join_code,
+          assignment_id: run.assignment_id,
+          student_email: run.student_email,
+          student_name: run.student_name,
+          total_score: run.total_score,
+          centered_score: run.centered_score,
+          mean_offset_ms: run.mean_offset_ms,
+          std_dev_ms: run.std_dev_ms,
+          tendency: run.tendency,
+          structural_error_count: run.structural_error_count,
+          pitch_accuracy_pct: run.pitch_accuracy_pct,
+          weakest_measures: [
+            {
+              measure: 2,
+              unrolled_measure: 2,
+              accuracy_pct: Math.max(45, Math.round(run.total_score - 12)),
+              hit_events: 3,
+              total_events: 4,
+              mean_offset_ms: run.mean_offset_ms,
+            },
+          ],
+          summary: run.summary,
+          client_app_version: '4.4.0',
+        });
+      }
+      await refreshCourseChildren(selectedCourseId);
+      setBannerSuccess('4 entregas de muestra registradas con comprobantes HMAC-SHA256 reales.');
+    } catch (err) {
+      setBannerError(getFriendlyError(err, 'No se pudieron cargar las entregas de muestra.'));
+    } finally {
+      setSeedingDemoSubs(false);
+    }
+  };
+
   const assignmentTitleById = useMemo(() => {
     const map = new Map<string, string>();
     for (const a of assignments) map.set(a.assignment_id, a.title);
@@ -684,6 +822,35 @@ export function TeacherDashboard({
       return true;
     });
   }, [submissions, selectedUnitFilter, filterAssignmentId, searchQuery]);
+
+  const activeCourseName =
+    courses.find((c) => c.course_id === selectedCourseId)?.name ?? 'Curso';
+
+  const courseEloSummary = useMemo(
+    () =>
+      computeCourseEloAnalytics({
+        courseName: activeCourseName,
+        assignments,
+        submissions,
+      }),
+    [activeCourseName, assignments, submissions]
+  );
+
+  const selectedEloStudent = useMemo(
+    () =>
+      courseEloSummary.students.find((st) => st.studentEmail === selectedEloStudentEmail) ?? null,
+    [courseEloSummary.students, selectedEloStudentEmail]
+  );
+
+  const handleExportEloCSV = () => {
+    const courseLabel =
+      activeCourseName.toLowerCase().replace(/[^a-z0-9-_]+/gi, '_') || 'curso';
+    downloadTextFile(
+      `${courseLabel}_evolucion_elo_7ejes.csv`,
+      courseEloToCSV(courseEloSummary),
+      'text/csv;charset=utf-8'
+    );
+  };
 
   const handleExportCSV = (format: 'standard' | 'google_classroom') => {
     const courseLabel =
@@ -776,6 +943,16 @@ export function TeacherDashboard({
             }}
           >
             Libro de Notas &amp; Verificador
+          </button>
+          <button
+            type="button"
+            className={`modal-tab ${tab === 'elo' ? 'active' : ''}`}
+            onClick={() => {
+              clearFeedback();
+              setTab('elo');
+            }}
+          >
+            Evolución ELO
           </button>
           <button
             type="button"
@@ -878,6 +1055,16 @@ export function TeacherDashboard({
                 <button type="submit" className="btn-primary">
                   Guardar y conectar
                 </button>
+                <button
+                  type="button"
+                  className="btn-hairline"
+                  disabled={diagnosingEndpoint}
+                  onClick={() => void handleRunEndpointDiagnostic()}
+                >
+                  {diagnosingEndpoint
+                    ? 'Ejecutando diagnóstico…'
+                    : 'Probar conexión / Diagnóstico en vivo'}
+                </button>
               </div>
 
               {connectionStatus && (
@@ -893,6 +1080,57 @@ export function TeacherDashboard({
                   {connectionStatus.message}
                 </div>
               )}
+
+              {diagnosticReport && (
+                <section className="td-diagnostic-box" aria-label="Diagnóstico en vivo de Classroom Cloud">
+                  <div className="td-subsection-header">
+                    <strong>
+                      Resultado del diagnóstico ({diagnosticReport.mode === 'local-mock' ? `Demo Local · ${DEMO_JOIN_CODE}` : 'Google Apps Script'})
+                    </strong>
+                    <span className="status-pill status-neutral tabular">
+                      {diagnosticReport.latencyMs} ms
+                    </span>
+                  </div>
+                  <ul className="td-diag-list">
+                    {diagnosticReport.checks.map((chk) => (
+                      <li key={chk.id} className={`td-diag-item diag-${chk.status}`}>
+                        <span className="td-diag-badge">
+                          {chk.status === 'pass' ? 'OK' : chk.status === 'warn' ? 'AVISO' : 'ERROR'}
+                        </span>
+                        <div>
+                          <strong>{chk.label}</strong>
+                          <div className="cal-hint">{chk.detail}</div>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              <details className="td-setup-assistant">
+                <summary>Asistente de conexión a producción (Google Apps Script — 3 pasos)</summary>
+                <ol className="td-setup-steps">
+                  <li>
+                    Crea un Google Sheet nuevo, abre <strong>Extensiones → Apps Script</strong> y pega los 4 archivos de{' '}
+                    <code className="mono-inline">backend/apps-script/</code> (
+                    <code className="mono-inline">SchemaSetup.gs</code>,{' '}
+                    <code className="mono-inline">CryptoReceipt.gs</code>,{' '}
+                    <code className="mono-inline">EmailTemplates.gs</code>,{' '}
+                    <code className="mono-inline">Code.gs</code>).
+                  </li>
+                  <li>
+                    Ejecuta <code className="mono-inline">setupDatabase()</code> (1 clic) y copia tu{' '}
+                    <code className="mono-inline">TEACHER_API_KEY</code> desde el registro de ejecución o Propiedades de la secuencia de comandos.
+                  </li>
+                  <li>
+                    Publica en <strong>Implementar → Nueva implementación → Aplicación web</strong> (Ejecutar como: <em>Yo</em>, Acceso: <em>Cualquier usuario</em>), pega la URL <code className="mono-inline">/exec</code> arriba y pulsa <strong>Probar conexión / Diagnóstico en vivo</strong>.
+                  </li>
+                </ol>
+                <p className="cal-hint">
+                  Mientras no exista una URL configurada, RhythmAcademy degrada automáticamente y sin errores al curso local{' '}
+                  <code className="mono-inline">{DEMO_JOIN_CODE}</code>.
+                </p>
+              </details>
 
               {localLpStatus && (() => {
                 const badge = formatLocalLilyPondBadge(localLpStatus);
@@ -1889,6 +2127,7 @@ export function TeacherDashboard({
                         analytics,
                         submissions: filteredSubmissions,
                         assignmentTitleById,
+                        eloSummary: courseEloSummary,
                         filterLabel,
                       });
                     }}
@@ -2008,6 +2247,269 @@ export function TeacherDashboard({
                   </tbody>
                 </table>
               </div>
+            </div>
+          )}
+
+          {/* TAB: EVOLUCIÓN ELO */}
+          {tab === 'elo' && (
+            <div className="td-section" aria-label="Evolución ELO por curso y estudiante">
+              <div className="td-filter-bar">
+                <div className="form-field">
+                  <label htmlFor="td-elo-course" className="field-label">
+                    Curso
+                  </label>
+                  <select
+                    id="td-elo-course"
+                    className="select-editorial"
+                    value={selectedCourseId}
+                    onChange={(e) => {
+                      setSelectedCourseId(e.target.value);
+                      setSelectedEloStudentEmail(null);
+                    }}
+                  >
+                    {courses.map((c) => (
+                      <option key={c.course_id} value={c.course_id}>
+                        {c.name} ({c.join_code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="td-item-actions no-print" style={{ alignSelf: 'flex-end' }}>
+                  {backend.mode === 'local-mock' && courseEloSummary.submissionCount === 0 && (
+                    <button
+                      type="button"
+                      className="btn-primary btn-sm"
+                      disabled={seedingDemoSubs}
+                      onClick={() => void handleSeedDemoSubmissions()}
+                    >
+                      {seedingDemoSubs
+                        ? 'Generando entregas…'
+                        : `Cargar entregas de muestra (${DEMO_JOIN_CODE})`}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-hairline btn-sm"
+                    disabled={courseEloSummary.students.length === 0}
+                    onClick={handleExportEloCSV}
+                  >
+                    Exportar CSV ELO
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-hairline btn-sm"
+                    onClick={() => {
+                      const activeCourse = courses.find((c) => c.course_id === selectedCourseId) ?? null;
+                      printGradebookSummary({
+                        course: activeCourse,
+                        analytics,
+                        submissions,
+                        assignmentTitleById,
+                        eloSummary: courseEloSummary,
+                        filterLabel: 'Evolución ELO (7 ejes · 2,0–7,0 al 60%)',
+                      });
+                    }}
+                  >
+                    Imprimir / PDF Carta (con ELO)
+                  </button>
+                </div>
+              </div>
+
+              <div className="analytics-grid">
+                <div className="kpi-card">
+                  <span className="metric-label">ELO global promedio</span>
+                  <span className="kpi-number tabular">{courseEloSummary.courseAvgGlobalElo}</span>
+                  <span className="kpi-sub">{courseEloSummary.courseLeague.title}</span>
+                </div>
+                <div className="kpi-card">
+                  <span className="metric-label">Nota promedio curso (60%)</span>
+                  <span
+                    className={`kpi-number tabular ${
+                      courseEloSummary.submissionCount === 0
+                        ? ''
+                        : courseEloSummary.courseAvgChileanGrade >= 4.0
+                          ? 'accent-green'
+                          : 'accent-red'
+                    }`}
+                  >
+                    {courseEloSummary.submissionCount === 0
+                      ? '—'
+                      : formatChileanGrade(courseEloSummary.courseAvgChileanGrade)}
+                  </span>
+                  <span className="kpi-sub tabular">
+                    {courseEloSummary.submissionCount === 0
+                      ? 'Sin entregas aún'
+                      : `${courseEloSummary.courseAvgScorePct.toFixed(1)}% · ROUND_HALF_UP`}
+                  </span>
+                </div>
+                <div className="kpi-card">
+                  <span className="metric-label">Estudiantes activos</span>
+                  <span className="kpi-number tabular">{courseEloSummary.studentCount}</span>
+                </div>
+                <div className="kpi-card">
+                  <span className="metric-label">Entregas evaluadas</span>
+                  <span className="kpi-number tabular">{courseEloSummary.submissionCount}</span>
+                </div>
+              </div>
+
+              <div className="td-elo-grid">
+                <div className="weak-measures-box">
+                  <span className="field-label">7 ejes ELO promedio del curso</span>
+                  <div className="weak-bar-list">
+                    {courseEloSummary.axes.map((ax) => {
+                      const pct = Math.max(4, Math.min(100, ((ax.avgElo - 800) / 600) * 100));
+                      const color =
+                        ax.deltaFromBase > 0
+                          ? '#0e6027'
+                          : ax.deltaFromBase < 0
+                            ? '#b24600'
+                            : '#5c5c5c';
+                      return (
+                        <div key={ax.axis} className="td-elo-axis-row">
+                          <div className="td-elo-axis-label">
+                            <strong>{ax.label}</strong>
+                            <span className="cal-hint">{ax.competencyLabel}</span>
+                          </div>
+                          <div className="weak-bar-track">
+                            <div
+                              className="weak-bar-fill"
+                              style={{ width: `${pct}%`, background: color }}
+                            />
+                          </div>
+                          <span className="weak-bar-val tabular">
+                            {ax.avgElo}{' '}
+                            <small style={{ color }}>
+                              ({ax.deltaFromBase > 0 ? '+' : ''}
+                              {ax.deltaFromBase})
+                            </small>
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="weak-measures-box">
+                  <span className="field-label">Tendencia histórica del curso</span>
+                  <div
+                    className="td-elo-sparkline-wrap"
+                    dangerouslySetInnerHTML={{
+                      __html: buildCourseEloSparklineSVG(courseEloSummary.courseTimeline),
+                    }}
+                  />
+                  <span className="cal-hint">
+                    Línea punteada = ELO base 1000 · Escala IRT calibrada sin piso inflacionario (K_d independiente por eje).
+                  </span>
+                </div>
+              </div>
+
+              <div className="table-scroll">
+                <table className="editorial-table">
+                  <thead>
+                    <tr>
+                      <th>Estudiante</th>
+                      <th>Entregas</th>
+                      <th>ELO global</th>
+                      <th>Δ</th>
+                      <th>Banda</th>
+                      <th>Prom. %</th>
+                      <th>Nota (60%)</th>
+                      <th>Tendencia</th>
+                      <th>Detalle 7 ejes</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {courseEloSummary.students.length === 0 ? (
+                      <tr>
+                        <td colSpan={9} className="cal-hint" style={{ textAlign: 'center', padding: 18 }}>
+                          Aún no hay entregas para calcular la evolución ELO del curso.
+                        </td>
+                      </tr>
+                    ) : (
+                      courseEloSummary.students.map((st) => {
+                        const isSelected = selectedEloStudentEmail === st.studentEmail;
+                        return (
+                          <tr key={st.studentEmail} className={isSelected ? 'td-row-selected' : undefined}>
+                            <td>
+                              <strong>{st.studentName}</strong>
+                              <div className="cal-hint">{st.studentEmail}</div>
+                            </td>
+                            <td className="tabular">{st.submissionsCount}</td>
+                            <td className="tabular strong">{st.globalElo}</td>
+                            <td
+                              className="tabular"
+                              style={{
+                                color:
+                                  st.eloDelta > 0
+                                    ? '#0e6027'
+                                    : st.eloDelta < 0
+                                      ? '#b24600'
+                                      : '#5c5c5c',
+                              }}
+                            >
+                              {st.eloDelta > 0 ? '+' : ''}
+                              {st.eloDelta}
+                            </td>
+                            <td>{st.league.title}</td>
+                            <td className="tabular">{st.avgScorePct.toFixed(1)}%</td>
+                            <td
+                              className="tabular strong"
+                              style={{ color: st.chileanGrade >= 4.0 ? '#0e6027' : '#b24600' }}
+                            >
+                              {formatChileanGrade(st.chileanGrade)}
+                            </td>
+                            <td>
+                              {st.trend === 'up'
+                                ? '↑ Sube'
+                                : st.trend === 'down'
+                                  ? '↓ Baja'
+                                  : '→ Estable'}
+                            </td>
+                            <td>
+                              <button
+                                type="button"
+                                className="btn-hairline btn-sm"
+                                onClick={() =>
+                                  setSelectedEloStudentEmail(isSelected ? null : st.studentEmail)
+                                }
+                              >
+                                {isSelected ? 'Ocultar' : 'Ver ejes'}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {selectedEloStudent && (
+                <section className="td-diagnostic-box" aria-label={`Detalle 7 ejes de ${selectedEloStudent.studentName}`}>
+                  <div className="td-subsection-header">
+                    <strong>
+                      Desglose 7 ejes · {selectedEloStudent.studentName} ({selectedEloStudent.globalElo} ELO · Nota {formatChileanGrade(selectedEloStudent.chileanGrade)})
+                    </strong>
+                    <button
+                      type="button"
+                      className="btn-hairline btn-sm"
+                      onClick={() => setSelectedEloStudentEmail(null)}
+                    >
+                      Cerrar detalle
+                    </button>
+                  </div>
+                  <div className="td-student-axes-grid">
+                    {courseEloSummary.axes.map((ax) => (
+                      <div key={ax.axis} className="kpi-card">
+                        <span className="metric-label">{ax.label}</span>
+                        <span className="kpi-number tabular" style={{ fontSize: 18 }}>
+                          {selectedEloStudent.domainElo[ax.axis]}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
             </div>
           )}
         </div>

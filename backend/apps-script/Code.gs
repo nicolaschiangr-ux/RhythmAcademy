@@ -113,6 +113,8 @@ function doPost(e) {
     }
 
     switch (action) {
+      case 'health':
+        return ok_(handleHealth_());
       case 'join_course':
         return ok_(withScriptLock_(function () { return handleJoinCourse_(body); }));
       case 'submit':
@@ -139,15 +141,27 @@ function doPost(e) {
         return ok_(withScriptLock_(function () { return handleUpsertAssignment_(body); }));
       case 'list_submissions':
         requireTeacherAuth_(body.api_key);
-        return ok_(
-          handleListSubmissions_({
-            course_id: body.course_id,
-            unit_id: body.unit_id,
-            assignment_id: body.assignment_id,
-            student_email: body.student_email,
-            receipt_code: body.receipt_code,
-          })
-        );
+        {
+          const subFilter = body.filter && typeof body.filter === 'object' ? body.filter : body;
+          return ok_(
+            handleListSubmissions_({
+              course_id: subFilter.course_id !== undefined ? subFilter.course_id : body.course_id,
+              unit_id: subFilter.unit_id !== undefined ? subFilter.unit_id : body.unit_id,
+              assignment_id:
+                subFilter.assignment_id !== undefined
+                  ? subFilter.assignment_id
+                  : body.assignment_id,
+              student_email:
+                subFilter.student_email !== undefined
+                  ? subFilter.student_email
+                  : body.student_email,
+              receipt_code:
+                subFilter.receipt_code !== undefined
+                  ? subFilter.receipt_code
+                  : body.receipt_code,
+            })
+          );
+        }
       case 'course_analytics':
         requireTeacherAuth_(body.api_key);
         return ok_(handleCourseAnalytics_(body.course_id));
@@ -171,11 +185,45 @@ function handleHealth_() {
   const hasHmac = Boolean(String(props.getProperty('HMAC_SECRET') || '').trim());
   const hasTeacherKey = Boolean(String(props.getProperty('TEACHER_API_KEY') || '').trim());
 
+  const requiredSheets =
+    typeof SCHEMA_SHEETS === 'object' && SCHEMA_SHEETS ? Object.keys(SCHEMA_SHEETS) : [];
+  const missingSheets = [];
+  let sheetsReady = false;
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    if (ss) {
+      for (let i = 0; i < requiredSheets.length; i += 1) {
+        if (!ss.getSheetByName(requiredSheets[i])) {
+          missingSheets.push(requiredSheets[i]);
+        }
+      }
+      sheetsReady = missingSheets.length === 0;
+    } else {
+      for (let i = 0; i < requiredSheets.length; i += 1) {
+        missingSheets.push(requiredSheets[i]);
+      }
+    }
+  } catch (_sheetErr) {
+    sheetsReady = false;
+  }
+
+  let remainingEmailQuota = null;
+  try {
+    remainingEmailQuota = MailApp.getRemainingDailyQuota();
+  } catch (_quotaErr) {
+    remainingEmailQuota = null;
+  }
+
   return {
     status: 'ok',
     version: APP_VERSION_SERVER,
     timestamp_iso: new Date().toISOString(),
     configured: hasHmac && hasTeacherKey,
+    hmac_configured: hasHmac,
+    teacher_key_configured: hasTeacherKey,
+    sheets_ready: sheetsReady,
+    missing_sheets: missingSheets,
+    remaining_email_quota: remainingEmailQuota,
   };
 }
 

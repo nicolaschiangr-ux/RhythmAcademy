@@ -2,6 +2,14 @@
 
 Este backend serverless usa **un único Google Sheet** como base de datos relacional normalizada (6 hojas), firma recibos con **HMAC-SHA256** (`RA-YYYY-XXXX-XXXX`) y envía comprobantes por correo con `MailApp`.
 
+## Despliegue rápido en 3 pasos
+
+1. **Crear Sheet + pegar los 4 `.gs`:** En un Google Sheet nuevo abre **Extensiones → Apps Script**, crea `SchemaSetup.gs`, `CryptoReceipt.gs`, `EmailTemplates.gs` y `Code.gs` copiando el contenido de `backend/apps-script/`, y guarda.
+2. **Inicializar base de datos y secretos:** Selecciona `setupDatabase` y pulsa **Ejecutar** (1 clic, autoriza Google Sheets y `MailApp`). Copia tu `TEACHER_API_KEY` desde el registro de ejecución o en **Configuración del proyecto → Propiedades de la secuencia de comandos**.
+3. **Publicar como Aplicación Web y diagnosticar:** Ve a **Implementar → Nueva implementación → Aplicación web** (*Ejecutar como: Yo*, *Acceso: Cualquier usuario*), copia la URL terminada en `/exec`, pégala en **Panel Docente → Conexión** y pulsa **Probar conexión / Diagnóstico en vivo**.
+
+> Mientras no configures una URL real, RhythmAcademy degrada de forma limpia al curso local **`DEMO-2026`** (`demo-teacher-key`).
+
 ## Archivos incluidos
 
 | Archivo | Función |
@@ -75,6 +83,7 @@ Este backend serverless usa **un único Google Sheet** como base de datos relaci
    ```json
    { "ok": true, "data": { "status": "ok", "version": "3.0.0", "configured": true, ... } }
    ```
-2. En RhythmAcademy:
-   - Pega la **URL de la aplicación web** en la configuración en la nube (o en `VITE_CLASSROOM_API_URL` al compilar).
-   - Ingresa tu `TEACHER_API_KEY` en el panel docente para crear tu primer curso, unidad y asignación.
+2. En RhythmAcademy (`/RhythmAcademy/docente/`):
+   - Abre **Panel Docente → Conexión**, pega la **URL de la aplicación web** y tu `TEACHER_API_KEY`.
+   - Pulsa **Probar conexión / Diagnóstico en vivo** para comprobar latencia, disponibilidad CORS (`text/plain`), estado de las 6 hojas (`sheets_ready`), cuota de `MailApp` y autenticación docente.
+   - Guarda con **Guardar y conectar** (o fija `VITE_CLASSROOM_API_URL` en variables de entorno/GitHub Actions al compilar).

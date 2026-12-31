@@ -410,3 +410,35 @@ export interface IClassroomBackend {
   ): Promise<CourseAnalyticsResponse>;
   listAuditLog(apiKey: string, limit?: number): Promise<AuditLogRecord[]>;
 }
+
+export interface ClassroomHealthStatus {
+  status: string;
+  version: string;
+  timestamp_iso: string;
+  configured: boolean;
+  hmac_configured?: boolean;
+  teacher_key_configured?: boolean;
+  sheets_ready?: boolean;
+  missing_sheets?: string[];
+  remaining_email_quota?: number | null;
+}
+
+export type DiagnosticCheckStatus = 'pass' | 'warn' | 'fail';
+
+export interface EndpointDiagnosticCheck {
+  id: string;
+  label: string;
+  status: DiagnosticCheckStatus;
+  detail: string;
+}
+
+export interface EndpointDiagnosticReport {
+  ok: boolean;
+  mode: 'apps-script' | 'local-mock';
+  url: string;
+  latencyMs: number;
+  summary: string;
+  checks: EndpointDiagnosticCheck[];
+  health?: ClassroomHealthStatus;
+  coursesCount?: number;
+}

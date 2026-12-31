@@ -18,6 +18,10 @@ import {
 } from '../components/reportFormatting';
 import type { InputSource } from '../engine/AudioBridge';
 import type { StudentSubmissionJSON } from '../contracts/v2Types';
+import {
+  buildCourseEloSparklineSVG,
+  type CourseEloSummary,
+} from './courseEloAnalytics';
 import type {
   CourseAnalyticsResponse,
   CourseRecord,
@@ -555,6 +559,7 @@ export interface GradebookSummaryPrintParams {
   analytics: CourseAnalyticsResponse | null;
   submissions: SubmissionRecord[];
   assignmentTitleById: Map<string, string>;
+  eloSummary?: CourseEloSummary | null;
   filterLabel?: string;
   exportedAtIso?: string;
 }
@@ -594,6 +599,41 @@ export function buildGradebookSummaryHTML(params: GradebookSummaryPrintParams): 
         `<tr><td><strong>C. ${wm.unrolled_measure}</strong></td><td>${wm.avg_accuracy_pct.toFixed(0)}%</td><td>${wm.occurrences}</td></tr>`
     )
     .join('');
+
+  const elo = params.eloSummary ?? null;
+  const eloSectionHtml =
+    elo && elo.submissionCount > 0
+      ? `<div class="box" style="break-inside:avoid;">
+    <h3>Evolución ELO del curso (7 ejes · Escala 2,0–7,0 al 60%)</h3>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:8.2pt;">
+      <span><strong>ELO global promedio:</strong> ${elo.courseAvgGlobalElo} (${escapeHtml(elo.courseLeague.title)})</span>
+      <span><strong>Promedio curso:</strong> ${elo.courseAvgScorePct.toFixed(1)}% · <strong style="color:${elo.courseAvgChileanGrade >= 4.0 ? '#0E6027' : '#B24600'}">Nota ${formatChileanGrade(elo.courseAvgChileanGrade)}</strong></span>
+    </div>
+    ${buildCourseEloSparklineSVG(elo.courseTimeline)}
+    <table style="margin-top:8px;">
+      <thead><tr><th>Eje ELO</th><th>Competencia 2027</th><th>ELO promedio</th><th>Variación</th></tr></thead>
+      <tbody>
+        ${elo.axes
+          .map(
+            (ax) =>
+              `<tr><td><strong>${escapeHtml(ax.label)}</strong></td><td>${escapeHtml(ax.competencyLabel)}</td><td>${ax.avgElo}</td><td style="color:${ax.deltaFromBase > 0 ? '#0E6027' : ax.deltaFromBase < 0 ? '#B24600' : '#5C5C5C'}">${ax.deltaFromBase > 0 ? '+' : ''}${ax.deltaFromBase}</td></tr>`
+          )
+          .join('')}
+      </tbody>
+    </table>
+    <table style="margin-top:8px;">
+      <thead><tr><th>Estudiante</th><th>Ent.</th><th>ELO</th><th>Δ</th><th>Banda</th><th>Prom. %</th><th>Nota 60%</th><th>Tend.</th></tr></thead>
+      <tbody>
+        ${elo.students
+          .map(
+            (st) =>
+              `<tr><td><strong>${escapeHtml(st.studentName)}</strong></td><td>${st.submissionsCount}</td><td><strong>${st.globalElo}</strong></td><td>${st.eloDelta > 0 ? '+' : ''}${st.eloDelta}</td><td>${escapeHtml(st.league.title)}</td><td>${st.avgScorePct.toFixed(1)}%</td><td style="font-weight:700;color:${st.chileanGrade >= 4.0 ? '#0E6027' : '#B24600'}">${formatChileanGrade(st.chileanGrade)}</td><td>${st.trend === 'up' ? '↑ Sube' : st.trend === 'down' ? '↓ Baja' : '→ Estable'}</td></tr>`
+          )
+          .join('')}
+      </tbody>
+    </table>
+  </div>`
+      : '';
 
   const subRows = submissions
     .map((sub) => {
@@ -689,6 +729,8 @@ export function buildGradebookSummaryHTML(params: GradebookSummaryPrintParams): 
   </div>`
       : ''
   }
+
+  ${eloSectionHtml}
 
   <div class="box">
     <h3>Entregas y calificaciones (${submissions.length})</h3>
@@ -1009,6 +1051,61 @@ export function gradebookToCSV(
         sub.client_app_version,
         sub.server_timestamp_iso,
         sub.email_status,
+      ]
+        .map(csvCell)
+        .join(',')
+    );
+  }
+  return rows.join('\n');
+}
+
+/**
+ * Serializes course & student 7-axis ELO evolution (with Chilean 2,0–7,0 grade at 60%
+ * ROUND_HALF_UP) to RFC-4180 CSV.
+ */
+export function courseEloToCSV(summary: CourseEloSummary): string {
+  const headers = [
+    'student_name',
+    'student_email',
+    'submissions_count',
+    'global_elo',
+    'elo_delta',
+    'band',
+    'avg_score_pct',
+    'best_score_pct',
+    'chilean_grade_60',
+    'trend',
+    'elo_pulse',
+    'elo_subdivision',
+    'elo_articulation',
+    'elo_dynamics',
+    'elo_intonation',
+    'elo_polyphony',
+    'elo_sight_reading',
+    'last_submission_iso',
+  ];
+  const rows: string[] = [headers.join(',')];
+  for (const st of summary.students) {
+    rows.push(
+      [
+        st.studentName,
+        st.studentEmail,
+        st.submissionsCount,
+        st.globalElo,
+        st.eloDelta,
+        st.league.title,
+        st.avgScorePct.toFixed(1),
+        st.bestScorePct.toFixed(1),
+        formatChileanGrade(st.chileanGrade),
+        st.trend,
+        st.domainElo.pulse,
+        st.domainElo.subdivision,
+        st.domainElo.articulation,
+        st.domainElo.dynamics,
+        st.domainElo.intonation,
+        st.domainElo.polyphony,
+        st.domainElo.sight_reading,
+        st.lastSubmissionIso ?? '',
       ]
         .map(csvCell)
         .join(',')
