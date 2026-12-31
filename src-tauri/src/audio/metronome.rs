@@ -224,6 +224,8 @@ pub struct MetronomeConfig {
     #[serde(default)]
     pub beat_schedule: Option<Vec<ScheduledBeat>>,
     #[serde(default)]
+    pub beat_schedule_is_absolute_ms: bool,
+    #[serde(default)]
     pub reference_schedule: Option<Vec<ReferenceEvent>>,
     #[serde(default)]
     pub count_in_duration_ms_override: Option<f64>,
@@ -266,6 +268,7 @@ impl Default for MetronomeConfig {
             mute_bars: None,
             count_in_beats: 0,
             beat_schedule: None,
+            beat_schedule_is_absolute_ms: false,
             reference_schedule: None,
             count_in_duration_ms_override: None,
         }
@@ -615,6 +618,7 @@ pub struct MetronomeEngine {
     next_trigger_sample: f64,
     subdivision_index: u64,
     beat_schedule: Option<Vec<ScheduledBeat>>,
+    beat_schedule_is_absolute_ms: bool,
     next_schedule_idx: usize,
     reference_schedule: Option<Vec<ReferenceEvent>>,
     next_ref_idx: usize,
@@ -634,7 +638,7 @@ impl MetronomeEngine {
     pub fn new(sample_rate: u32, config: MetronomeConfig) -> Self {
         let sr = sample_rate.max(1);
         let bpm = config.bpm.clamp(20.0, 360.0);
-        let speed_factor = config.speed_factor.clamp(0.40, 1.20);
+        let speed_factor = config.speed_factor.clamp(0.40, 1.25);
         let subdivisions_per_beat = if config.subdivision_mode != SubdivisionMode::Off {
             config.subdivision_mode.subdivisions_per_beat()
         } else {
@@ -683,6 +687,7 @@ impl MetronomeEngine {
             next_trigger_sample: 0.0,
             subdivision_index: 0,
             beat_schedule,
+            beat_schedule_is_absolute_ms: config.beat_schedule_is_absolute_ms,
             next_schedule_idx: 0,
             reference_schedule,
             next_ref_idx: 0,
@@ -798,6 +803,32 @@ impl MetronomeEngine {
         }
 
         if self.beat_schedule.is_some() {
+            if self.beat_schedule_is_absolute_ms {
+                loop {
+                    let next_ev = {
+                        let schedule = self.beat_schedule.as_ref().unwrap();
+                        if self.next_schedule_idx < schedule.len() {
+                            let ev = &schedule[self.next_schedule_idx];
+                            Some((ev.time_ms, ev.accent, ev.muted))
+                        } else {
+                            None
+                        }
+                    };
+                    let Some((target_ms, accent, ev_muted)) = next_ev else {
+                        break;
+                    };
+                    if now_ms + half_sample_ms >= target_ms {
+                        self.next_schedule_idx += 1;
+                        if !ev_muted {
+                            self.trigger_voice(accent);
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                return;
+            }
+
             // Check count-in beats before the scheduled score begins.
             let count_in_subdivs = (self.count_in_beats as u64) * (self.subdivisions_per_beat as u64);
             if self.subdivision_index < count_in_subdivs {
@@ -1100,5 +1131,92 @@ mod tests {
             peak = peak.max(engine.render_sample().abs());
         }
         assert!(peak > 0.1, "expected audible melodic tone, peak={peak}");
+    }
+
+    #[test]
+    fn mixed_meter_absolute_schedule_emits_all_25_score_beats_plus_count_in_without_gaps() {
+        let sr: u32 = 48_000;
+        let bpm: f64 = 88.0;
+        let accents: Vec<AccentLevel> = vec![
+            // Count-in (2/4)
+            AccentLevel::Strong, AccentLevel::Weak,
+            // m1-m2 (2/4)
+            AccentLevel::Strong, AccentLevel::Weak,
+            AccentLevel::Strong, AccentLevel::Weak,
+            // m3-m5 (3/4)
+            AccentLevel::Strong, AccentLevel::Weak, AccentLevel::Weak,
+            AccentLevel::Strong, AccentLevel::Weak, AccentLevel::Weak,
+            AccentLevel::Strong, AccentLevel::Weak, AccentLevel::Weak,
+            // m6-m8 (4/4)
+            AccentLevel::Strong, AccentLevel::Weak, AccentLevel::Medium, AccentLevel::Weak,
+            AccentLevel::Strong, AccentLevel::Weak, AccentLevel::Medium, AccentLevel::Weak,
+            AccentLevel::Strong, AccentLevel::Weak, AccentLevel::Medium, AccentLevel::Weak,
+        ];
+
+        for speed_factor in [1.0_f64, 0.75_f64] {
+            let step_ms = 60_000.0 / bpm / speed_factor;
+            let schedule: Vec<ScheduledBeat> = accents
+                .iter()
+                .enumerate()
+                .map(|(idx, &accent)| ScheduledBeat {
+                    time_ms: idx as f64 * step_ms,
+                    accent,
+                    muted: false,
+                    measure_index: Some(if idx < 2 { 0 } else { 1 }),
+                })
+                .collect();
+
+            let total_ms = (accents.len() as f64) * step_ms + 20.0;
+            let total_samples = ((total_ms / 1000.0) * sr as f64).ceil() as usize;
+
+            let mut engine = MetronomeEngine::new(
+                sr,
+                MetronomeConfig {
+                    enabled: true,
+                    bpm,
+                    speed_factor,
+                    count_in_beats: 2,
+                    count_in_duration_ms_override: Some(2.0 * step_ms),
+                    beat_schedule: Some(schedule.clone()),
+                    beat_schedule_is_absolute_ms: true,
+                    mute_bars: Some(MuteBarsConfig {
+                        mode: MuteBarsMode::Periodic,
+                        play_bars: 2,
+                        mute_bars: 2,
+                        random_probability: None,
+                        seed: None,
+                    }),
+                    ..Default::default()
+                },
+            );
+
+            let mut triggered: Vec<(u64, AccentLevel)> = Vec::new();
+            let mut prev_count = 0u64;
+            for _ in 0..total_samples {
+                engine.render_sample();
+                let count = engine.total_triggers();
+                if count > prev_count {
+                    prev_count = count;
+                    triggered.push((
+                        engine.last_trigger_sample().unwrap(),
+                        engine.last_trigger_accent().unwrap(),
+                    ));
+                }
+            }
+
+            assert_eq!(
+                triggered.len(),
+                27,
+                "expected 2 count-in + 25 score beats at speed={speed_factor}"
+            );
+            for (idx, (sample, accent)) in triggered.iter().enumerate() {
+                let expected_sample = (schedule[idx].time_ms * sr as f64 / 1000.0).round() as i64;
+                assert!(
+                    (*sample as i64 - expected_sample).abs() <= 1,
+                    "speed={speed_factor} beat={idx}: sample={sample}, expected={expected_sample}"
+                );
+                assert_eq!(*accent, accents[idx], "speed={speed_factor} beat={idx} accent mismatch");
+            }
+        }
     }
 }

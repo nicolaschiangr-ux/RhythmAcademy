@@ -70,8 +70,11 @@ import {
   createMusicXmlExercise,
   findLilyPondScoreByPackItem,
   resolveKeyboardBindingMode,
+  resolveMissionMutePreset,
+  resolveMuteBarsBadgeState,
   resolveSessionExecutionPolicy,
   type ActiveExerciseState,
+  type MutePresetKey,
 } from './lilypond/activeExercise';
 import { scorePctToChileanGrade } from './gamification/eloAcademyStore';
 import type { LilyPondScoreEntry } from './lilypond/types';
@@ -207,8 +210,6 @@ const LIBRARY_OPTIONS: LibraryScoreOption[] = buildClassroomLibraryOptions(
 const PROFILES: DifficultyProfile[] = ['Estudiante', 'Académico', 'Conservatorio'];
 const SPEED_PRESETS = [0.5, 0.75, 1.0, 1.25];
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-
-type MutePresetKey = 'off' | '1_1' | '2_2' | '4_2' | 'random';
 
 function buildMuteBarsConfig(preset: MutePresetKey): MuteBarsConfig {
   switch (preset) {
@@ -519,7 +520,7 @@ export default function App() {
       setActiveCloudAssignment(null);
       setSelectedScoreId(t.scoreId);
       if (t.melodic !== undefined) setMelodicMode(t.melodic);
-      if (t.mutePreset) setMutePreset(t.mutePreset);
+      setMutePreset(resolveMissionMutePreset(t.mutePreset));
       setWorkspaceMode('score');
     } else if (t.workspace === 'studio') {
       setStudioInitialTab(t.studioTab);
@@ -561,6 +562,8 @@ export default function App() {
       setActivePack(null);
       setActivePackItemId(null);
       setActiveCloudAssignment(null);
+      setActiveMission(null);
+      setMutePreset('off');
       setActiveLilyPondScore(null);
       setActiveExercise(nextExercise);
       setScoreIr(nextExercise.scoreIr);
@@ -676,6 +679,15 @@ export default function App() {
   const packLocked = activePack?.role_mode === 'assessment';
   const isAssessmentMode =
     activeCloudAssignment?.role_mode === 'assessment' || packLocked;
+  const muteBarsBadge = useMemo(
+    () =>
+      resolveMuteBarsBadgeState({
+        isAssessmentMode,
+        isReferencePlaying,
+        mutePreset,
+      }),
+    [isAssessmentMode, isReferencePlaying, mutePreset]
+  );
   const hasMelodicPitch = Boolean(scoreIr?.has_melodic_pitch);
   const headerContext = useMemo(
     () =>
@@ -1409,7 +1421,7 @@ export default function App() {
         loop,
         metronomeMuted,
         subdivisionMode,
-        muteBars: buildMuteBarsConfig(mutePreset),
+        muteBars: buildMuteBarsConfig('off'),
         twoHandMode,
         melodicPitchEnabled: hasMelodicPitch,
         activeVoices,
@@ -1447,7 +1459,6 @@ export default function App() {
     speedFactor,
     metronomeMuted,
     subdivisionMode,
-    mutePreset,
     activeVoices,
     twoHandMode,
     hasMelodicPitch,
@@ -1679,7 +1690,7 @@ export default function App() {
           } else if (action === 'toggle_metronome') {
             handleMetronomeToggle();
           } else if (action === 'toggle_gap_click') {
-            setMutePreset((prev) => (prev === '1_1' ? 'off' : '1_1'));
+            setMutePreset((prev) => (prev === 'off' ? '1_1' : 'off'));
           } else if (action === 'toggle_loop') {
             setLoopEnabled((prev) => !prev);
           } else if (action === 'toggle_fullscreen') {
@@ -1742,6 +1753,8 @@ export default function App() {
       setActivePack(null);
       setActivePackItemId(null);
       setActiveCloudAssignment(null);
+      setActiveMission(null);
+      setMutePreset('off');
       loadCompiledScore(compiled, fallbackXml);
     } catch (err) {
       setScoreError(
@@ -1787,11 +1800,12 @@ export default function App() {
     setActivePackItemId(item.id);
     setProfile(pack.locked_profile);
     setSpeedFactor(Math.max(0.4, Math.min(1.2, pack.locked_tempo_pct / 100)));
+    setActiveMission(null);
+    setMutePreset('off');
     if (pack.role_mode === 'assessment') {
       setPracticeMode('a_tempo');
       setUntimedTrainingMode(false);
       setLoopEnabled(false);
-      setMutePreset('off');
       setCountInEnabled(true);
       setChileanGradeEnabled(true);
     }
@@ -1947,9 +1961,10 @@ export default function App() {
         setSpeedFactor(Math.max(0.4, Math.min(1.2, assignment.locked_tempo_pct / 100)));
         setPracticeMode('a_tempo');
         setUntimedTrainingMode(false);
+        setActiveMission(null);
+        setMutePreset('off');
         if (assignment.role_mode === 'assessment') {
           setLoopEnabled(false);
-          setMutePreset('off');
           setCountInEnabled(true);
           setChileanGradeEnabled(true);
         }
@@ -2468,6 +2483,8 @@ export default function App() {
                         setActivePack(null);
                         setActivePackItemId(null);
                         setActiveCloudAssignment(null);
+                        setActiveMission(null);
+                        setMutePreset('off');
                         setSelectedScoreId(e.target.value);
                       }}
                     >
@@ -2979,9 +2996,9 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  className={`chip-btn ${mutePreset === '1_1' ? 'active' : ''}`}
-                  aria-pressed={mutePreset === '1_1'}
-                  onClick={() => setMutePreset((prev) => (prev === '1_1' ? 'off' : '1_1'))}
+                  className={`chip-btn ${mutePreset !== 'off' ? 'active' : ''}`}
+                  aria-pressed={mutePreset !== 'off'}
+                  onClick={() => setMutePreset((prev) => (prev === 'off' ? '1_1' : 'off'))}
                   title="Gap-Click 1 compás audible / 1 compás silencio (G)"
                 >
                   Gap-Click
@@ -3070,6 +3087,8 @@ export default function App() {
                     setActivePack(null);
                     setActivePackItemId(null);
                     setActiveCloudAssignment(null);
+                    setActiveMission(null);
+                    setMutePreset('off');
                     setSelectedScoreId(lp.optionId);
                   }}
                 >
@@ -3110,6 +3129,16 @@ export default function App() {
                 ±{PROFILE_WINDOWS[profile].perfect_ms} / ±
                 {PROFILE_WINDOWS[profile].good_ms} ms
               </span>
+              {muteBarsBadge && (
+                <span
+                  className="status-pill status-amber"
+                  role="status"
+                  data-testid="mute-bars-active-badge"
+                  title={muteBarsBadge.title}
+                >
+                  {muteBarsBadge.text}
+                </span>
+              )}
               <span className="score-feature-pill" title="Atajos de entrada activos para este ejercicio">
                 {keyboardBinding.exerciseKindLabel} · {keyboardBinding.shortHint}
               </span>
@@ -3166,7 +3195,7 @@ export default function App() {
               soloVoice={soloVoice}
               onToggleMuteVoice={handleToggleMuteVoice}
               onToggleSoloVoice={handleToggleSoloVoice}
-              gapClickEnabled={mutePreset === '1_1'}
+              gapClickEnabled={mutePreset !== 'off'}
               onToggleGapClick={(next) => setMutePreset(next ? '1_1' : 'off')}
               onActiveMidisChange={setActiveScoreMidis}
               revealedMidiSignal={revealedMidiSignal}

@@ -78,8 +78,10 @@ pub struct StartSessionPayload {
     pub subdivision_mode: Option<SubdivisionMode>,
     pub mute_bars: Option<MuteBarsConfig>,
     pub count_in_beats: Option<u32>,
+    pub count_in_duration_ms: Option<f64>,
     pub metronome_enabled: Option<bool>,
     pub beat_schedule: Option<Vec<ScheduledBeat>>,
+    pub beat_schedule_is_absolute_ms: Option<bool>,
 }
 
 /// Payload for `audio_start_reference_playback`.
@@ -93,6 +95,7 @@ pub struct StartReferencePlaybackPayload {
     pub metronome_enabled: Option<bool>,
     pub accent_pattern: Option<Vec<AccentLevel>>,
     pub beat_schedule: Option<Vec<ScheduledBeat>>,
+    pub beat_schedule_is_absolute_ms: Option<bool>,
     pub events: Vec<ReferenceEvent>,
 }
 
@@ -174,8 +177,9 @@ pub mod commands {
         mute_bars: opts.mute_bars,
         count_in_beats: opts.count_in_beats.unwrap_or(0),
         beat_schedule: opts.beat_schedule,
+        beat_schedule_is_absolute_ms: opts.beat_schedule_is_absolute_ms.unwrap_or(false),
         reference_schedule: None,
-        count_in_duration_ms_override: None,
+        count_in_duration_ms_override: opts.count_in_duration_ms,
     };
 
     if let Ok(mut kb) = state.keyboard.lock() {
@@ -189,15 +193,23 @@ pub mod commands {
     host.start(Arc::clone(&state.clock), config)
 }
 
-/// Starts synthesized reference playback ("Escuchar ejemplo") on the native output stream.
-#[tauri::command]
-pub fn audio_start_reference_playback(
-    state: State<'_, AppState>,
+/// Builds the metronome configuration for reference playback ("Escuchar ejemplo"),
+/// unconditionally disabling `mute_bars` and forcing `muted = false` on all scheduled beats.
+pub(crate) fn build_reference_metronome_config(
     payload: StartReferencePlaybackPayload,
-) -> Result<AudioSessionInfo, String> {
+) -> MetronomeConfig {
     let count_in_beats = payload.count_in_beats.unwrap_or(0);
     let enable_metronome = payload.metronome_enabled.unwrap_or(false) || count_in_beats > 0;
-    let config = MetronomeConfig {
+    let sanitized_schedule = payload.beat_schedule.map(|schedule| {
+        schedule
+            .into_iter()
+            .map(|mut beat| {
+                beat.muted = false;
+                beat
+            })
+            .collect()
+    });
+    MetronomeConfig {
         enabled: enable_metronome,
         bpm: payload.bpm.unwrap_or(120.0),
         speed_factor: payload.speed_factor.unwrap_or(1.0),
@@ -209,12 +221,23 @@ pub fn audio_start_reference_playback(
                 AccentLevel::Weak,
             ]
         }),
+        mute_bars: None,
         count_in_beats,
-        beat_schedule: payload.beat_schedule,
+        beat_schedule: sanitized_schedule,
+        beat_schedule_is_absolute_ms: payload.beat_schedule_is_absolute_ms.unwrap_or(false),
         reference_schedule: Some(payload.events),
         count_in_duration_ms_override: payload.count_in_duration_ms,
         ..Default::default()
-    };
+    }
+}
+
+/// Starts synthesized reference playback ("Escuchar ejemplo") on the native output stream.
+#[tauri::command]
+pub fn audio_start_reference_playback(
+    state: State<'_, AppState>,
+    payload: StartReferencePlaybackPayload,
+) -> Result<AudioSessionInfo, String> {
+    let config = build_reference_metronome_config(payload);
 
     let mut host = state
         .output_host
@@ -974,5 +997,45 @@ mod tests {
         assert!(!snap2.is_running);
         assert!(!state.calibration.lock().unwrap().status().active);
         assert!(record_calibration_tap_on_state(&state, 5.0 * 600.0 + 10.0, None).is_err());
+    }
+
+    #[test]
+    fn reference_playback_config_never_mutes_scheduled_beats() {
+        use super::audio::metronome::{AccentLevel, MetronomeEngine, ScheduledBeat};
+        use super::commands::build_reference_metronome_config;
+        use super::StartReferencePlaybackPayload;
+
+        let payload = StartReferencePlaybackPayload {
+            bpm: Some(120.0),
+            speed_factor: Some(1.0),
+            count_in_beats: Some(1),
+            count_in_duration_ms: Some(500.0),
+            metronome_enabled: Some(true),
+            accent_pattern: Some(vec![AccentLevel::Strong, AccentLevel::Weak]),
+            beat_schedule: Some(vec![
+                ScheduledBeat { time_ms: 0.0, accent: AccentLevel::Strong, muted: true, measure_index: Some(0) },
+                ScheduledBeat { time_ms: 500.0, accent: AccentLevel::Strong, muted: true, measure_index: Some(1) },
+                ScheduledBeat { time_ms: 1000.0, accent: AccentLevel::Weak, muted: true, measure_index: Some(2) },
+                ScheduledBeat { time_ms: 1500.0, accent: AccentLevel::Strong, muted: true, measure_index: Some(3) },
+            ]),
+            beat_schedule_is_absolute_ms: Some(true),
+            events: vec![],
+        };
+
+        let config = build_reference_metronome_config(payload);
+        assert!(config.mute_bars.is_none());
+        assert!(config.beat_schedule_is_absolute_ms);
+        assert!(config
+            .beat_schedule
+            .as_ref()
+            .unwrap()
+            .iter()
+            .all(|b| !b.muted));
+
+        let mut engine = MetronomeEngine::new(48_000, config);
+        for _ in 0..(48_000 * 2) {
+            engine.render_sample();
+        }
+        assert_eq!(engine.total_triggers(), 4);
     }
 }

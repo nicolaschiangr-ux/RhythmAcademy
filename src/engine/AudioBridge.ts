@@ -1881,7 +1881,7 @@ export class WebAudioEngine implements IAudioEngine {
       schedule.loop,
       {
         subdivisionMode: schedule.subdivisionMode ?? schedule.subdivision,
-        muteBars: schedule.muteBars,
+        muteBars: undefined,
       }
     );
     const referenceEvents = buildReferenceSchedule(
@@ -3067,15 +3067,17 @@ export class TauriAudioEngine implements IAudioEngine {
       ...built.countInEvents.map((ev) => ({
         time_ms: ev.timeSec * 1000,
         accent: ev.accent,
-        muted: Boolean(ev.muted),
-        measure_index: ev.measureNumber ?? 0,
+        muted: false,
+        measure_index: 0,
       })),
-      ...built.scoreEvents.map((ev) => ({
-        time_ms: (ev.timeSec + built.countInDurationSec) * 1000,
-        accent: ev.accent,
-        muted: Boolean(ev.muted),
-        measure_index: ev.measureNumber ?? 1,
-      })),
+      ...(schedule.metronomeMuted
+        ? []
+        : built.scoreEvents.map((ev) => ({
+            time_ms: (ev.timeSec + built.countInDurationSec) * 1000,
+            accent: ev.accent,
+            muted: Boolean(ev.muted),
+            measure_index: ev.measureNumber ?? 1,
+          }))),
     ];
 
     const subMode = schedule.subdivisionMode ?? schedule.subdivision ?? 'off';
@@ -3084,11 +3086,13 @@ export class TauriAudioEngine implements IAudioEngine {
         bpm: schedule.score.metadata.initial_bpm,
         speed_factor: this.speedFactor,
         count_in_beats: schedule.countInBeats,
-        metronome_enabled: !schedule.metronomeMuted,
+        count_in_duration_ms: this.countInDurationRealMs,
+        metronome_enabled: !schedule.metronomeMuted || schedule.countInBeats > 0,
         subdivision_mode: subMode,
         mute_bars: schedule.muteBars,
         accent_pattern: schedule.score.meter_map[0]?.accent_pattern,
         beat_schedule: beatSchedule,
+        beat_schedule_is_absolute_ms: true,
       },
     });
 
@@ -3119,7 +3123,7 @@ export class TauriAudioEngine implements IAudioEngine {
       schedule.loop,
       {
         subdivisionMode: schedule.subdivisionMode ?? schedule.subdivision,
-        muteBars: schedule.muteBars,
+        muteBars: undefined,
       }
     );
     const refEvents = buildReferenceSchedule(
@@ -3151,7 +3155,7 @@ export class TauriAudioEngine implements IAudioEngine {
         : built.scoreEvents.map((ev) => ({
             time_ms: (ev.timeSec + built.countInDurationSec) * 1000,
             accent: ev.accent,
-            muted: Boolean(ev.muted),
+            muted: false,
             measure_index: ev.measureNumber ?? 1,
           }))),
     ];
@@ -3165,6 +3169,7 @@ export class TauriAudioEngine implements IAudioEngine {
         metronome_enabled: !schedule.metronomeMuted || schedule.countInBeats > 0,
         accent_pattern: schedule.score.meter_map[0]?.accent_pattern,
         beat_schedule: beatSchedule,
+        beat_schedule_is_absolute_ms: true,
         events: refEvents.map((ev) => ({
           time_ms: ev.timeSec * 1000,
           duration_ms: ev.durationSec * 1000,

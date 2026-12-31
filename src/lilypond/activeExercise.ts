@@ -6,6 +6,56 @@ import { LILYPOND_SCORES, findLilyPondScoreById } from './lilypondCatalog';
 import type { LilyPondScoreEntry } from './types';
 
 export type ActiveRendererKind = 'lilypond' | 'verovio';
+export type MutePresetKey = 'off' | '1_1' | '2_2' | '4_2' | 'random';
+
+export function resolveMissionMutePreset(missionMutePreset?: MutePresetKey): MutePresetKey {
+  return missionMutePreset ?? 'off';
+}
+
+export function formatMutePresetLabel(preset: MutePresetKey): string {
+  switch (preset) {
+    case '1_1':
+      return '1+1 (Gap-Click)';
+    case '2_2':
+      return '2+2';
+    case '4_2':
+      return '4+2';
+    case 'random':
+      return 'Aleatorio';
+    case 'off':
+    default:
+      return 'Off';
+  }
+}
+
+export interface MuteBarsBadgeState {
+  text: string;
+  title: string;
+  pausedForReference: boolean;
+}
+
+export function resolveMuteBarsBadgeState(params: {
+  isAssessmentMode: boolean;
+  isReferencePlaying: boolean;
+  mutePreset: MutePresetKey;
+}): MuteBarsBadgeState | null {
+  if (params.isAssessmentMode || params.mutePreset === 'off') {
+    return null;
+  }
+  const label = formatMutePresetLabel(params.mutePreset);
+  if (params.isReferencePlaying) {
+    return {
+      text: `Mute Bars (${label}) · pausado en ejemplo`,
+      title: 'En Escuchar ejemplo el metrónomo suena continuo; Mute Bars aplica solo al practicar.',
+      pausedForReference: true,
+    };
+  }
+  return {
+    text: `Mute Bars activo: ${label}`,
+    title: 'Modo de pulso interno activo: algunos compases silencian el metrónomo intencionalmente.',
+    pausedForReference: false,
+  };
+}
 
 /**
  * Resolves a RhythmPack / Classroom Cloud assignment item to a precompiled
