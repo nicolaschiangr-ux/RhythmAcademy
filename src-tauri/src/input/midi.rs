@@ -184,4 +184,30 @@ mod tests {
         assert!(parse_midi_message(&[0xB0, 64, 127]).is_none());
         assert!(parse_midi_message(&[0xF8]).is_none());
     }
+
+    #[test]
+    fn parses_all_channels_polyphony_and_handles_invalid_port() {
+        for ch in 0u8..=15 {
+            let on = parse_midi_message(&[0x90 | ch, 60 + (ch % 12), 110]).expect("note on");
+            assert_eq!(on.0, InputEventType::Onset);
+            assert_eq!(on.2, 60 + (ch % 12));
+
+            let zero_rel = parse_midi_message(&[0x90 | ch, 60 + (ch % 12), 0]).expect("vel 0");
+            assert_eq!(zero_rel.0, InputEventType::Release);
+
+            let off = parse_midi_message(&[0x80 | ch, 72, 64]).expect("note off");
+            assert_eq!(off.0, InputEventType::Release);
+            assert_eq!(off.2, 72);
+        }
+
+        // 7-bit note clamping via mask
+        let clamped = parse_midi_message(&[0x90, 0xFF, 0x7F]).expect("masked note on");
+        assert_eq!(clamped.2, 127);
+
+        let mut mgr = MidiInputManager::new();
+        let clock = Arc::new(MasterAudioClock::new(48_000));
+        let err = mgr.connect(9999, clock, |_| {});
+        assert!(err.is_err(), "invalid MIDI port index must return Err");
+        assert!(mgr.connected_port().is_none());
+    }
 }

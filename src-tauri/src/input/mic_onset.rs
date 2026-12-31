@@ -284,6 +284,10 @@ pub struct MicOnsetDetector {
     last_onset_us: Option<u64>,
     hop_sum_sq: f64,
     hop_count: usize,
+    melodic_pitch_enabled: bool,
+    pitch_ring: [f32; YIN_WINDOW_SIZE],
+    pitch_ring_pos: usize,
+    pitch_samples_seen: usize,
 }
 
 impl MicOnsetDetector {
@@ -319,7 +323,21 @@ impl MicOnsetDetector {
             last_onset_us: None,
             hop_sum_sq: 0.0,
             hop_count: 0,
+            melodic_pitch_enabled: false,
+            pitch_ring: [0.0; YIN_WINDOW_SIZE],
+            pitch_ring_pos: 0,
+            pitch_samples_seen: 0,
         }
+    }
+
+    /// Enables or disables attaching live YIN pitch detection to emitted microphone onsets.
+    pub fn set_melodic_pitch_enabled(&mut self, enabled: bool) {
+        self.melodic_pitch_enabled = enabled;
+    }
+
+    /// Returns whether live YIN pitch attachment is currently enabled.
+    pub fn melodic_pitch_enabled(&self) -> bool {
+        self.melodic_pitch_enabled
     }
 
     /// Updates dynamic normalization bounds `[pp_rms, ff_rms]` without reallocating.
@@ -363,13 +381,26 @@ impl MicOnsetDetector {
             self.is_active = true;
             self.below_release_count = 0;
 
-            out.push(RawInputEvent::new(
+            let mut event = RawInputEvent::new(
                 pending.timestamp_us,
                 InputEventType::Onset,
                 velocity_norm,
                 None,
                 InputSource::Microphone,
-            ));
+            );
+            if self.melodic_pitch_enabled && self.pitch_samples_seen >= YIN_WINDOW_SIZE {
+                let mut window = vec![0.0_f32; YIN_WINDOW_SIZE];
+                for i in 0..YIN_WINDOW_SIZE {
+                    let idx = (self.pitch_ring_pos + i) % YIN_WINDOW_SIZE;
+                    window[i] = self.pitch_ring[idx];
+                }
+                if let Some((freq_hz, midi_note, cents_off, _clarity)) =
+                    detect_pitch_yin(&window, self.config.sample_rate, 0.12, 65.0, 1200.0)
+                {
+                    event = event.with_pitch(freq_hz, midi_note, cents_off);
+                }
+            }
+            out.push(event);
         }
     }
 
@@ -475,6 +506,10 @@ impl MicOnsetDetector {
         self.ring_buffer[self.ring_pos] = sample;
         self.ring_pos = (self.ring_pos + 1) % FFT_SIZE;
 
+        self.pitch_ring[self.pitch_ring_pos] = sample;
+        self.pitch_ring_pos = (self.pitch_ring_pos + 1) % YIN_WINDOW_SIZE;
+        self.pitch_samples_seen = self.pitch_samples_seen.saturating_add(1);
+
         let s64 = sample as f64;
         self.hop_sum_sq += s64 * s64;
         self.hop_count += 1;
@@ -506,23 +541,31 @@ pub struct MicInputHost {
     stop_tx: Option<Sender<()>>,
     join_handle: Option<JoinHandle<()>>,
     calibration: Arc<SharedMicCalibration>,
+    controls: Arc<SharedMicDspControls>,
 }
 
 impl Default for MicInputHost {
     fn default() -> Self {
-        Self::new(Arc::new(SharedMicCalibration::new(
-            DEFAULT_MIC_PP_RMS,
-            DEFAULT_MIC_FF_RMS,
-        )))
+        Self::new(
+            Arc::new(SharedMicCalibration::new(
+                DEFAULT_MIC_PP_RMS,
+                DEFAULT_MIC_FF_RMS,
+            )),
+            Arc::new(SharedMicDspControls::new(Arc::new(AtomicU64::new(u64::MAX)))),
+        )
     }
 }
 
 impl MicInputHost {
-    pub fn new(calibration: Arc<SharedMicCalibration>) -> Self {
+    pub fn new(
+        calibration: Arc<SharedMicCalibration>,
+        controls: Arc<SharedMicDspControls>,
+    ) -> Self {
         Self {
             stop_tx: None,
             join_handle: None,
             calibration,
+            controls,
         }
     }
 
@@ -548,6 +591,7 @@ impl MicInputHost {
         self.stop();
 
         let calibration = Arc::clone(&self.calibration);
+        let controls = Arc::clone(&self.controls);
         let (ready_tx, ready_rx) = mpsc::channel::<Result<MicSessionInfo, String>>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
 
@@ -591,6 +635,7 @@ impl MicInputHost {
                         clock,
                         detector,
                         Arc::clone(&calibration),
+                        Arc::clone(&controls),
                         |s| s,
                         on_event,
                     ),
@@ -600,6 +645,7 @@ impl MicInputHost {
                         clock,
                         detector,
                         Arc::clone(&calibration),
+                        Arc::clone(&controls),
                         |s| (s as f32) / (i16::MAX as f32),
                         on_event,
                     ),
@@ -609,6 +655,7 @@ impl MicInputHost {
                         clock,
                         detector,
                         Arc::clone(&calibration),
+                        Arc::clone(&controls),
                         |s| ((s as f32) / (u16::MAX as f32)) * 2.0 - 1.0,
                         on_event,
                     ),
@@ -682,6 +729,7 @@ fn build_typed_input_stream<T, Conv, OnEvent>(
     clock: Arc<MasterAudioClock>,
     mut detector: MicOnsetDetector,
     calibration: Arc<SharedMicCalibration>,
+    controls: Arc<SharedMicDspControls>,
     to_f32: Conv,
     on_event: OnEvent,
 ) -> Result<cpal::Stream, String>
@@ -691,7 +739,8 @@ where
     OnEvent: Fn(RawInputEvent) + Send + 'static,
 {
     let channels = config.channels.max(1) as usize;
-    let sample_rate = config.sample_rate.0.max(1) as u128;
+    let sample_rate_u32 = config.sample_rate.0.max(1);
+    let sample_rate = sample_rate_u32 as u128;
     let mut events = Vec::with_capacity(8);
 
     device
@@ -700,7 +749,9 @@ where
             move |data: &[T], _: &cpal::InputCallbackInfo| {
                 let cal = calibration.get();
                 detector.set_calibration(cal.pp_rms, cal.ff_rms);
+                detector.set_melodic_pitch_enabled(controls.melodic_pitch_enabled());
                 let buffer_start_us = clock.now_us();
+                let current_output_sample = clock.samples_played();
                 events.clear();
 
                 for (frame_idx, frame) in data.chunks(channels).enumerate() {
@@ -718,6 +769,11 @@ where
                 }
 
                 for ev in events.drain(..) {
+                    if ev.event_type == InputEventType::Onset
+                        && controls.is_inside_echo_gate(current_output_sample, sample_rate_u32)
+                    {
+                        continue;
+                    }
                     on_event(ev);
                 }
             },
@@ -833,5 +889,84 @@ mod tests {
             assert_eq!(midi, expected_midi);
             assert!(err_cents < 1.0, "freq={freq} est={est_hz} err={err_cents}c cents={cents}");
         }
+    }
+
+    #[test]
+    fn melodic_onset_attaches_yin_pitch_and_continuous_cents() {
+        let sr = 48_000;
+        let target_freq = 445.0_f32; // ~+19.6 cents sharp of A4 (MIDI 69)
+        let expected_cents = 1200.0 * (target_freq / 440.0).log2();
+        let mut detector = MicOnsetDetector::new(MicOnsetConfig::with_sample_rate(sr));
+        detector.set_melodic_pitch_enabled(true);
+
+        let mut signal = vec![0.0_f32; (sr as usize * 60) / 1000]; // 60 ms silence
+        let note_len = (sr as usize * 120) / 1000; // 120 ms steady tone
+        for n in 0..note_len {
+            let t = n as f32 / sr as f32;
+            let attack = (n as f32 / 120.0).min(1.0);
+            signal.push((TAU * target_freq * t).sin() * 0.45 * attack);
+        }
+
+        let mut events = Vec::new();
+        detector.process_block(&signal, 0, &mut events);
+        let onsets: Vec<&RawInputEvent> = events
+            .iter()
+            .filter(|e| e.event_type == InputEventType::Onset)
+            .collect();
+        assert_eq!(onsets.len(), 1, "expected 1 onset, got {events:?}");
+        let ev = onsets[0];
+        assert_eq!(ev.source, InputSource::Microphone);
+        assert_eq!(ev.midi_note, Some(69));
+        let pitch_hz = ev.pitch_hz.expect("expected pitch_hz on melodic onset");
+        let cents_off = ev.pitch_cents_off.expect("expected pitch_cents_off on melodic onset");
+        assert!(
+            (pitch_hz - target_freq).abs() <= 1.5,
+            "pitch_hz={pitch_hz} expected={target_freq}"
+        );
+        assert!(
+            (cents_off - expected_cents).abs() <= 3.0,
+            "cents_off={cents_off} expected={expected_cents}"
+        );
+    }
+
+    #[test]
+    fn rhythmic_onset_omits_pitch_when_melodic_mode_disabled() {
+        let sr = 48_000;
+        let mut detector = MicOnsetDetector::new(MicOnsetConfig::with_sample_rate(sr));
+        detector.set_melodic_pitch_enabled(false);
+
+        let mut signal = vec![0.0_f32; (sr as usize * 60) / 1000];
+        let note_len = (sr as usize * 120) / 1000;
+        for n in 0..note_len {
+            let t = n as f32 / sr as f32;
+            let attack = (n as f32 / 120.0).min(1.0);
+            signal.push((TAU * 445.0 * t).sin() * 0.45 * attack);
+        }
+
+        let mut events = Vec::new();
+        detector.process_block(&signal, 0, &mut events);
+        let onset = events
+            .iter()
+            .find(|e| e.event_type == InputEventType::Onset)
+            .expect("expected onset");
+        assert_eq!(onset.midi_note, None);
+        assert_eq!(onset.pitch_hz, None);
+        assert_eq!(onset.pitch_cents_off, None);
+    }
+
+    #[test]
+    fn echo_gate_suppresses_inside_window_and_opens_after() {
+        let sr = 48_000;
+        let last_click = Arc::new(AtomicU64::new(10_000));
+        let controls = SharedMicDspControls::new(last_click);
+
+        // 10 ms after click (480 samples) -> inside default 28 ms gate
+        assert!(controls.is_inside_echo_gate(10_480, sr));
+        // 35 ms after click (1680 samples) -> outside default 28 ms gate
+        assert!(!controls.is_inside_echo_gate(11_680, sr));
+
+        // Disabling gate allows immediate onset
+        controls.set_echo_gate_ms(0.0);
+        assert!(!controls.is_inside_echo_gate(10_480, sr));
     }
 }

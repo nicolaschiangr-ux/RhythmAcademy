@@ -56,7 +56,10 @@ impl Default for AppState {
             output_host: Mutex::new(output_host),
             keyboard: Mutex::new(KeyboardInputHandler::new()),
             midi: Mutex::new(MidiInputManager::new()),
-            mic_host: Mutex::new(MicInputHost::new(Arc::clone(&mic_calibration))),
+            mic_host: Mutex::new(MicInputHost::new(
+                Arc::clone(&mic_calibration),
+                Arc::clone(&mic_controls),
+            )),
             mic_calibration,
             mic_controls,
             calibration: Mutex::new(CalibrationAssistant::new()),

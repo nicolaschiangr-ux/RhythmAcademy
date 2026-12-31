@@ -866,4 +866,60 @@ mod tests {
         assert_eq!(res.quality, CalibrationQuality::Valid);
         assert!((res.offset_ms - 35.0).abs() < 0.1, "got {}", res.offset_ms);
     }
+
+    #[test]
+    fn loopback_calibration_persists_and_compensates_master_clock() {
+        let sr = 48_000;
+        let delay_samples = 1_800usize; // 37.5 ms
+        let probe = generate_loopback_probe_signal(sr, 8, 0.26);
+        let mut recorded = vec![0.0_f32; probe.signal.len() + delay_samples + 256];
+        for (i, sample) in recorded.iter_mut().enumerate() {
+            // Deterministic low-amplitude pseudo-noise
+            let n = ((i.wrapping_mul(1103515245).wrapping_add(12345) >> 16) & 0x7fff) as f32;
+            *sample = (n / 32767.0 * 2.0 - 1.0) * 0.01;
+        }
+        for (i, &s) in probe.signal.iter().enumerate() {
+            recorded[i + delay_samples] += s * 0.72;
+        }
+
+        let res = estimate_loopback_latency(
+            &recorded,
+            &probe.template,
+            &probe.pulse_emit_frames,
+            sr,
+            1.0,
+            220.0,
+            false,
+        );
+        assert_eq!(res.quality, CalibrationQuality::Valid);
+        assert!(
+            (res.offset_ms - 37.5).abs() < 0.5,
+            "expected ~37.5 ms, got {}",
+            res.offset_ms
+        );
+
+        let mut assistant = CalibrationAssistant::new();
+        assistant.apply_loopback_result(res);
+        let clock = crate::audio::clock::MasterAudioClock::new(sr);
+        clock.set_running(true);
+        clock.set_calibration_offset_us(assistant.data().latency_offset_us);
+        clock.advance_samples(4_800); // 100.0 ms raw hardware time
+        assert!((clock.raw_now_ms() - 100.0).abs() < 0.05);
+        assert!(
+            (clock.now_ms() - 62.5).abs() < 0.5,
+            "expected compensated ~62.5 ms, got {}",
+            clock.now_ms()
+        );
+
+        let tmp_path = std::env::temp_dir().join(format!(
+            "ra_phase4c_cal_{}.json",
+            std::process::id()
+        ));
+        assistant.save_to_file(&tmp_path).expect("save calibration");
+        let mut reloaded = CalibrationAssistant::new();
+        let data = reloaded.load_from_file(&tmp_path).expect("load calibration");
+        let _ = std::fs::remove_file(&tmp_path);
+        assert!((data.latency_offset_ms - assistant.data().latency_offset_ms).abs() < 1e-6);
+        assert_eq!(data.latency_offset_us, assistant.data().latency_offset_us);
+    }
 }

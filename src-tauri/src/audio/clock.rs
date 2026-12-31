@@ -75,6 +75,12 @@ impl MasterAudioClock {
         self.sample_rate.load(Ordering::Acquire).max(1)
     }
 
+    /// Returns the number of output frames played since the last reset.
+    #[inline]
+    pub fn samples_played(&self) -> u64 {
+        self.samples_played.load(Ordering::Acquire)
+    }
+
     /// Advances the clock by `frames` output frames.
     ///
     /// MUST be called exclusively from the `cpal` output callback.

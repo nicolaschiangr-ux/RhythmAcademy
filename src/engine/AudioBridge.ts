@@ -60,6 +60,42 @@ export interface MidiPortInfo {
   name: string;
 }
 
+export interface ParsedWebMidiMessage {
+  type: 'onset' | 'release';
+  note: number;
+  velocityNorm: number;
+}
+
+/**
+ * Pure Web MIDI message parser handling Note On (`0x90`, vel > 0),
+ * Note On with velocity 0 as Release (`noteoff`), Note Off (`0x80`),
+ * and ignoring non-note messages / truncated payloads.
+ */
+export function parseWebMidiMessage(
+  data: ArrayLike<number> | null | undefined
+): ParsedWebMidiMessage | null {
+  if (!data || data.length < 2) return null;
+  const status = data[0] & 0xf0;
+  const note = data[1] & 0x7f;
+  const velocity = data.length > 2 ? data[2] & 0x7f : 0;
+
+  if (status === 0x90 && velocity > 0) {
+    return {
+      type: 'onset',
+      note,
+      velocityNorm: Math.max(0.05, Math.min(1, velocity / 127)),
+    };
+  }
+  if (status === 0x80 || (status === 0x90 && velocity === 0)) {
+    return {
+      type: 'release',
+      note,
+      velocityNorm: 0,
+    };
+  }
+  return null;
+}
+
 export interface MicCalibration {
   ppRms: number;
   ffRms: number;
@@ -897,7 +933,7 @@ export function buildReferenceSchedule(
 /**
  * Dual-backend Web AudioWorklet engine (active browser fallback).
  */
-class WebAudioEngine implements IAudioEngine {
+export class WebAudioEngine implements IAudioEngine {
   readonly backend: EngineBackend = 'web-audioworklet';
 
   private ctx: AudioContext | null = null;
@@ -1707,36 +1743,21 @@ class WebAudioEngine implements IAudioEngine {
   }
 
   private handleMidiMessage(e: MIDIMessageEvent): void {
-    if (!e.data || e.data.length < 2) return;
-    const status = e.data[0] & 0xf0;
-    const note = e.data[1];
-    const velocity = e.data.length > 2 ? e.data[2] : 0;
-
-    let type: 'onset' | 'release' | null = null;
-    let velocityNorm = 0;
-
-    if (status === 0x90 && velocity > 0) {
-      type = 'onset';
-      velocityNorm = Math.max(0.05, Math.min(1, velocity / 127));
-    } else if (status === 0x80 || (status === 0x90 && velocity === 0)) {
-      type = 'release';
-      velocityNorm = 0;
-    }
-
-    if (!type || this.inputSource !== 'midi' || !this.isPlaying) return;
+    const parsed = parseWebMidiMessage(e.data);
+    if (!parsed || this.inputSource !== 'midi' || !this.isPlaying) return;
 
     // Polyphonic: emit every simultaneous note event with native timestamp projection
     const rawAudioMs = this.projectEventTimeStampToAudioMs(e.timeStamp);
     const sessionTimestampMs = this.mapAudioMsToSessionMs(rawAudioMs);
     const event: UserInputEvent = {
       timestamp_ms: sessionTimestampMs,
-      type,
-      velocity_norm: velocityNorm,
-      midi_note: note,
+      type: parsed.type,
+      velocity_norm: parsed.velocityNorm,
+      midi_note: parsed.note,
       source: 'midi',
     };
-    if (type === 'onset' && this.melodicPitchEnabled) {
-      event.pitch_hz = 440 * Math.pow(2, (note - 69) / 12);
+    if (parsed.type === 'onset' && this.melodicPitchEnabled) {
+      event.pitch_hz = 440 * Math.pow(2, (parsed.note - 69) / 12);
       event.pitch_cents_off = 0;
     }
     this.inputListeners.forEach((cb) => cb(event));
@@ -2159,6 +2180,23 @@ class WebAudioEngine implements IAudioEngine {
     }
   }
 
+  private rebindActiveMidiInputs(): void {
+    if (!this.midiAccess) return;
+    this.midiAccess.inputs.forEach((input) => {
+      input.onmidimessage = null;
+    });
+    if (this.activeMidiPortId) {
+      const port = this.midiAccess.inputs.get(this.activeMidiPortId);
+      if (port) {
+        port.onmidimessage = this.boundMidiMessage;
+      }
+    } else {
+      this.midiAccess.inputs.forEach((input) => {
+        input.onmidimessage = this.boundMidiMessage;
+      });
+    }
+  }
+
   async listMidiPorts(): Promise<MidiPortInfo[]> {
     if (typeof navigator === 'undefined' || typeof navigator.requestMIDIAccess !== 'function') {
       return [];
@@ -2166,6 +2204,9 @@ class WebAudioEngine implements IAudioEngine {
     try {
       if (!this.midiAccess) {
         this.midiAccess = await navigator.requestMIDIAccess({ sysex: false });
+        this.midiAccess.onstatechange = () => {
+          this.rebindActiveMidiInputs();
+        };
       }
       const ports: MidiPortInfo[] = [];
       this.midiAccess.inputs.forEach((input) => {
@@ -2183,21 +2224,8 @@ class WebAudioEngine implements IAudioEngine {
     }
     if (!this.midiAccess) return;
 
-    this.midiAccess.inputs.forEach((input) => {
-      input.onmidimessage = null;
-    });
-
     this.activeMidiPortId = portId;
-    if (portId) {
-      const port = this.midiAccess.inputs.get(portId);
-      if (port) {
-        port.onmidimessage = this.boundMidiMessage;
-      }
-    } else {
-      this.midiAccess.inputs.forEach((input) => {
-        input.onmidimessage = this.boundMidiMessage;
-      });
-    }
+    this.rebindActiveMidiInputs();
   }
 
   async startMic(): Promise<boolean> {
@@ -2657,6 +2685,7 @@ class WebAudioEngine implements IAudioEngine {
       this.listenersAttached = false;
     }
     if (this.midiAccess) {
+      this.midiAccess.onstatechange = null;
       this.midiAccess.inputs.forEach((input) => {
         input.onmidimessage = null;
       });
