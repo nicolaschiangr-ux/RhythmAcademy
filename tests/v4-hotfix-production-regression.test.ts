@@ -313,4 +313,112 @@ describe('v4.2.1 Hotfix — BASE_URL resolution, AudioWorklet fallback, exercise
     expect(midiMode.rhythmKeysEnabled).toBe(false);
     expect(midiMode.metallophoneKeysEnabled).toBe(false);
   });
+
+  it('does not report a phantom count-in when count-in is disabled (Sin conteo) on the fallback scheduler', async () => {
+    let fakeTimeSec = 2.0;
+
+    class MockGainNode {
+      gain = {
+        value: 1,
+        setValueAtTime: vi.fn(),
+        linearRampToValueAtTime: vi.fn(),
+        exponentialRampToValueAtTime: vi.fn(),
+      };
+      connect = vi.fn();
+      disconnect = vi.fn();
+    }
+
+    class MockOscillatorNode {
+      type = 'sine';
+      frequency = {
+        setValueAtTime: vi.fn(),
+        exponentialRampToValueAtTime: vi.fn(),
+      };
+      connect = vi.fn();
+      disconnect = vi.fn();
+      start = vi.fn();
+      stop = vi.fn();
+    }
+
+    class MockAudioContext {
+      sampleRate = 48000;
+      state: AudioContextState = 'suspended';
+      destination = {};
+      audioWorklet = {
+        addModule: vi.fn(async () => {
+          throw new Error('Simulated 404 or CSP block');
+        }),
+      };
+      get currentTime() {
+        return fakeTimeSec;
+      }
+      resume = vi.fn(async () => {
+        this.state = 'running';
+      });
+      close = vi.fn(async () => {
+        this.state = 'closed';
+      });
+      createGain = vi.fn(() => new MockGainNode());
+      createOscillator = vi.fn(() => new MockOscillatorNode());
+    }
+
+    vi.stubGlobal('window', {
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      location: { href: 'https://nicochiang.github.io/RhythmAcademy/' },
+    });
+    vi.stubGlobal('AudioContext', MockAudioContext);
+    vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1));
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const lp = findLilyPondScoreById('lp:01_7b_t1_lectura_1a')!;
+    const engine = createAudioEngine();
+
+    await engine.startSession({
+      score: lp.scoreIr,
+      speedFactor: 1.0,
+      countInBeats: 0,
+      loop: { enabled: false, startMeasure: 1, endMeasure: 4 },
+      metronomeMuted: false,
+    });
+
+    const immediateSnap = engine.getClockSnapshot();
+    expect(immediateSnap.inCountIn).toBe(false);
+    expect(immediateSnap.countInRemainingBeats).toBe(0);
+
+    fakeTimeSec += 0.6;
+    expect(engine.getClockSnapshot().scoreTimeMs).toBeGreaterThan(0);
+
+    await engine.stopSession();
+    engine.dispose();
+  });
+
+  it('keeps melodic exercises out of rhythmic key mode and guards Wait/stop regressions', () => {
+    const melodicPointer = resolveKeyboardBindingMode({
+      inputSource: 'keyboard',
+      hasMelodicPitch: true,
+      melodicMode: true,
+      metallophoneOpen: false,
+      metallophoneKeyboardEnabled: false,
+      twoHandMode: false,
+    });
+    expect(melodicPointer.mode).toBe('melodic_pointer');
+    expect(melodicPointer.rhythmKeysEnabled).toBe(false);
+    expect(melodicPointer.metallophoneKeysEnabled).toBe(false);
+
+    const bridgeSrc = readFileSync(resolve(ROOT_DIR, 'src/engine/AudioBridge.ts'), 'utf8');
+    const inCountInGuardCount =
+      bridgeSrc.split('const inCountIn = hasCountIn && rawElapsedRealMs < 0;').length - 1;
+    expect(inCountInGuardCount).toBeGreaterThanOrEqual(2);
+    expect(bridgeSrc).toContain('this.fallbackPendingBeats = [];');
+
+    const appSrc = readFileSync(resolve(ROOT_DIR, 'src/App.tsx'), 'utf8');
+    const handleStopIdx = appSrc.indexOf('const handleStop = useCallback(');
+    expect(handleStopIdx).toBeGreaterThan(-1);
+    const wasRefIdx = appSrc.indexOf('const wasRef = isReferenceRef.current;', handleStopIdx);
+    const clearRefIdx = appSrc.indexOf('isReferenceRef.current = false;', handleStopIdx);
+    expect(wasRefIdx).toBeGreaterThan(handleStopIdx);
+    expect(clearRefIdx).toBeGreaterThan(wasRefIdx);
+  });
 });

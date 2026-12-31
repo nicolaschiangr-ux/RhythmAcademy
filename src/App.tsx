@@ -328,6 +328,7 @@ export default function App() {
   const waitWrongAttemptsRef = useRef<number>(0);
   const waitHadErrorForEventRef = useRef<Set<string>>(new Set());
   const activeRefBadgeKeyRef = useRef<string>('');
+  const lastVerovioActiveMidiSigRef = useRef<string>('');
   const activeScoreRef = useRef<ScoreIR | null>(null);
   const inputSourceRef = useRef<InputSource>('keyboard');
 
@@ -875,7 +876,8 @@ export default function App() {
   const handleStop = useCallback(
     async (openReport = false) => {
       if (!isPlayingRef.current) return;
-      if (isReferenceRef.current) {
+      const wasRef = isReferenceRef.current;
+      if (wasRef) {
         await engine.stopReferencePlayback();
         isReferenceRef.current = false;
         setIsReferencePlaying(false);
@@ -889,9 +891,10 @@ export default function App() {
       setWaitStatus(null);
       setActiveBeatInfo({ index: -1, accent: 'weak' });
       setExpectedWaitMidis([]);
+      lastVerovioActiveMidiSigRef.current = '';
+      setActiveScoreMidis([]);
       rendererRef.current?.setActiveEventIds([]);
 
-      const wasRef = isReferenceRef.current;
       if (judgeRef.current && !wasRef) {
         const finalReport = judgeRef.current.finalize();
         if (finalReport.events.length > 0) {
@@ -1204,6 +1207,8 @@ export default function App() {
         isReferenceRef.current = false;
         isPlayingRef.current = false;
         activeRefBadgeKeyRef.current = '';
+        lastVerovioActiveMidiSigRef.current = '';
+        setActiveScoreMidis([]);
         setIsReferencePlaying(false);
         setIsPlaying(false);
         setCountInDisplay(0);
@@ -1361,6 +1366,11 @@ export default function App() {
     setScoreError(null);
     rendererRef.current?.clearJudgments();
     judgeRef.current = null;
+    waitGroupsRef.current = [];
+    waitJudgmentsRef.current = [];
+    setExpectedWaitMidis([]);
+    lastVerovioActiveMidiSigRef.current = '';
+    setActiveScoreMidis([]);
     activeRefBadgeKeyRef.current = '';
 
     const countInBeats = countInEnabled ? computeCountInBeats(scoreIr) : 0;
@@ -1453,6 +1463,26 @@ export default function App() {
       }
       setCountInDisplay((prev) => (prev === 0 ? prev : 0));
 
+      // Keep Virtual Metallophone active bars in sync for Verovio melodic scores (e.g. L-MEL-01)
+      const activeScoreForMidis = activeScoreRef.current;
+      if (!activeLilyPondScore && activeScoreForMidis?.has_melodic_pitch) {
+        const midis: number[] = [];
+        if (scoreTimeMs >= -8) {
+          for (const ev of activeScoreForMidis.events) {
+            if (ev.is_rest || ev.is_grace || !ev.pitch) continue;
+            if (scoreTimeMs >= ev.onset_ms - 10 && scoreTimeMs <= ev.release_ms + 30) {
+              midis.push(ev.pitch.midi);
+            }
+          }
+        }
+        const uniq = Array.from(new Set(midis)).sort((a, b) => a - b);
+        const sig = uniq.join(',');
+        if (sig !== lastVerovioActiveMidiSigRef.current) {
+          lastVerovioActiveMidiSigRef.current = sig;
+          setActiveScoreMidis(uniq);
+        }
+      }
+
       // Reference playback live note readout & fallback auto-stop after release tail
       if (isReferenceRef.current) {
         const activeScore = activeScoreRef.current;
@@ -1540,6 +1570,7 @@ export default function App() {
       engine,
       loopEnabled,
       profile,
+      activeLilyPondScore,
       sessionPolicy.effectiveWaitMode,
       handleStop,
     ]
@@ -2376,7 +2407,7 @@ export default function App() {
                             ? '▶ Iniciar evaluación'
                             : '▶ Reproducir'}
                       </button>
-                      {capabilities.canListenExample && (
+                      {capabilities.canListenExample && !isAssessmentMode && (
                         <button
                           type="button"
                           className="btn-hairline"
@@ -2514,7 +2545,7 @@ export default function App() {
                   )}
 
                   {/* Advanced Metronome: Subdivision + Mute Bars */}
-                  {(capabilities.canUseSubdivision || capabilities.canUseMuteBars) && (
+                  {!isAssessmentMode && (capabilities.canUseSubdivision || capabilities.canUseMuteBars) && (
                     <div className="control-group">
                       {capabilities.canUseSubdivision && (
                         <>
@@ -2565,7 +2596,7 @@ export default function App() {
 
               <div className="control-row control-row-secondary">
                 {/* A-B Loop */}
-                {capabilities.canUseLoop && (
+                {capabilities.canUseLoop && !isAssessmentMode && (
                   <div className="control-group">
                     <label className="checkbox-editorial">
                       <input

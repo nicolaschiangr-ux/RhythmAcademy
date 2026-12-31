@@ -1273,6 +1273,8 @@ class WebAudioEngine implements IAudioEngine {
     const nowSec = this.ctx.currentTime;
     const horizonSec = nowSec + 0.14;
 
+    if (this.waitModePaused) return;
+
     // Dispatch due beat notifications on the main thread
     while (
       this.fallbackPendingBeats.length > 0 &&
@@ -1296,8 +1298,6 @@ class WebAudioEngine implements IAudioEngine {
         this.beatListeners.forEach((cb) => cb(next.beat!));
       }
     }
-
-    if (this.waitModePaused) return;
 
     const originAudioSec = this.calibratingLatency
       ? this.calibrationStartAudioSec
@@ -1665,7 +1665,6 @@ class WebAudioEngine implements IAudioEngine {
 
   private handleKeyEvent(e: KeyboardEvent, type: 'onset' | 'release'): void {
     if (e.repeat) return;
-    if (!this.keyboardRhythmEnabled) return;
     if (e.code !== 'Space' && e.code !== 'KeyJ' && e.code !== 'KeyF') return;
 
     const target = e.target as HTMLElement | null;
@@ -1676,6 +1675,13 @@ class WebAudioEngine implements IAudioEngine {
         target.tagName === 'TEXTAREA' ||
         target.isContentEditable)
     ) {
+      return;
+    }
+
+    if (!this.keyboardRhythmEnabled) {
+      if (e.code === 'Space' && this.isPlaying) {
+        e.preventDefault();
+      }
       return;
     }
 
@@ -1946,11 +1952,24 @@ class WebAudioEngine implements IAudioEngine {
         0,
         (currentScoreMs - this.loopStartScoreMs) / this.speedFactor / 1000
       );
-      this.workletNode?.port.postMessage({
-        type: 'set-wait-paused',
-        paused: true,
-        anchorTimeSec: anchorSec,
-      });
+      if (this.workletNode) {
+        this.workletNode.port.postMessage({
+          type: 'set-wait-paused',
+          paused: true,
+          anchorTimeSec: anchorSec,
+        });
+      } else {
+        this.fallbackPendingBeats = [];
+        if (this.fallbackSessionGain) {
+          try {
+            this.fallbackSessionGain.gain.value = 0;
+            this.fallbackSessionGain.disconnect();
+          } catch {
+            // ignore already disconnected gain node
+          }
+          this.fallbackSessionGain = null;
+        }
+      }
     } else if (!paused && this.waitModePaused) {
       const targetScoreMs =
         typeof anchorScoreMs === 'number' && Number.isFinite(anchorScoreMs)
@@ -1979,8 +1998,10 @@ class WebAudioEngine implements IAudioEngine {
         ) {
           idx++;
         }
+        this.fallbackPendingBeats = [];
         this.fallbackNextScoreIdx = idx;
         this.fallbackNextCountInIdx = this.fallbackCountInEvents.length;
+        this.ensureFallbackSessionGain();
       }
     } else if (paused && typeof anchorScoreMs === 'number' && Number.isFinite(anchorScoreMs)) {
       this.waitModeAnchorScoreMs = anchorScoreMs;
@@ -2025,13 +2046,14 @@ class WebAudioEngine implements IAudioEngine {
 
     const scoreStartAudioMs = (this.sessionStartAudioSec + this.countInDurationSec) * 1000;
     const rawElapsedRealMs = audioTimeMs - scoreStartAudioMs;
-    const inCountIn = rawElapsedRealMs < 0;
+    const hasCountIn = this.countInBeatsTotal > 0 && this.countInDurationSec > 0;
+    const inCountIn = hasCountIn && rawElapsedRealMs < 0;
 
     let sessionRealTimeMs = rawElapsedRealMs;
     let scoreTimeMs = this.loopStartScoreMs + rawElapsedRealMs * this.speedFactor;
     let loopIteration = this.lastKnownLoopIteration;
 
-    if (!inCountIn && this.loopEnabled && this.loopSpanRealMs > 0) {
+    if (!inCountIn && this.loopEnabled && this.loopSpanRealMs > 0 && rawElapsedRealMs >= 0) {
       loopIteration = Math.floor(rawElapsedRealMs / this.loopSpanRealMs);
       sessionRealTimeMs = rawElapsedRealMs % this.loopSpanRealMs;
       scoreTimeMs = this.loopStartScoreMs + sessionRealTimeMs * this.speedFactor;
@@ -2040,18 +2062,15 @@ class WebAudioEngine implements IAudioEngine {
     }
 
     const countInDurationMs = this.countInDurationSec * 1000;
-    const analyticalCountInRemaining =
-      inCountIn && countInDurationMs > 0 && this.countInBeatsTotal > 0
-        ? Math.max(
-            1,
-            Math.min(
-              this.countInBeatsTotal,
-              Math.ceil(((-rawElapsedRealMs) / countInDurationMs) * this.countInBeatsTotal)
-            )
+    const analyticalCountInRemaining = inCountIn
+      ? Math.max(
+          1,
+          Math.min(
+            this.countInBeatsTotal,
+            Math.ceil(((-rawElapsedRealMs) / countInDurationMs) * this.countInBeatsTotal)
           )
-        : inCountIn
-          ? Math.max(1, this.currentCountInRemaining)
-          : 0;
+        )
+      : 0;
 
     return {
       isPlaying: true,
@@ -2909,7 +2928,6 @@ class TauriAudioEngine implements IAudioEngine {
 
   private handleKeyEvent(e: KeyboardEvent, type: 'onset' | 'release'): void {
     if (e.repeat) return;
-    if (!this.keyboardRhythmEnabled) return;
     if (e.code !== 'Space' && e.code !== 'KeyJ' && e.code !== 'KeyF') return;
     const target = e.target as HTMLElement | null;
     if (
@@ -2919,6 +2937,10 @@ class TauriAudioEngine implements IAudioEngine {
         target.tagName === 'TEXTAREA' ||
         target.isContentEditable)
     ) {
+      return;
+    }
+    if (!this.keyboardRhythmEnabled) {
+      if (e.code === 'Space' && this.isPlaying) e.preventDefault();
       return;
     }
     if (e.code === 'Space') e.preventDefault();
@@ -3200,32 +3222,30 @@ class TauriAudioEngine implements IAudioEngine {
 
     const totalElapsedMs = this.clockSync.readElapsedMs(nowPerfMs);
     const rawElapsedRealMs = totalElapsedMs - this.countInDurationRealMs;
-    const inCountIn = rawElapsedRealMs < 0;
+    const hasCountIn = this.countInBeatsTotal > 0 && this.countInDurationRealMs > 0;
+    const inCountIn = hasCountIn && rawElapsedRealMs < 0;
 
     let sessionRealTimeMs = rawElapsedRealMs;
     let scoreTimeMs = this.loopStartScoreMs + rawElapsedRealMs * this.speedFactor;
     let loopIteration = 0;
 
-    if (!inCountIn && this.loopEnabled && this.loopSpanRealMs > 0) {
+    if (!inCountIn && this.loopEnabled && this.loopSpanRealMs > 0 && rawElapsedRealMs >= 0) {
       loopIteration = Math.floor(rawElapsedRealMs / this.loopSpanRealMs);
       sessionRealTimeMs = rawElapsedRealMs % this.loopSpanRealMs;
       scoreTimeMs = this.loopStartScoreMs + sessionRealTimeMs * this.speedFactor;
     }
 
-    const countInRemainingBeats =
-      inCountIn && this.countInDurationRealMs > 0 && this.countInBeatsTotal > 0
-        ? Math.max(
-            1,
-            Math.min(
-              this.countInBeatsTotal,
-              Math.ceil(
-                ((-rawElapsedRealMs) / this.countInDurationRealMs) * this.countInBeatsTotal
-              )
+    const countInRemainingBeats = inCountIn
+      ? Math.max(
+          1,
+          Math.min(
+            this.countInBeatsTotal,
+            Math.ceil(
+              ((-rawElapsedRealMs) / this.countInDurationRealMs) * this.countInBeatsTotal
             )
           )
-        : inCountIn
-          ? 1
-          : 0;
+        )
+      : 0;
 
     return {
       isPlaying: true,

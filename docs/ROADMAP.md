@@ -82,5 +82,13 @@
   - [x] QA `/browser` resuelto: limpieza automática de máscaras `?` en `Dictado → Auditoría SVG` y ajuste canónico de `RehearsalMark` / `MetronomeMark` / `ChordNames` en obra `09`
 - [x] Versión del monorepo y manifiestos sincronizada en **`4.2.0`**
 
+## v4.2.1 Hotfix de producción GitHub Pages (Completado)
+- [x] Fix de inicialización de `AudioWorklet` tras `playPreviewNote` + resolución `BASE_URL` + fallback scheduler Web Audio
+- [x] Conteo y metrónomo audibles; `Escuchar ejemplo` / `▶ Reproducir` / `▶ Iniciar evaluación` operativos
+- [x] Fuente única de verdad ejercicio↔partitura
+- [x] Integridad de la Evaluación certificada (sin `Entrenamiento: Sin cronómetro`, Wait ni Diagnóstico) con nota `2,0–7,0` al `60%`
+- [x] Controles Velocidad/Bucle sin duplicados y exclusión de teclado `Espacio/J/F` vs `A–K`
+- [x] Verificado contra el build de producción servido bajo `/RhythmAcademy/` (0 errores 404 y 0 errores de consola)
+
 ## Toolchain Nativo (Verificado)
-- [x] `Rust` (`cargo test --manifest-path src-tauri/Cargo.toml`): **22/22** tests pasando en local
+- [x] `Rust` (`cargo test --manifest-path src-tauri/Cargo.toml`): **24/24** tests pasando en local

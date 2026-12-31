@@ -17,7 +17,15 @@ Todos los cambios notables de este proyecto se documentan aquí siguiendo [Keep 
   - En Evaluación certificada (`role_mode === 'assessment'`), se desactivan y ocultan `Entrenamiento: Sin cronómetro`, `Paso a paso (Wait)`, `Diagnóstico / Dictado` y ayudas de ensayo; el estudiante inicia con conteo real, completa el ejercicio y recibe reporte con calificación `2,0–7,0` al `60%` y comprobante HMAC-SHA256 `RA-...`.
   - Unificados los controles duplicados de Velocidad/Tempo y Bucle A–B en pantalla (mostrando controles inline en `LilyPondRenderer` solo cuando la barra superior está colapsada en Proyector Aula).
   - Resuelta la colisión de atajos entre `Espacio / J / F` (ritmo) y `A–K` (metalófono cromático de 25 placas, ahora disponible tanto en partituras LilyPond como MusicXML/Verovio) con exclusión mutua en `keydown`/`keyup` e indicador claro en cabecera y pie de página.
-- **Tests de regresión (`tests/v4-hotfix-production-regression.test.ts`):** cobertura para resolución de rutas `BASE_URL`, resiliencia `playPreviewNote` + fallback scheduler, coherencia ejercicio↔partitura, integridad de evaluación y exclusividad de teclado.
+- **Revisión post-deploy (verificación en build de producción `/RhythmAcademy/`):**
+  - Eliminado el conteo fantasma en modo `Sin conteo` exigiendo `hasCountIn && rawElapsedRealMs < 0` en `getClockSnapshot()` (Web y Tauri).
+  - En Wait Mode con fallback scheduler, el guard de pausa se movió antes del drenaje de pulsos y se purgan `fallbackPendingBeats` y la ganancia para evitar clics residuales en pausa.
+  - Prevenido el scroll/disparo accidental de botones con `Espacio` durante reproducción melódica cuando los atajos de ritmo están deshabilitados.
+  - Añadido modo `melodic_pointer` en `resolveKeyboardBindingMode` para que ejercicios melódicos sin teclado de metalófono no caigan en modo rítmico perdiendo la evaluación de altura.
+  - Capturado `wasRef = isReferenceRef.current` antes de limpiar el flag en `handleStop` y limpiados `waitGroupsRef`/`waitJudgmentsRef` y el estado de barras activas al iniciar/detener.
+  - Sincronizado el resaltado del metalófono virtual para partituras Verovio melódicas (`lastVerovioActiveMidiSigRef`).
+  - Restringida la barra inline y `Mute Bars` en `LilyPondRenderer` a `showInlineRehearsalControls` para eliminar controles duplicados.
+- **Tests de regresión (`tests/v4-hotfix-production-regression.test.ts`):** cobertura para resolución de rutas `BASE_URL`, resiliencia `playPreviewNote` + fallback scheduler, ausencia de conteo fantasma con `Sin conteo`, coherencia ejercicio↔partitura, integridad de evaluación, exclusividad de teclado (incluyendo `melodic_pointer`) y guardas Wait/stop.
 
 ## [4.2.0] — 2026-12-30
 ### Agregado

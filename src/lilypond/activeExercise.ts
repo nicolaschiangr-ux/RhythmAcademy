@@ -131,6 +131,7 @@ export function resolveSessionExecutionPolicy(
 
 export type ActiveKeyboardMode =
   | 'melodic_metallophone'
+  | 'melodic_pointer'
   | 'rhythmic_two_hand'
   | 'rhythmic_single'
   | 'midi'
@@ -185,17 +186,27 @@ export function resolveKeyboardBindingMode(params: {
     };
   }
 
-  // PC Keyboard input: mutually exclusive binding
-  const metallophoneKeysActive =
-    isMelodicExercise && params.metallophoneOpen && params.metallophoneKeyboardEnabled;
-
-  if (metallophoneKeysActive) {
+  // PC Keyboard input: strictly mutually exclusive binding between melodic and rhythmic modes
+  if (isMelodicExercise) {
+    const metallophoneKeysActive =
+      params.metallophoneOpen && params.metallophoneKeyboardEnabled;
+    if (metallophoneKeysActive) {
+      return {
+        mode: 'melodic_metallophone',
+        rhythmKeysEnabled: false,
+        metallophoneKeysEnabled: true,
+        exerciseKindLabel: 'Melódico',
+        shortHint: 'Teclas A–K = Metalófono (Do4–Do5) · Espacio/F/J ritmo en pausa',
+      };
+    }
     return {
-      mode: 'melodic_metallophone',
+      mode: 'melodic_pointer',
       rhythmKeysEnabled: false,
-      metallophoneKeysEnabled: true,
+      metallophoneKeysEnabled: false,
       exerciseKindLabel: 'Melódico',
-      shortHint: 'Teclas A–K = Metalófono (Do4–Do5) · Espacio/F/J ritmo en pausa',
+      shortHint: params.metallophoneOpen
+        ? 'Metalófono por clic/táctil (activa A–K para teclado PC)'
+        : 'Abre el Metalófono 25 placas (clic o teclas A–K) para alturas',
     };
   }
 

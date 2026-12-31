@@ -863,7 +863,7 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
     const effectiveUntimed = !isAssessmentMode && untimedTrainingMode;
     const showRehearsalBar =
       !isAssessmentMode &&
-      (showInlineRehearsalControls || canUseLoop || canUseMuteBars || voices.length >= 2);
+      (showInlineRehearsalControls || canUseLoop || voices.length >= 2);
 
     return (
       <div className={`score-sheet-wrapper lilypond-wrapper ${className ?? ''}`}>
@@ -884,7 +884,7 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
           <div className="lilypond-mode-toggles">
             {isAssessmentMode ? (
               <span className="score-feature-pill">Modo Evaluación certificada (ms)</span>
-            ) : (
+            ) : showInlineRehearsalControls ? (
               <button
                 type="button"
                 className={`chip-btn ${effectiveUntimed ? 'active' : ''}`}
@@ -895,7 +895,7 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
               >
                 {effectiveUntimed ? 'Entrenamiento: Sin cronómetro' : 'Modo A Tempo (ms)'}
               </button>
-            )}
+            ) : null}
 
             <button
               type="button"
@@ -1085,7 +1085,7 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
               </div>
             )}
 
-            {canUseMuteBars && (
+            {showInlineRehearsalControls && canUseMuteBars && (
               <div className="ra-rehearsal-group">
                 <button
                   type="button"
