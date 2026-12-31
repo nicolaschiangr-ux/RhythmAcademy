@@ -51,7 +51,7 @@ export function matchesProjectorLevelFilter(
     case 'media':
       return /Medio/i.test(grade);
     case 'curriculo':
-      return entry.manifest.order >= 10 || /Currículo AOT/i.test(composer);
+      return /Currículo AOT/i.test(composer);
     default:
       return true;
   }

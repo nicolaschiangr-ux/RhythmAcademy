@@ -171,9 +171,9 @@ describe('Fase 1 Pedagogical Core — ES/EN Glossary (58/58), 7-Axis Elo & Plan 
         }
       }
     }
-    expect(totalScoreNodes).toBe(16);
-    expect(lilyScoreNodes).toBe(16);
+    expect(totalScoreNodes).toBe(19);
+    expect(lilyScoreNodes).toBe(19);
     expect(legacyCurrNodes).toBe(0);
-    expect(linkedScoreIds.size).toBe(15);
+    expect(linkedScoreIds.size).toBe(18);
   });
 });

@@ -80,7 +80,7 @@ export function findLilyPondScoreByPackItem(
 
 /**
  * Builds the canonical LIBRARY_OPTIONS bank exposed to both Student and Teacher
- * consoles: all 15 GNU LilyPond 2.26.0 AOT scores followed by the 5 Golden Scores
+ * consoles: all 18 GNU LilyPond 2.26.0 AOT scores followed by the 5 Golden Scores
  * (Verovio WASM, per ADR-001).
  */
 export function buildClassroomLibraryOptions(

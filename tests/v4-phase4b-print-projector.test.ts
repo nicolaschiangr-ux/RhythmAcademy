@@ -162,7 +162,7 @@ function makeSampleMelodicReport(overrides?: Partial<PedagogicalReport>): Pedago
 }
 
 describe('Phase 4B — Institutional US Letter Print, Proyector Aula & Unified Editorial Reports', () => {
-  it('filters all 15 LilyPond AOT scores cleanly in Proyector Aula without missing works', () => {
+  it('filters all 18 LilyPond AOT scores cleanly in Proyector Aula without missing works', () => {
     expect(PROJECTOR_LEVEL_FILTERS.map((f) => f.label)).toEqual([
       'Todos',
       '7° Básico',
@@ -172,10 +172,10 @@ describe('Phase 4B — Institutional US Letter Print, Proyector Aula & Unified E
     ]);
 
     const counts = countScoresByProjectorFilter(LILYPOND_SCORES);
-    expect(counts.all).toBe(15);
-    expect(counts['7b']).toBe(5);
-    expect(counts['8b']).toBe(5);
-    expect(counts.media).toBe(5);
+    expect(counts.all).toBe(18);
+    expect(counts['7b']).toBe(6);
+    expect(counts['8b']).toBe(6);
+    expect(counts.media).toBe(6);
     expect(counts.curriculo).toBe(6);
 
     const unionGradeIds = new Set([
@@ -183,7 +183,7 @@ describe('Phase 4B — Institutional US Letter Print, Proyector Aula & Unified E
       ...filterLilyPondScoresByLevel(LILYPOND_SCORES, '8b').map((s) => s.id),
       ...filterLilyPondScoresByLevel(LILYPOND_SCORES, 'media').map((s) => s.id),
     ]);
-    expect(unionGradeIds.size).toBe(15);
+    expect(unionGradeIds.size).toBe(18);
     expect(PROJECTOR_SHORTCUT_LEGEND.map((s) => s.key)).toEqual([
       'Espacio',
       'R',

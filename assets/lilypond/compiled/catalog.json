@@ -7,7 +7,7 @@
     "-dno-point-and-click",
     "-dwarning-as-error"
   ],
-  "score_count": 15,
+  "score_count": 18,
   "scores": [
     {
       "id": "01_7b_t1_lectura_1a",
@@ -370,6 +370,79 @@
         "1"
       ],
       "max_onset_diff_ms": 0.0,
+      "textedit_links": 0
+    },
+    {
+      "id": "16_7b_t2_compas_6_8_progresivo",
+      "order": 16,
+      "title": "Estudio Progresivo de 6/8: Pulso Compuesto y Saltillo",
+      "subtitle": "Negra con punto, tres corcheas y saltillo (6/8) · 7° Básico T2",
+      "grade": "7° Básico",
+      "trimester": "T2",
+      "level_tag": "7° Básico · T2",
+      "short_label": "7° T2 · 6/8",
+      "svg_file": "assets/lilypond/compiled/16_7b_t2_compas_6_8_progresivo.svg",
+      "midi_file": "assets/lilypond/compiled/16_7b_t2_compas_6_8_progresivo.midi",
+      "manifest_file": "assets/lilypond/compiled/16_7b_t2_compas_6_8_progresivo.ra-manifest.json",
+      "source_hash_sha256": "6a3dc01f052fcddf0a00b1e1b423fda66b106cfb43588119fdd67091ab839a8b",
+      "svg_bytes": 33824,
+      "midi_bytes": 544,
+      "total_event_count": 33,
+      "note_event_count": 32,
+      "total_duration_sec": 15.0,
+      "voices": [
+        "1"
+      ],
+      "max_onset_diff_ms": 0.0,
+      "textedit_links": 0
+    },
+    {
+      "id": "17_8b_t3_ensamble_dos_voces_melodicas",
+      "order": 17,
+      "title": "Ensamble a Dos Voces Melódicas (Canon y Contramelodía)",
+      "subtitle": "Voz 1 y Voz 2 independientes en 3as y 6as · Mute/Solo verificable",
+      "grade": "8° Básico",
+      "trimester": "T3",
+      "level_tag": "8° Básico · T3",
+      "short_label": "8° T3 · 2V",
+      "svg_file": "assets/lilypond/compiled/17_8b_t3_ensamble_dos_voces_melodicas.svg",
+      "midi_file": "assets/lilypond/compiled/17_8b_t3_ensamble_dos_voces_melodicas.midi",
+      "manifest_file": "assets/lilypond/compiled/17_8b_t3_ensamble_dos_voces_melodicas.ra-manifest.json",
+      "source_hash_sha256": "35b7508216079a6018322aead5cb301c7349b453f6ce41ceff0c83f4903ba3b0",
+      "svg_bytes": 49854,
+      "midi_bytes": 773,
+      "total_event_count": 60,
+      "note_event_count": 58,
+      "total_duration_sec": 20.869536,
+      "voices": [
+        "1",
+        "2"
+      ],
+      "max_onset_diff_ms": 0.0005,
+      "textedit_links": 0
+    },
+    {
+      "id": "18_3m_4m_ensamble_hibrido_cortes",
+      "order": 18,
+      "title": "Ensamble Híbrido: Cifrado Funcional, Cortes Stop y Coda",
+      "subtitle": "Intro → A · Groove → STOP! (bVII / IV) → Coda · III°–IV° Medio",
+      "grade": "III°–IV° Medio",
+      "trimester": "Anual",
+      "level_tag": "III°–IV° Medio",
+      "short_label": "III°–IV° · Stop",
+      "svg_file": "assets/lilypond/compiled/18_3m_4m_ensamble_hibrido_cortes.svg",
+      "midi_file": "assets/lilypond/compiled/18_3m_4m_ensamble_hibrido_cortes.midi",
+      "manifest_file": "assets/lilypond/compiled/18_3m_4m_ensamble_hibrido_cortes.ra-manifest.json",
+      "source_hash_sha256": "a9207a851be036a23cbe12860b19fc30c9fd1706a3846a8a1b6f814b535cdc02",
+      "svg_bytes": 39350,
+      "midi_bytes": 552,
+      "total_event_count": 40,
+      "note_event_count": 36,
+      "total_duration_sec": 18.461536,
+      "voices": [
+        "1"
+      ],
+      "max_onset_diff_ms": 0.0005,
       "textedit_links": 0
     }
   ]

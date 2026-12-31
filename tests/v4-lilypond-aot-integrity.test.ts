@@ -111,9 +111,9 @@ function collectForbiddenBinaries(dir: string, out: string[]): void {
 describe('LilyPond 2.26.0 AOT Pilot Bank — Integrity, 1:1 DOM Mapping & License Hygiene', () => {
   const catalog = JSON.parse(readFileSync(CATALOG_PATH, 'utf8')) as Catalog;
 
-  it('ships 15 compiled AOT scores with valid metadata', () => {
+  it('ships 18 compiled AOT scores with valid metadata', () => {
     expect(catalog.lilypond_version).toBe('2.26.0');
-    expect(catalog.score_count).toBe(15);
+    expect(catalog.score_count).toBe(18);
     expect(catalog.scores.length).toBe(catalog.score_count);
   });
 
@@ -182,7 +182,7 @@ describe('LilyPond 2.26.0 AOT Pilot Bank — Integrity, 1:1 DOM Mapping & Licens
     }
   });
 
-  it('enforces 2027 curriculum rules on all 15 compiled AOT scores', () => {
+  it('enforces 2027 curriculum rules on all 18 compiled AOT scores', () => {
     const loadManifest = (id: string) =>
       JSON.parse(readFileSync(resolve(COMPILED_DIR, `${id}.ra-manifest.json`), 'utf8')) as Manifest & {
         score_meta: { has_melodic_pitch: boolean; rest_event_count: number };
@@ -273,6 +273,26 @@ describe('LilyPond 2.26.0 AOT Pilot Bank — Integrity, 1:1 DOM Mapping & Licens
       60, 62, 64, 65, 67, 69, 67, 64, 60,
     ]);
     expect(s15.midi_verification.max_onset_diff_ms).toBeLessThanOrEqual(0.001);
+
+    // Phase 5B scores (16, 17, 18)
+    const s16 = loadManifest('16_7b_t2_compas_6_8_progresivo');
+    expect(s16.meter_map.map((m) => `${m.numerator}/${m.denominator}`)).toEqual(['6/8']);
+    expect(s16.pedagogy.forbids_6_8).toBe(false);
+    expect(s16.events.some((e) => e.duration_rational_whole === '3/16')).toBe(true); // saltillo
+    expect(s16.midi_verification.max_onset_diff_ms).toBeLessThanOrEqual(0.001);
+
+    const s17 = loadManifest('17_8b_t3_ensamble_dos_voces_melodicas');
+    expect(s17.meter_map.map((m) => `${m.numerator}/${m.denominator}`)).toEqual(['4/4']);
+    expect(s17.pedagogy.forbids_6_8).toBe(true);
+    expect(s17.score_meta.voices).toEqual(['1', '2']);
+    expect(s17.score_meta.has_melodic_pitch).toBe(true);
+    expect(s17.midi_verification.max_onset_diff_ms).toBeLessThanOrEqual(0.001);
+
+    const s18 = loadManifest('18_3m_4m_ensamble_hibrido_cortes');
+    expect(s18.meter_map.map((m) => `${m.numerator}/${m.denominator}`)).toEqual(['4/4']);
+    expect(s18.events.some((e) => e.is_rest)).toBe(true); // STOP breaks
+    expect(s18.events.some((e) => e.pitch?.midi === 70)).toBe(true); // Bb (bVII)
+    expect(s18.midi_verification.max_onset_diff_ms).toBeLessThanOrEqual(0.001);
   });
 
   it('keeps zero GPLv3/AGPLv3 LilyPond or Ghostscript binaries inside repo assets/tauri', () => {
@@ -283,7 +303,7 @@ describe('LilyPond 2.26.0 AOT Pilot Bank — Integrity, 1:1 DOM Mapping & Licens
     expect(hits, `Forbidden binaries found: ${hits.join(', ')}`).toEqual([]);
   });
 
-  it('stores all 15 SVGs, manifests, and catalog.json with pure LF endings and passes CI --check without LilyPond', () => {
+  it('stores all 18 SVGs, manifests, and catalog.json with pure LF endings and passes CI --check without LilyPond', () => {
     expect(readFileSync(CATALOG_PATH).includes(Buffer.from('\r\n'))).toBe(false);
 
     for (const entry of catalog.scores) {

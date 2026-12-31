@@ -410,6 +410,9 @@ export function resolveLilyPondEloDomain(entry: LilyPondScoreEntry): EloDomainAx
   if (id.startsWith('13_')) return 'polyphony';
   if (id.startsWith('14_')) return 'subdivision';
   if (id.startsWith('15_')) return 'sight_reading';
+  if (id.startsWith('16_')) return 'subdivision';
+  if (id.startsWith('17_')) return 'polyphony';
+  if (id.startsWith('18_')) return 'sight_reading';
   return 'sight_reading';
 }
 

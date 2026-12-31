@@ -29,8 +29,8 @@ import { findLilyPondScoreByPackItem } from '../src/lilypond/activeExercise';
 import { scorePctToChileanGrade } from '../src/gamification/eloAcademyStore';
 
 describe('LilyPond catalog & ScoreIR v1.1 synchronization contract', () => {
-  it('loads all 15 compiled LilyPond AOT scores into the frontend catalog', () => {
-    expect(LILYPOND_SCORES.length).toBe(15);
+  it('loads all 18 compiled LilyPond AOT scores into the frontend catalog', () => {
+    expect(LILYPOND_SCORES.length).toBe(18);
     expect(findLilyPondScoreById('lp:01_7b_t1_lectura_1a')).not.toBeNull();
     expect(findLilyPondScoreById('lp:05_8b_t3_triadas_segunda_voz')).not.toBeNull();
     expect(findLilyPondScoreById('lp:06_1m_2m_chart_funcional_stop')).not.toBeNull();
@@ -43,6 +43,9 @@ describe('LilyPond catalog & ScoreIR v1.1 synchronization contract', () => {
     expect(findLilyPondScoreById('lp:13_L4_01_polirritmia_dos_manos')).not.toBeNull();
     expect(findLilyPondScoreById('lp:14_L5_01_metricas_irregulares')).not.toBeNull();
     expect(findLilyPondScoreById('lp:15_L_MEL_01_solfeo_do_mayor')).not.toBeNull();
+    expect(findLilyPondScoreById('lp:16_7b_t2_compas_6_8_progresivo')).not.toBeNull();
+    expect(findLilyPondScoreById('lp:17_8b_t3_ensamble_dos_voces_melodicas')).not.toBeNull();
+    expect(findLilyPondScoreById('lp:18_3m_4m_ensamble_hibrido_cortes')).not.toBeNull();
   });
 
   it('projects every LilyPond manifest to strict ScoreIR v1.1 with reduced rationals and 1:1 data-ra-id', () => {
@@ -91,8 +94,13 @@ describe('LilyPond catalog & ScoreIR v1.1 synchronization contract', () => {
     expect(projectScoreForSpeed(entry.scoreIr, 1.25).total_duration_ms).toBeCloseTo(base / 1.25, 2);
   });
 
-  it('supports independent voice Mute/Solo on polyphonic scores 03, 05 and 13', () => {
-    for (const id of ['lp:03_7b_t3_polirritmia_3_2_aba', 'lp:05_8b_t3_triadas_segunda_voz', 'lp:13_L4_01_polirritmia_dos_manos']) {
+  it('supports independent voice Mute/Solo on polyphonic scores 03, 05, 13 and 17', () => {
+    for (const id of [
+      'lp:03_7b_t3_polirritmia_3_2_aba',
+      'lp:05_8b_t3_triadas_segunda_voz',
+      'lp:13_L4_01_polirritmia_dos_manos',
+      'lp:17_8b_t3_ensamble_dos_voces_melodicas',
+    ]) {
       const entry = findLilyPondScoreById(id)!;
       const v1Only = filterScoreForVoices(entry.scoreIr, ['1']);
       const v2Only = filterScoreForVoices(entry.scoreIr, ['2']);
@@ -168,6 +176,9 @@ describe('LilyPond catalog & ScoreIR v1.1 synchronization contract', () => {
     expect(resolveLilyPondEloDomain(findLilyPondScoreById('lp:13_L4_01_polirritmia_dos_manos')!)).toBe('polyphony');
     expect(resolveLilyPondEloDomain(findLilyPondScoreById('lp:14_L5_01_metricas_irregulares')!)).toBe('subdivision');
     expect(resolveLilyPondEloDomain(findLilyPondScoreById('lp:15_L_MEL_01_solfeo_do_mayor')!)).toBe('sight_reading');
+    expect(resolveLilyPondEloDomain(findLilyPondScoreById('lp:16_7b_t2_compas_6_8_progresivo')!)).toBe('subdivision');
+    expect(resolveLilyPondEloDomain(findLilyPondScoreById('lp:17_8b_t3_ensamble_dos_voces_melodicas')!)).toBe('polyphony');
+    expect(resolveLilyPondEloDomain(findLilyPondScoreById('lp:18_3m_4m_ensamble_hibrido_cortes')!)).toBe('sight_reading');
 
     // Pack / Classroom Cloud resolver prefers LilyPond AOT and preserves MusicXML fallback
     expect(

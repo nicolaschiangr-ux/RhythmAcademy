@@ -192,7 +192,7 @@ describe('Pedagogical Report v2 Academic Rigor & Header Context Sync', () => {
     ]);
     const lilyOpts = libraryOptions.filter((o) => o.engine === 'lilypond');
     const verovioOpts = libraryOptions.filter((o) => o.engine === 'verovio');
-    expect(lilyOpts.length).toBe(15);
+    expect(lilyOpts.length).toBe(18);
     expect(verovioOpts.length).toBe(5);
     expect(libraryOptions.some((o) => o.id.startsWith('curr:'))).toBe(false);
 
