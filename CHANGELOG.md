@@ -3,8 +3,23 @@
 Todos los cambios notables de este proyecto se documentan aquí siguiendo [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y [Versionado Semántico (SemVer)](https://semver.org/lang/es/).
 
 ## [Unreleased]
+- Pendiente verificación manual de hardware físico (micrófono acústico / loopback y MIDI USB) antes de crear y empujar el tag `v4.3.0`.
 
-### Agregado (Fase 4B — sin bump de versión, se mantiene `4.2.1` hasta Fase 4C)
+## [4.3.0] — 2026-12-30
+### Agregado (Fase 4C — Endurecimiento Desktop Tauri, Captura Continua y Cierre `v4.3.0`)
+- **Endurecimiento de `src-tauri/tauri.conf.json` y empaquetado Windows NSIS:**
+  - CSP estricta explícita (`default-src 'self'`, `script-src 'self' 'wasm-unsafe-eval'`, `worker-src 'self' blob:`, `connect-src 'self' data: blob: https://script.google.com https://script.googleusercontent.com`, `object-src 'none'`, sin `'unsafe-eval'`) compatible con AudioWorklet, SVGs LilyPond AOT, Verovio WASM, impresión Carta y Classroom Cloud.
+  - `bundle.active: true`, `targets: ["nsis"]`, iconos, metadatos `MIT` y cero `bundle.resources` / `bundle.externalBin` GPLv3/AGPLv3.
+- **Detección local opcional `lilypond_detect_local` y diagnóstico discreto en UI (`src-tauri/src/lib.rs`, `src/lilypond/localLilyPondBridge.ts`):**
+  - `probe_lilypond_version` con `CREATE_NO_WINDOW` (`0x0800_0000`) en Windows y helpers testeables `detect_lilypond_from_candidates` / `detect_lilypond_with_env`, verificados en local contra **GNU LilyPond 2.26.0** tanto vía `LILYPOND_BIN` como por escaneo automático.
+  - Indicador discreto de estado (y degradación limpia `Modo Web AOT`) en `InstitutionalPrintModal` y la pestaña `Conexión` de `TeacherDashboard`, además de contrato IPC #23 en `src-tauri/IPC_CONTRACT.md`.
+- **Pipeline nativo de micrófono/YIN, puerta anti-eco y Web MIDI (`src-tauri/src/input/mic_onset.rs`, `src-tauri/src/audio/clock.rs`, `src/engine/AudioBridge.ts`):**
+  - Integrada detección YIN en `MicOnsetDetector` y `SharedMicDspControls` (modo melódico + compuerta anti-eco por `samples_played`) dentro de `MicInputHost`.
+  - Extraído `parseWebMidiMessage` (`noteon` con velocidad `0` tratado como `noteoff`, filtro de mensajes no-nota) y reconexión automática limpia mediante `midiAccess.onstatechange` en `WebAudioEngine`.
+- **Tests de captura continua y Desktop (`tests/v4-phase4c-capture-desktop.test.ts` + tests Rust):**
+  - Cobertura automatizada de `cents` continuos (visibles en `ReportView` y hoja Carta solo en micrófono/YIN, `0` apariciones de `cents`/`¢` en teclado PC y MIDI), persistencia y compensación de calibración loopback sin romper conteo ni transporte, Web MIDI hot-plug, CSP estricta y puente `localLilyPondBridge` (**21/21** archivos Vitest, **123/123** tests; **31/31** tests Rust).
+
+### Agregado (Fase 4B — Exportación Editorial Carta y `Proyector Aula`)
 - **Generador CLI local de guías `.pdf` institucionales Carta (`assets/lilypond/includes/ra_print_sheet.ily`, `scripts/build_lilypond_pdfs.py`, `npm run score:pdf`):**
   - Compila las **15** fuentes `.ly` existentes a PDF tamaño **Carta (US Letter)** en `dist-print/` (ignorado por Git) con encabezado institucional configurable, recuadro `1 pt` de `Nombre / Curso / Fecha / Nivel / Puntaje / Nota (2,0–7,0 · 60%)` y pie editorial con numeración.
   - Benchmark verificado en LilyPond `2.26.0` (`npm run score:pdf:sample`): **`-dbackend=cairo --pdf`** seleccionado por defecto frente a `--pdf` (PS + Ghostscript) por eliminar la dependencia de Ghostscript, embeber *Emmentaler/Feta*, reducir el peso **`29,2%–35,4%`** (`52–59 KB` vs. `74–89 KB`) y compilar ~17% más rápido.

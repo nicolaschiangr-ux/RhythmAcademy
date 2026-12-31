@@ -90,8 +90,8 @@
 - [x] Controles Velocidad/Bucle sin duplicados y exclusión de teclado `Espacio/J/F` vs `A–K`
 - [x] Verificado contra el build de producción servido bajo `/RhythmAcademy/` (0 errores 404 y 0 errores de consola)
 
-## v4.3.0 — Fase 4 (En progreso — 4A y 4B completadas)
-> Formalización oficial basada en auditoría real sobre `04884dc`, alineada al Plan Maestro 2027 y a `lilypond_rhythm_academy_master_plan.md`. Versión mantenida en `4.2.1` hasta el cierre de **Fase 4C**.
+## v4.3.0 — Fase 4 (Completada en automatización — pendiente verificación manual de hardware antes del tag `v4.3.0`)
+> Formalización oficial basada en auditoría real sobre `04884dc`, alineada al Plan Maestro 2027 y a `lilypond_rhythm_academy_master_plan.md`. Versión sincronizada en **`4.3.0`** tras cerrar los hitos automatizados de **Fase 4C**.
 
 ### Cobertura real tras Fase 4A (GNU LilyPond 2.26.0 AOT vs. Verovio / SMuFL)
 
@@ -115,10 +115,12 @@
   - [x] Hoja imprimible Carta client-side (`src/print/institutionalPrint.ts` + `InstitutionalPrintModal.tsx`) con **`Imprimir / PDF Guía`** directo en `Partitura & Juez`, `Proyector Aula` y `Consola Docente` (`0 KB` extra en el repo).
   - [x] `Proyector Aula` actualizado (`src/lilypond/projectorHelpers.ts`): filtros por nivel (`Todos`, `7° Básico`, `8° Básico`, `I°–IV° Medio`, `Currículo Base`), modo **Pantalla completa** (`Fullscreen API`), presets de contraste/escala (`Estándar`, `Alto contraste`, `Atril grande`) y atajos de sala sin colisiones con metalófono `A–K` (`Espacio`, `R`, `M`, `G`, `L`, `F`).
   - [x] Exportación editorial unificada tamaño Carta para **`Reporte Pedagógico v2`** (`ReportView.tsx` / `buildEditorialReportHTML`: 0 `cents`/`¢` en entrada discreta, continuo en micrófono, dispersión SVG, tabla completa por compás y nota `2,0–7,0` al `60%`) y resumen docente de calificaciones (`TeacherDashboard.tsx` / `buildGradebookSummaryHTML` + vista previa Carta).
-- [ ] **Fase 4C — Validación en hardware real y empaquetado Desktop Tauri (`v4.3.0`):**
-  - [ ] Pruebas *end-to-end* con hardware MIDI físico y micrófono acústico/YIN (incluyendo validación real de `cents` continuos y calibración loopback).
-  - [ ] Verificación de `lilypond_detect_local` en Tauri v2, configuración explícita de CSP y `bundle.active` en `src-tauri/tauri.conf.json`.
-  - [ ] Release **`v4.3.0`** manteniendo cero binarios GPLv3/AGPLv3 redistribuidos en el repositorio o instalador.
+- [x] **Fase 4C — Validación automatizada de captura continua, endurecimiento Desktop Tauri y cierre `v4.3.0`:**
+  - [x] `src-tauri/tauri.conf.json` endurecido con CSP estricta explícita (`default-src 'self'`, `script-src 'self' 'wasm-unsafe-eval'`, `worker-src 'self' blob:`, `connect-src 'self' data: blob: https://script.google.com https://script.googleusercontent.com`, `object-src 'none'`, cero `'unsafe-eval'`), `bundle.active: true`, `targets: ["nsis"]`, metadatos de licencia MIT y cero `resources`/`externalBin` GPLv3/AGPLv3.
+  - [x] `lilypond_detect_local` endurecido en Rust (`CREATE_NO_WINDOW` en Windows, `detect_lilypond_from_candidates`, `detect_lilypond_with_env`) y verificado localmente contra GNU LilyPond `2.26.0` (vía `LILYPOND_BIN` y escaneo automático) más puente frontend `src/lilypond/localLilyPondBridge.ts` con indicador discreto en `InstitutionalPrintModal` y `TeacherDashboard` (degradación limpia en Web).
+  - [x] Cobertura automatizada de captura continua (`src-tauri` + `tests/v4-phase4c-capture-desktop.test.ts`): YIN y puerta anti-eco conectados en `MicInputHost` / `MicOnsetDetector`, `cents` continuos mostrados solo en entrada micrófono/YIN (`0` apariciones de `cents`/`¢` en teclado PC y MIDI), persistencia y compensación de calibración loopback sin romper conteo ni transporte, y `parseWebMidiMessage` + reconexión `onstatechange` en Web MIDI.
+  - [x] Versión del monorepo sincronizada en **`4.3.0`** (`npm run version:check` verde en los 5 manifiestos), manteniendo **cero** binarios GPLv3/AGPLv3 en el repositorio o instalador Tauri.
+  - [ ] **Pendiente antes del tag `v4.3.0`:** verificación manual de ~2 minutos en hardware físico real (teclado/controlador MIDI USB y micrófono acústico / loopback en parlantes reales) sobre el instalador/ejecutable Windows compilado localmente.
 
 ## Toolchain Nativo (Verificado)
-- [x] `Rust` (`cargo test --manifest-path src-tauri/Cargo.toml`): **24/24** tests pasando en local
+- [x] `Rust` (`cargo test --manifest-path src-tauri/Cargo.toml`): **31/31** tests pasando en local
