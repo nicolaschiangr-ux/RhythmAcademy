@@ -66,6 +66,7 @@ import {
 import { scorePctToChileanGrade } from './gamification/eloAcademyStore';
 import type { LilyPondScoreEntry } from './lilypond/types';
 import { CalibrationModal } from './components/CalibrationModal';
+import { InstitutionalPrintModal } from './components/InstitutionalPrintModal';
 import { ReportView } from './components/ReportView';
 import { resolveHeaderContextBadge } from './components/reportFormatting';
 import {
@@ -393,6 +394,7 @@ export default function App() {
 
   // Modals / Report
   const [calibrationOpen, setCalibrationOpen] = useState<boolean>(false);
+  const [printGuideOpen, setPrintGuideOpen] = useState<boolean>(false);
   const [report, setReport] = useState<PedagogicalReport | null>(null);
   const [reportInputSource, setReportInputSource] = useState<InputSource>('keyboard');
 
@@ -1579,7 +1581,7 @@ export default function App() {
   // Global keyboard shortcuts (R reset, Esc stop/close)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (calibrationOpen || packModalOpen || teacherDashboardOpen || certificationOpen) return;
+      if (calibrationOpen || packModalOpen || teacherDashboardOpen || certificationOpen || printGuideOpen) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -1604,6 +1606,7 @@ export default function App() {
     packModalOpen,
     teacherDashboardOpen,
     certificationOpen,
+    printGuideOpen,
     report,
     classroomMode,
     handleStop,
@@ -2963,6 +2966,7 @@ export default function App() {
               onToggleGapClick={(next) => setMutePreset(next ? '1_1' : 'off')}
               onActiveMidisChange={setActiveScoreMidis}
               revealedMidiSignal={revealedMidiSignal}
+              onOpenPrintGuide={() => setPrintGuideOpen(true)}
             />
           ) : (
             <VerovioRenderer
@@ -3039,6 +3043,13 @@ export default function App() {
         hideTeacherControls={!capabilities.canEditTeacherPin}
         onClose={() => setCalibrationOpen(false)}
         onSaved={handleCalibrationSaved}
+      />
+
+      <InstitutionalPrintModal
+        open={printGuideOpen}
+        initialScoreId={activeLilyPondScore?.id ?? LILYPOND_SCORES[0]?.id ?? null}
+        defaultCourse={studentCourseView?.course.name || studentProfile.studentCourse || ''}
+        onClose={() => setPrintGuideOpen(false)}
       />
 
       {capabilities.canUsePackBuilder && (

@@ -25,6 +25,8 @@ import type { CloudSettings } from '../classroom/storage';
 import { ClassroomBackendError } from '../classroom/backendClient';
 import { downloadTextFile, gradebookToCSV } from '../classroom/exporters';
 import { parseRhythmPack, serializeRhythmPack } from '../classroom/rhythmpack';
+import { findLilyPondScoreById } from '../lilypond/lilypondCatalog';
+import { InstitutionalPrintModal } from './InstitutionalPrintModal';
 import type { LibraryScoreOption } from './RhythmPackModal';
 
 export interface TeacherDashboardProps {
@@ -197,6 +199,7 @@ export function TeacherDashboard({
   const [verifyResult, setVerifyResult] = useState<ReceiptVerificationResult | null>(null);
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
+  const [printGuideOpen, setPrintGuideOpen] = useState(false);
 
   const effectiveApiKey = useMemo(() => {
     const trimmed = cloudSettings.teacherApiKey.trim();
@@ -696,14 +699,23 @@ export function TeacherDashboard({
             </p>
             <h2 id="td-title">Panel Docente</h2>
           </div>
-          <button
-            type="button"
-            className="btn-icon"
-            onClick={onClose}
-            aria-label="Cerrar panel docente"
-          >
-            ✕
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              type="button"
+              className="btn-hairline btn-sm no-print"
+              onClick={() => setPrintGuideOpen(true)}
+            >
+              Imprimir / PDF Guía
+            </button>
+            <button
+              type="button"
+              className="btn-icon"
+              onClick={onClose}
+              aria-label="Cerrar panel docente"
+            >
+              ✕
+            </button>
+          </div>
         </header>
 
         <nav className="modal-tabs" aria-label="Secciones del panel docente">
@@ -1456,6 +1468,15 @@ export function TeacherDashboard({
                         </span>
                       </div>
                     )}
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6 }}>
+                      <button
+                        type="button"
+                        className="btn-hairline btn-sm no-print"
+                        onClick={() => setPrintGuideOpen(true)}
+                      >
+                        Imprimir / PDF Guía (Carta)
+                      </button>
+                    </div>
                   </div>
 
                   <div className="builder-grid">
@@ -1871,12 +1892,19 @@ export function TeacherDashboard({
           )}
         </div>
 
-        <footer className="modal-footer">
+        <footer className="modal-footer no-print">
           <button type="button" className="btn-hairline" onClick={onClose}>
             Cerrar panel docente
           </button>
         </footer>
       </div>
+
+      <InstitutionalPrintModal
+        open={printGuideOpen}
+        initialScoreId={findLilyPondScoreById(asgSelectedLibraryId)?.id ?? null}
+        defaultCourse={courses.find((c) => c.course_id === selectedCourseId)?.name ?? ''}
+        onClose={() => setPrintGuideOpen(false)}
+      />
     </div>
   );
 }

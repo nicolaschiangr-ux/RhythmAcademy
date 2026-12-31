@@ -104,6 +104,7 @@ export interface LilyPondRendererProps {
   showInlineRehearsalControls?: boolean;
   canUseLoop?: boolean;
   canUseMuteBars?: boolean;
+  onOpenPrintGuide?: () => void;
   className?: string;
 }
 
@@ -208,6 +209,7 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
       showInlineRehearsalControls = true,
       canUseLoop = true,
       canUseMuteBars = true,
+      onOpenPrintGuide,
       className,
     },
     ref
@@ -975,6 +977,17 @@ export const LilyPondRenderer = forwardRef<VerovioRendererHandle, LilyPondRender
             >
               Atril limpio
             </button>
+
+            {onOpenPrintGuide && (
+              <button
+                type="button"
+                className="chip-btn no-print"
+                title="Abrir hoja imprimible Carta (US Letter) con encabezado institucional y SVG Emmentaler/Feta"
+                onClick={onOpenPrintGuide}
+              >
+                Imprimir / PDF Guía
+              </button>
+            )}
 
             <div className="score-zoom-controls" aria-label="Zoom de partitura LilyPond">
               <button
