@@ -90,5 +90,31 @@
 - [x] Controles Velocidad/Bucle sin duplicados y exclusión de teclado `Espacio/J/F` vs `A–K`
 - [x] Verificado contra el build de producción servido bajo `/RhythmAcademy/` (0 errores 404 y 0 errores de consola)
 
+## v4.3.0 — Fase 4 (Planificada)
+> Formalización oficial basada en auditoría real sobre `5ecdddf`, alineada al Plan Maestro 2027 y a `lilypond_rhythm_academy_master_plan.md`. **Sin código de Fase 4 implementado todavía.**
+
+### Auditoría real de cobertura actual (GNU LilyPond 2.26.0 AOT vs. Verovio / SMuFL)
+
+| Superficie | Total | GNU LilyPond 2.26.0 AOT | Verovio / SMuFL (MusicXML) | Otros (Estudio / Micro-Apps) |
+| :--- | :---: | :---: | :---: | :---: |
+| **`Academia & ELO`** (`8` cursos / `31` nodos) | `31` | **`9`** (`01`–`09`) | **`7`** (`L1_01` ×2, `L2_01`, `L3_01`, `L4_01`, `L5_01`, `L_MEL_01`) | `2` Estudio TE (`tuner`, `aec` → Verovio) + `13` Portafolio/Micro-Apps (`metalofono-25` ×3, `pulsolab-3-2` ×2, `oido-funcional` ×1, `radar-3d` ×2, `stop-engine` ×2, `spotting-abp` ×3) |
+| **Subconjunto nodos con partitura en Academia** | `16` | **`9/16` (56,3%)** | **`7/16` (43,8%)** | — |
+| **`Práctica` — Selector `Partitura & Juez`** | `20` | **`9`** (Banco 2027) | **`11`** (`6` currículo + `5` Golden Scores por ADR-001) | — |
+| **`Evaluación / Classroom Cloud` (`LIBRARY_OPTIONS`)** | `11` | **`0/11` (0%)** | **`11/11` (100%)** | — |
+| **Seed demo `DEMO-2026` (`asg_demo_1`, `asg_demo_2`)** | `2` | **`0/2` (0%)** | **`2/2` (100%)** | — |
+
+### Subfases planificadas y verificables
+- [ ] **Fase 4A — Migración del catálogo prioritario Verovio → GNU LilyPond 2.26.0 AOT:**
+  - [ ] Migrar las 6 obras curriculares prioritarias (`L1_01`, `L2_01`, `L3_01`, `L4_01`, `L5_01`, `L_MEL_01`) a fuentes `.ly` AOT con `data-ra-id` único, `0 textedit://` y paridad MIDI `≤ 0.001 ms`.
+  - [ ] Exponer el banco LilyPond AOT en `LIBRARY_OPTIONS` y en el constructor de packs/asignaciones de `Evaluación` / `Classroom Cloud`, unificando motor visual y paridad `data-ra-id` entre Academia, Práctica y Evaluación.
+  - [ ] Conservar **Verovio WASM** únicamente para MusicXML/`.mxl` dinámicos subidos por el usuario, ejercicios AEC y Golden Scores de regresión del compilador (ADR-001).
+- [ ] **Fase 4B — Exportación pedagógica imprimible (`.pdf` institucional desde las mismas fuentes `.ly`) y mejoras de flujo docente:**
+  - [ ] Pipeline AOT/local para generar guías y partituras `.pdf` institucionales con tipografía *Emmentaler/Feta* directamente desde las mismas fuentes `.ly` del catálogo.
+  - [ ] Mejoras de flujo docente en `Proyector Aula` y exportación editorial de reportes con el mismo rigor académico unificado (fracciones/porcentajes separados, entrada discreta vs. continua en `cents`).
+- [ ] **Fase 4C — Validación en hardware real y empaquetado Desktop Tauri (`v4.3.0`):**
+  - [ ] Pruebas *end-to-end* con hardware MIDI físico y micrófono acústico/YIN (incluyendo validación real de `cents` continuos y calibración loopback).
+  - [ ] Verificación de `lilypond_detect_local` en Tauri v2, configuración explícita de CSP y `bundle.active` en `src-tauri/tauri.conf.json`.
+  - [ ] Release **`v4.3.0`** manteniendo cero binarios GPLv3/AGPLv3 redistribuidos en el repositorio o instalador.
+
 ## Toolchain Nativo (Verificado)
 - [x] `Rust` (`cargo test --manifest-path src-tauri/Cargo.toml`): **24/24** tests pasando en local
