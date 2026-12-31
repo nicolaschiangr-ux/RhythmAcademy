@@ -4141,11 +4141,17 @@ kbd {
 }
 
 .course-path-card {
+  position: relative;
+  z-index: 1;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.92);
   backdrop-filter: blur(4px);
   padding: 16px 18px;
+}
+
+.course-path-card.has-open-popover {
+  z-index: 40;
 }
 
 .course-path-header {
@@ -4206,11 +4212,16 @@ kbd {
 
 .path-node-slot {
   position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
   gap: 5px;
+}
+
+.path-node-slot.is-expanded {
+  z-index: 30;
 }
 
 .path-node-offset {
@@ -4270,7 +4281,10 @@ kbd {
 .node-popover-card {
   position: absolute;
   top: 76px;
-  z-index: 20;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  pointer-events: auto;
   width: 210px;
   background: #ffffff;
   border: 1px solid #111111;
@@ -4280,6 +4294,18 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.path-node-slot.popover-align-left .node-popover-card {
+  left: 0;
+  right: auto;
+  transform: none;
+}
+
+.path-node-slot.popover-align-right .node-popover-card {
+  right: 0;
+  left: auto;
+  transform: none;
 }
 
 .node-popover-meta {
@@ -4490,6 +4516,22 @@ kbd {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .path-node-offset {
+    transform: none;
+  }
+  .path-node-slot.popover-align-left .node-popover-card,
+  .path-node-slot.popover-align-right .node-popover-card {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+  }
+  .path-node-slot:nth-child(odd) .node-popover-card {
+    left: 0;
+    right: auto;
+    transform: none;
+  }
+  .path-node-slot:nth-child(even) .node-popover-card {
+    right: 0;
+    left: auto;
     transform: none;
   }
 }

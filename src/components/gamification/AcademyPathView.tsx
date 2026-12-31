@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AcademyGamificationState,
   AcademyMissionNode,
@@ -50,6 +50,28 @@ export function AcademyPathView({
 }: AcademyPathViewProps) {
   const [achFilter, setAchFilter] = useState<'all' | 'unlocked' | 'progress'>('all');
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const coursesColRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!selectedNodeId) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSelectedNodeId(null);
+      }
+    };
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest('.path-node-slot.is-expanded')) return;
+      setSelectedNodeId(null);
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('pointerdown', handlePointerDown);
+    };
+  }, [selectedNodeId]);
 
   const league = useMemo(() => getEloLeague(gamification.globalElo), [gamification.globalElo]);
   const recommended = useMemo(() => getRecommendedMission(gamification), [gamification]);
@@ -199,16 +221,21 @@ export function AcademyPathView({
       </section>
 
       <div className="academy-main-grid">
-        {/* LEFT COLUMN: 6 GUIDED MODULES ALIGNED TO PLAN MAESTRO 2027 */}
-        <div className="academy-courses-col">
+        {/* LEFT COLUMN: 8 GUIDED MODULES ALIGNED TO PLAN MAESTRO 2027 */}
+        <div className="academy-courses-col" ref={coursesColRef}>
           {ACADEMY_COURSES.map((course) => {
             const courseCrowns = course.nodes.reduce(
               (acc, n) => acc + (gamification.nodeProgress[n.id]?.crowns ?? 0),
               0
             );
             const coursePct = Math.round((courseCrowns / (course.nodes.length * 3)) * 100);
+            const hasOpenPopover = course.nodes.some((n) => n.id === selectedNodeId);
             return (
-              <section key={course.id} className="course-path-card">
+              <section
+                key={course.id}
+                className={`course-path-card ${hasOpenPopover ? 'has-open-popover' : ''}`}
+                data-course-code={course.code}
+              >
                 <div className="course-path-header" style={{ borderLeftColor: course.accentColor }}>
                   <div>
                     <div className="course-code-row">
@@ -236,13 +263,25 @@ export function AcademyPathView({
                     const isRecommended = recommended.id === node.id;
                     const isExpanded = selectedNodeId === node.id;
                     const verticalOffset = idx % 2 === 1 ? 'path-node-offset' : '';
+                    const alignClass =
+                      idx % 4 === 0
+                        ? 'popover-align-left'
+                        : idx % 4 === 3
+                          ? 'popover-align-right'
+                          : '';
 
                     return (
-                      <div key={node.id} className={`path-node-slot ${verticalOffset}`}>
+                      <div
+                        key={node.id}
+                        className={`path-node-slot ${verticalOffset} ${isExpanded ? 'is-expanded' : ''} ${alignClass}`.trim()}
+                        data-node-id={node.id}
+                      >
                         <button
                           type="button"
                           className={`path-node-btn ${crowns > 0 ? 'completed' : ''} ${isRecommended ? 'recommended' : ''}`}
                           style={crowns > 0 ? { borderColor: course.accentColor } : undefined}
+                          aria-expanded={isExpanded}
+                          aria-controls={`node-popover-${node.id}`}
                           onMouseEnter={() => earCandy.playHoverTick()}
                           onClick={() => {
                             setSelectedNodeId(isExpanded ? null : node.id);
@@ -264,7 +303,12 @@ export function AcademyPathView({
                         </span>
 
                         {isExpanded && (
-                          <div className="node-popover-card">
+                          <div
+                            id={`node-popover-${node.id}`}
+                            className="node-popover-card"
+                            role="region"
+                            aria-label={`Detalle de misión: ${node.title}`}
+                          >
                             <p className="studio-sub">{node.target.goalHint}</p>
                             <div className="node-popover-meta tabular">
                               <span>+{node.xpReward} XP</span>
